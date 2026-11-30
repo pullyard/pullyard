@@ -507,7 +507,7 @@ struct DrawnLogoMark: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: done)) { context in
+        TimelineView(.animation(paused: done)) { context in
             PullYardLogoMark(progress: done ? 1 : Motion.easeInOut(context.date.timeIntervalSince(start) / duration), size: size)
         }
         .task {

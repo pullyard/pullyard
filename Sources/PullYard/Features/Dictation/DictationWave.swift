@@ -5,7 +5,7 @@ struct DictationWave: View {
     var active = true
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !active)) { context in
+        TimelineView(.animation(paused: !active)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             Canvas { canvas, size in
                 let mid = size.height / 2
