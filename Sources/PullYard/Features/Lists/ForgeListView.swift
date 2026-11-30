@@ -157,19 +157,14 @@ struct ForgeListView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
             FocusBanner()
-            LoadingBar(active: model.loading && !model.items.isEmpty)
-            Divider()
             List(selection: Binding(get: { app.forgeSelection?.id }, set: { id in app.forgeSelection = model.items.first { $0.id == id } })) {
                 if kind.grouped {
                     ForEach(groups(items)) { group in
                         let open = !collapsed.contains(group.id) || !text.isEmpty
-                        Section {
-                            if open { ForEach(group.items) { row($0, showRepo: false) } }
-                        } header: {
-                            RepoGroupHeader(group: group, expanded: open) {
-                                withAnimation(Motion.quick) { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } }
-                            }
+                        RepoGroupHeader(group: group, expanded: open) {
+                            withAnimation(Motion.quick) { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } }
                         }
+                        if open { ForEach(group.items) { row($0, showRepo: false) } }
                     }
                 } else {
                     ForEach(items) { row($0, showRepo: true) }
@@ -183,6 +178,7 @@ struct ForgeListView: View {
             }
             .opacity(model.loading && !model.items.isEmpty ? 0.55 : 1)
             .animation(.easeOut(duration: 0.15), value: model.loading)
+            .overlay(alignment: .top) { LoadingBar(active: model.loading && !model.items.isEmpty) }
             .overlay {
                 if model.loading && model.items.isEmpty {
                     PullYardLoader(size: 44)

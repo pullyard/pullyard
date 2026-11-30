@@ -470,20 +470,15 @@ struct SearchListView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
             if !ignoresFocus { FocusBanner() }
-            LoadingBar(active: model.loading && !model.showingCached && !model.items.isEmpty)
-            Divider()
             List(selection: Binding(get: { app.detailRoot }, set: { app.select($0) })) {
                 if grouped {
                     ForEach(model.groups) { group in
                         let open = !collapsed.contains(group.id) || !text.isEmpty
-                        Section {
-                            if open {
-                                ForEach(group.items) { row($0) }
-                            }
-                        } header: {
-                            RepoGroupHeader(group: group, expanded: open) {
-                                withAnimation(Motion.quick) { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } }
-                            }
+                        RepoGroupHeader(group: group, expanded: open) {
+                            withAnimation(Motion.quick) { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } }
+                        }
+                        if open {
+                            ForEach(group.items) { row($0) }
                         }
                     }
                 } else {
@@ -522,6 +517,7 @@ struct SearchListView: View {
             }
             .opacity(model.loading && !model.showingCached && !model.items.isEmpty ? 0.55 : 1)
             .animation(.easeOut(duration: 0.15), value: model.loading)
+            .overlay(alignment: .top) { LoadingBar(active: model.loading && !model.showingCached && !model.items.isEmpty) }
             .overlay {
                 if model.loading && !model.checkingCache && model.items.isEmpty {
                     PullYardLoader(size: 44)
@@ -628,20 +624,53 @@ struct RepoGroupHeader: View {
     var body: some View {
         let color = ProjectPalette.color(for: group.id)
         HStack(spacing: 7) {
-            Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.syCaption2.weight(.bold)).foregroundStyle(Color.syDim).frame(width: 10)
-            IconTile(systemImage: "book.closed.fill", color: color, size: 24)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(group.name).font(.syCallout.weight(.semibold)).foregroundStyle(Color.syText).lineLimit(1)
-                Text(group.owner).font(.syCaption2).foregroundStyle(Color.syDim).lineLimit(1)
-            }
-            Spacer()
-            PYCountBadge(count: group.items.count, tint: color)
+            Image(systemName: "chevron.right")
+                .font(.syCaption2.weight(.bold))
+                .foregroundStyle(Color.syDim)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .frame(width: 10)
+            IconTile(systemImage: "book.closed.fill", color: color, size: 20)
+            Text(group.name)
+                .font(.syCallout.weight(.semibold))
+                .foregroundStyle(Color.syText)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Text(group.owner)
+                .font(.syCaption)
+                .foregroundStyle(Color.syDim)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text("\(group.items.count)")
+                .font(.syCaption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(Color.syMuted)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
         .textCase(nil)
-        .padding(.vertical, 3)
         .help(group.id)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .listRowInsets(EdgeInsets(top: 16, leading: 14, bottom: 6, trailing: 24))
+        .listRowBackground(RepoGroupHeaderBackground())
+        .listRowSeparator(.hidden)
+        .selectionDisabled()
+    }
+}
+
+private struct RepoGroupHeaderBackground: View {
+    var body: some View {
+        if Theme.isBrand {
+            ZStack(alignment: .bottom) {
+                Color.syList
+                Rectangle()
+                    .fill(Color.syLine)
+                    .frame(height: 1)
+                    .padding(.horizontal, 6)
+            }
+        } else {
+            Color.clear
+        }
     }
 }
 
