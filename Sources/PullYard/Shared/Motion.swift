@@ -49,11 +49,7 @@ extension AnyTransition {
         Motion.reduced ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity.combined(with: .offset(y: -4)))
     }
 
-    private static var swapIn: Animation { .easeOut(duration: 0.16) }
-
-    static var routeSwap: AnyTransition {
-        Motion.reduced ? .identity : .asymmetric(insertion: .opacity.animation(swapIn), removal: .opacity.animation(.easeOut(duration: 0.08)))
-    }
+    static var routeSwap: AnyTransition { .identity }
 
     static var pop: AnyTransition {
         Motion.reduced ? .opacity : .opacity.combined(with: .offset(y: 4))

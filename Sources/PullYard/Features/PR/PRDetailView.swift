@@ -7,7 +7,7 @@ struct PRDetailView: View {
 
     var body: some View {
         Group {
-            if let model {
+            if let model = model ?? app.cachedPRModel(ref) {
                 if model.notPR {
                     IssueDetailView(ref: ref)
                 } else if let pr = model.pr {
@@ -55,32 +55,18 @@ struct PRDetailContent: View {
     @State private var closeLoop: CloseLoopRequest?
     @State private var showDrafts = false
     @State private var ciFix: CIFixRequest?
-    @State private var expandedOverride = false
     @State private var showReviewPanel = false
-    @AppStorage("pr.header.autoCollapse") private var autoCollapse = true
-
-    private var collapsible: Bool {
-        autoCollapse && [PRTab.files, .checks, .commits].contains(model.tab)
-    }
-
-    private var headerCollapsed: Bool { collapsible && !expandedOverride }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                if headerCollapsed {
-                    CompactPRBar(model: model, pr: pr) { expandedOverride = true }
-                } else {
-                    VStack(spacing: 0) {
-                        PRHeaderView(model: model, pr: pr, onMerge: { showMerge = true }, onRequestReview: { showReviewers = true }, onFixChecks: pr.isOpen && model.features.claude ? { ciFix = CIFixRequest() } : nil, onRerun: canRerun ? { confirm = .rerunFailed } : nil, onCollapse: collapsible ? { expandedOverride = false } : nil)
-                        if model.features.requestReviewers {
-                            ReReviewBanner(model: model, pr: pr) { showReviewers = true }
-                        }
-                        if model.features.claude {
-                            ClaudeFixBanner(pr: pr) { showFix = true }
-                            CloseLoopBanner(model: model, pr: pr) { closeLoop = CloseLoopRequest(preselected: $0) }
-                        }
-                    }
+                PRHeaderView(model: model, pr: pr, onMerge: { showMerge = true }, onRequestReview: { showReviewers = true }, onFixChecks: pr.isOpen && model.features.claude ? { ciFix = CIFixRequest() } : nil, onRerun: canRerun ? { confirm = .rerunFailed } : nil)
+                if model.features.requestReviewers {
+                    ReReviewBanner(model: model, pr: pr) { showReviewers = true }
+                }
+                if model.features.claude {
+                    ClaudeFixBanner(pr: pr) { showFix = true }
+                    CloseLoopBanner(model: model, pr: pr) { closeLoop = CloseLoopRequest(preselected: $0) }
                 }
                 HStack(spacing: 0) {
                     TabStrip(items: tabItems, selection: $model.tab, shortcuts: true)
@@ -107,8 +93,6 @@ struct PRDetailContent: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
-        .transaction(value: headerCollapsed) { $0.animation = nil }
-        .onChange(of: model.tab) { expandedOverride = false }
         .detailTitle(pr.title, subtitle: "\(model.ref.repo.full) \(model.provider.numberPrefix)\(pr.number)")
         .task(id: pr.url) {
             app.noteCanonical(model.ref, url: pr.url)
@@ -508,7 +492,6 @@ struct PRHeaderView: View {
     var onRequestReview: () -> Void = {}
     var onFixChecks: (() -> Void)?
     var onRerun: (() -> Void)?
-    var onCollapse: (() -> Void)?
     @State private var jiraFollowUp = JiraFollowUpLoader()
 
     var body: some View {
@@ -521,15 +504,6 @@ struct PRHeaderView: View {
                 }
                 Spacer(minLength: 8)
                 AgentRunChip(ref: model.ref)
-                if let onCollapse {
-                    Button(action: onCollapse) {
-                        Image(systemName: "chevron.up").font(.syIcon(11)).frame(width: 20, height: 20).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.syMuted)
-                    .help("Collapse the header")
-                    .accessibilityLabel("Collapse header")
-                }
             }
             HStack(spacing: 8) {
                 StateBadge(state: pr.visualState)
@@ -1409,61 +1383,5 @@ struct AgentRunChip: View {
         case .waiting: return "Agent needs you"
         default: return "Agent session · \(age)"
         }
-    }
-}
-
-struct CompactPRBar: View {
-    let model: PRDetailModel
-    let pr: PullRequestDetail
-    let onExpand: () -> Void
-
-    var body: some View {
-        let failing = pr.checks.filter { $0.outcome == .failure }.count
-        let running = pr.checks.filter { $0.outcome == .pending }.count
-        let total = model.displayedFiles.count
-        let viewed = model.viewedPaths.intersection(model.displayedFiles.map(\.id)).count
-        HStack(spacing: 8) {
-            Image(systemName: pr.visualState.compactIcon)
-                .font(.syIcon(10))
-                .foregroundStyle(pr.visualState.color)
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(pr.visualState.color.opacity(Tint.tile)))
-                .help(pr.visualState.title)
-            Text("\(model.provider.numberPrefix)\(pr.number)").font(.sy(size: 13)).foregroundStyle(Color.syMuted).monospacedDigit()
-            Text(pr.title)
-                .font(.sy(size: 13, weight: .semibold))
-                .foregroundStyle(Color.syText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 8)
-            if failing > 0 {
-                Button { model.tab = .checks } label: { StatusChip(text: "\(failing) failing", icon: "xmark.circle.fill", color: .ghRed) }
-                    .buttonStyle(.plain)
-                    .help("Show \(model.features.checksTitle.lowercased())")
-            } else if running > 0 {
-                Button { model.tab = .checks } label: { StatusChip(text: "\(running) running", icon: "circle.dashed", color: .syAmberInk) }
-                    .buttonStyle(.plain)
-                    .help("Show \(model.features.checksTitle.lowercased())")
-            }
-            if MergeConflicts.applies(pr) {
-                Button(action: onExpand) { StatusChip(text: "Conflicts", icon: "exclamationmark.triangle.fill", color: .ghRed) }
-                    .buttonStyle(.plain)
-                    .help("Show merge requirements")
-            }
-            if model.features.viewedFiles, model.filesLoaded, total > 0 {
-                StatusChip(text: "Viewed \(viewed)/\(total)", icon: viewed == total ? "checkmark.circle.fill" : "eye", color: viewed == total ? .ghGreen : .syMuted)
-            }
-            AgentRunChip(ref: model.ref)
-            Button(action: onExpand) {
-                Image(systemName: "chevron.down").font(.syIcon(11)).frame(width: 20, height: 20).contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(Color.syMuted)
-            .help("Show the full header")
-            .accessibilityLabel("Expand header")
-        }
-        .padding(.horizontal, 16)
-        .frame(height: TextZoom.shared.size(36))
-        .accessibilityElement(children: .contain)
     }
 }

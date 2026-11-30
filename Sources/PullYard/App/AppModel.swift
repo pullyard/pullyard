@@ -955,6 +955,8 @@ final class AppModel {
 
     var forgeReviews: Bool { api == nil && forgeReview != nil }
 
+    func cachedPRModel(_ ref: ItemRef) -> PRDetailModel? { prModels[ref] }
+
     func prModel(_ ref: ItemRef) -> PRDetailModel? {
         let backend: PRBackend
         if let api {
