@@ -7,7 +7,6 @@ struct ChatView: View {
     let tab: ClaudeTab
     let chat: ChatSession
     @State private var follow = ChatFollow()
-    @State private var awayCount: Int?
     @State private var search = ChatSearchState()
 
     private var searchMatches: [String] { search.open ? search.matches(in: chat.items) : [] }
@@ -71,7 +70,7 @@ struct ChatView: View {
                     .scrollTargetLayout()
                     .padding(.horizontal, 28)
                     .padding(.vertical, 20)
-                    .animation(unlessPinned(Motion.fade), value: chat.busy)
+                    .modifier(UnpinnedAnimation(follow: follow, value: chat.busy))
                     .animation(Motion.spring, value: chat.lastError)
                     .frame(maxWidth: 920)
                     .frame(maxWidth: .infinity)
@@ -111,23 +110,8 @@ struct ChatView: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    ZStack {
-                        if !follow.stick, !chat.items.isEmpty {
-                            JumpToLatestButton(newCount: max(0, chat.items.count - (awayCount ?? chat.items.count))) {
-                                follow.stick = true
-                                withAnimation(Motion.reduced ? nil : .spring(response: 0.55, dampingFraction: 0.86)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { scrollDown(proxy) }
-                            }
-                            .padding(.bottom, 16)
-                            .transition(Motion.reduced ? .opacity : .asymmetric(
-                                insertion: .opacity.combined(with: .scale(scale: 0.6)).combined(with: .offset(y: 14)),
-                                removal: .opacity.combined(with: .scale(scale: 0.85)).combined(with: .offset(y: 10))
-                            ))
-                        }
-                    }
-                    .animation(Motion.reduced ? nil : .spring(response: 0.42, dampingFraction: 0.7), value: follow.stick)
+                    JumpToLatestOverlay(follow: follow, chat: chat, proxy: proxy)
                 }
-                .onChange(of: follow.stick) { _, stick in awayCount = stick ? nil : chat.items.count }
             }
             if chat.sleeping && !chat.running {
                 HStack(spacing: 8) {
@@ -171,10 +155,6 @@ struct ChatView: View {
         return out
     }
 
-    private func unlessPinned(_ animation: Animation?) -> Animation? {
-        follow.stick ? nil : animation
-    }
-
     private func jumpToBottom(_ proxy: ScrollViewProxy) {
         follow.stick = true
         proxy.scrollTo("bottom", anchor: .bottom)
@@ -204,7 +184,45 @@ struct ChatView: View {
     }
 }
 
-private struct VisibleTopTracker: ViewModifier {
+private struct UnpinnedAnimation<V: Equatable>: ViewModifier {
+    let follow: ChatFollow
+    let value: V
+
+    func body(content: Content) -> some View {
+        content.animation(follow.stick ? nil : Motion.fade, value: value)
+    }
+}
+
+private struct JumpToLatestOverlay: View {
+    let follow: ChatFollow
+    let chat: ChatSession
+    let proxy: ScrollViewProxy
+    @State private var awayCount: Int?
+
+    var body: some View {
+        ZStack {
+            if !follow.stick, !chat.items.isEmpty {
+                JumpToLatestButton(newCount: max(0, chat.items.count - (awayCount ?? chat.items.count))) {
+                    follow.stick = true
+                    withAnimation(Motion.reduced ? nil : .spring(response: 0.55, dampingFraction: 0.86)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                        guard follow.stick else { return }
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
+                .padding(.bottom, 16)
+                .transition(Motion.reduced ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.6)).combined(with: .offset(y: 14)),
+                    removal: .opacity.combined(with: .scale(scale: 0.85)).combined(with: .offset(y: 10))
+                ))
+            }
+        }
+        .animation(Motion.reduced ? nil : .spring(response: 0.42, dampingFraction: 0.7), value: follow.stick)
+        .onChange(of: follow.stick) { _, stick in awayCount = stick ? nil : chat.items.count }
+    }
+}
+
+struct VisibleTopTracker: ViewModifier {
     let follow: ChatFollow
 
     func body(content: Content) -> some View {
@@ -231,7 +249,7 @@ final class ChatFollow {
     @ObservationIgnored var viewportHeight: CGFloat = 0
 }
 
-private struct ChatScrollObserver: NSViewRepresentable {
+struct ChatScrollObserver: NSViewRepresentable {
     let follow: ChatFollow
 
     func makeNSView(context: Context) -> ObserverView {
@@ -484,14 +502,14 @@ private struct DiveLogo: View {
     }
 }
 
-private struct ChatViewportKey: PreferenceKey {
+struct ChatViewportKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
     }
 }
 
-private struct InitialBottomAnchor: ViewModifier {
+struct InitialBottomAnchor: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 15, *) {
             content.defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -870,7 +888,7 @@ struct UserBubble: View {
                             Button("Send now", action: onSendNow)
                                 .buttonStyle(.link)
                                 .font(.syCaption.weight(.semibold))
-                                .help("Stop Claude's current turn and send this message right away")
+                                .help("Hand this to Claude at its next step, without stopping the current turn")
                         }
                         Button("Cancel") { onCancelQueued?() }
                             .buttonStyle(.link)
@@ -1098,7 +1116,7 @@ struct ThinkingView: View {
     var body: some View {
         if !text.text.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Button { open.toggle() } label: {
+                Button { ChatExpand.toggle { open.toggle() } } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.right").font(.syCaption2).rotationEffect(.degrees(open ? 90 : 0))
                         Image(systemName: "brain").foregroundStyle(Color.syViolet.opacity(0.8))
@@ -1115,6 +1133,7 @@ struct ThinkingView: View {
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 if open {
                     Text(text.text).font(.syCallout).foregroundStyle(Color.syMuted).textSelection(.enabled).padding(.leading, 18)
+                        .transition(.reveal)
                 }
             }
         }
@@ -1202,7 +1221,7 @@ struct ToolCallView: View {
         let isOpen = open ?? defaultOpen
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Button { open = !isOpen } label: {
+                Button { ChatExpand.toggle { open = !isOpen } } label: {
                     HStack(spacing: 8) {
                         statusIcon
                         Image(systemName: ToolPresentation.icon(call.name)).foregroundStyle(Color.syMuted).frame(width: 16)
@@ -1229,9 +1248,12 @@ struct ToolCallView: View {
                 }
             }
             if isOpen {
-                Rectangle().fill(Color.syLine).frame(height: 1)
-                ToolDetails(call: call, folder: folder)
-                    .padding(10)
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.syLine).frame(height: 1)
+                    ToolDetails(call: call, folder: folder)
+                        .padding(10)
+                }
+                .transition(.reveal)
             }
             if let p = call.permission, !p.resolved {
                 PermissionCard(request: p, chat: chat, folder: folder)

@@ -40,6 +40,13 @@ enum MarkdownParser {
         return parse(String(text[..<split])) + parseUncached(String(text[split...]))
     }
 
+    static func segments(_ text: String, streaming: Bool) -> [MDSegment] {
+        guard streaming else { return MDSegment.group(parse(text)) }
+        guard let split = stableSplit(text) else { return MDSegment.group(parseUncached(text)) }
+        let stable = MDSegment.group(parse(String(text[..<split])), chunk: 6)
+        return stable + MDSegment.group(parseUncached(String(text[split...])), continuing: stable.last?.isProse == true)
+    }
+
     static func stableSplit(_ text: String) -> String.Index? {
         var fenced = false
         var split: String.Index?
@@ -211,10 +218,11 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(MDSegment.group(MarkdownParser.parse(text, streaming: streaming)).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(MarkdownParser.segments(text, streaming: streaming).enumerated()), id: \.offset) { _, segment in
                 switch segment {
-                case .prose(let blocks):
+                case .prose(let blocks, let continued):
                     ProseText(blocks: blocks, muted: muted, baseStyle: baseStyle)
+                        .padding(.top, continued ? ProseRenderer.paragraphGap(base: baseStyle, zoom: TextZoom.shared.scale) - 10 : 0)
                 case .block(let block):
                     blockView(block)
                 }

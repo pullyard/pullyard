@@ -262,6 +262,8 @@ final class ChatSession {
     @ObservationIgnored private var messageTexts: [String: [ChatText]] = [:]
     @ObservationIgnored private var queuedPrompts: [(id: String, text: String, images: [ChatImage])] = []
     var queuedIDs: [String] = []
+    @ObservationIgnored private var injectedThisTurn = 0
+    @ObservationIgnored private var settleTurn: DispatchWorkItem?
     @ObservationIgnored private var requestCounter = 0
     @ObservationIgnored private var rollbacks: [String: (label: String, undo: () -> Void)] = [:]
     @ObservationIgnored var transport: (([String: Any]) -> Bool)?
@@ -551,16 +553,36 @@ final class ChatSession {
 
     func sendNow(_ id: String) {
         guard let index = queuedPrompts.firstIndex(where: { $0.id == id }) else { return }
+        if busy, running {
+            let prompt = queuedPrompts.remove(at: index)
+            queuedIDs.removeAll { $0 == id }
+            moveToEnd(prompt.id)
+            guard write(userMessage(prompt.text, images: prompt.images)) else {
+                items.append(.notice(id: UUID().uuidString, text: "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.", isError: true))
+                return
+            }
+            injectedThisTurn += 1
+            return
+        }
         let prompt = queuedPrompts.remove(at: index)
         queuedPrompts.insert(prompt, at: 0)
         queuedIDs.removeAll { $0 == id }
         queuedIDs.insert(id, at: 0)
-        if busy {
-            interrupt()
-        } else {
-            budgetPaused = false
-            flushQueue()
+        budgetPaused = false
+        flushQueue()
+    }
+
+    private func moveToEnd(_ id: String) {
+        guard let index = items.firstIndex(where: { $0.id == "u" + id }), index != items.count - 1 else { return }
+        items.append(items.remove(at: index))
+    }
+
+    private func userMessage(_ text: String, images: [ChatImage]) -> [String: Any] {
+        var content: [[String: Any]] = images.map {
+            ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType, "data": $0.data.base64EncodedString()]]
         }
+        if !text.isEmpty { content.append(["type": "text", "text": text]) }
+        return ["type": "user", "message": ["role": "user", "content": content]]
     }
 
     func cancelQueued(_ id: String) -> String? {
@@ -572,11 +594,7 @@ final class ChatSession {
     }
 
     private func deliver(_ text: String, images: [ChatImage]) {
-        var content: [[String: Any]] = images.map {
-            ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType, "data": $0.data.base64EncodedString()]]
-        }
-        if !text.isEmpty { content.append(["type": "text", "text": text]) }
-        guard write(["type": "user", "message": ["role": "user", "content": content]]) else {
+        guard write(userMessage(text, images: images)) else {
             items.append(.notice(id: UUID().uuidString, text: "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.", isError: true))
             busy = false
             return
@@ -597,10 +615,7 @@ final class ChatSession {
         guard running, !busy, !budgetPaused, !queuedPrompts.isEmpty else { return false }
         let next = queuedPrompts.removeFirst()
         queuedIDs.removeAll { $0 == next.id }
-        if let index = items.firstIndex(where: { $0.id == "u" + next.id }), index != items.count - 1 {
-            let item = items.remove(at: index)
-            items.append(item)
-        }
+        moveToEnd(next.id)
         deliver(next.text, images: next.images)
         return true
     }
@@ -758,6 +773,7 @@ final class ChatSession {
     }
 
     private func handleStream(_ o: [String: Any]) {
+        continueTurnIfSettling()
         guard let ev = o["event"] as? [String: Any], let type = ev["type"] as? String else { return }
         let parent = o["parent_tool_use_id"] as? String
         switch type {
@@ -806,6 +822,7 @@ final class ChatSession {
     }
 
     private func handleAssistant(_ o: [String: Any]) {
+        continueTurnIfSettling()
         guard let msg = o["message"] as? [String: Any], let content = msg["content"] as? [[String: Any]] else { return }
         let parent = o["parent_tool_use_id"] as? String
         let mid = (msg["id"] as? String) ?? "m"
@@ -938,7 +955,6 @@ final class ChatSession {
     }
 
     private func handleResult(_ o: [String: Any]) {
-        busy = false
         status = nil
         let before = totalCost
         if let c = o["total_cost_usd"] as? Double {
@@ -958,7 +974,27 @@ final class ChatSession {
         }
         control("get_context_usage", [:])
         trimItems()
+        guard injectedThisTurn > 0 else {
+            finishTurn()
+            return
+        }
+        injectedThisTurn = 0
+        let work = DispatchWorkItem { [weak self] in self?.finishTurn() }
+        settleTurn = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    private func finishTurn() {
+        settleTurn = nil
+        busy = false
         if !flushQueue() { onTurnFinished?() }
+    }
+
+    private func continueTurnIfSettling() {
+        guard let work = settleTurn else { return }
+        work.cancel()
+        settleTurn = nil
+        turnStartedAt = Date()
     }
 
     func trimItems(limit: Int = 2000) {
