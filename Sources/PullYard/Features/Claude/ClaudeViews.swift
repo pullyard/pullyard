@@ -1676,6 +1676,15 @@ struct ControlMenu<Content: View>: View {
 enum InspectorTab: String, CaseIterable, Identifiable {
     case changes, tasks, files, pr
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .changes: return "Changes"
+        case .tasks: return "Tasks"
+        case .files: return "Files"
+        case .pr: return "PR"
+        }
+    }
 }
 
 struct ClaudeInspector: View {
@@ -1683,22 +1692,72 @@ struct ClaudeInspector: View {
     var expanded = false
     var onToggleExpand: (() -> Void)?
     @AppStorage("agents.inspectorTab") private var selection: InspectorTab = .changes
+    @AppStorage("agents.inspectorHidden") private var hiddenRaw = ""
+
+    private var hidden: Set<InspectorTab> {
+        Set(hiddenRaw.split(separator: ",").compactMap { InspectorTab(rawValue: String($0)) })
+    }
+
+    private var available: [InspectorTab] {
+        InspectorTab.allCases.filter { $0 != .tasks || tab.chat != nil }
+    }
+
+    private var visible: [InspectorTab] {
+        let shown = available.filter { !hidden.contains($0) }
+        return shown.isEmpty ? Array(available.prefix(1)) : shown
+    }
+
+    private var current: InspectorTab {
+        visible.contains(selection) ? selection : (visible.first ?? .changes)
+    }
 
     private var tabs: [TabItem<InspectorTab>] {
-        var items = [TabItem(id: InspectorTab.changes, title: "Changes", icon: "plusminus", badge: tab.git.changes.isEmpty ? nil : "\(tab.git.changes.count)", badgeColor: .syAmber)]
-        if let chat = tab.chat {
-            let running = chat.taskCalls.filter { ChatTaskState($0) == .running }.count
-            items.append(TabItem(id: InspectorTab.tasks, title: "Tasks", icon: "terminal", badge: running > 0 ? "\(running)" : nil, badgeColor: .sySky))
+        visible.map { item in
+            switch item {
+            case .changes:
+                return TabItem(id: item, title: item.title, icon: "plusminus", badge: tab.git.changes.isEmpty ? nil : "\(tab.git.changes.count)", badgeColor: .syAmber)
+            case .tasks:
+                let running = tab.chat?.taskCalls.filter { ChatTaskState($0) == .running }.count ?? 0
+                return TabItem(id: item, title: item.title, icon: "terminal", badge: running > 0 ? "\(running)" : nil, badgeColor: .sySky)
+            case .files:
+                return TabItem(id: item, title: item.title, icon: "folder")
+            case .pr:
+                return TabItem(id: item, title: item.title, icon: "arrow.triangle.pull")
+            }
         }
-        items.append(TabItem(id: InspectorTab.files, title: "Files", icon: "folder"))
-        items.append(TabItem(id: InspectorTab.pr, title: "PR", icon: "arrow.triangle.pull"))
-        return items
+    }
+
+    private func setVisible(_ item: InspectorTab, _ show: Bool) {
+        var set = hidden
+        if show { set.remove(item) } else { set.insert(item) }
+        hiddenRaw = InspectorTab.allCases.filter { set.contains($0) }.map(\.rawValue).joined(separator: ",")
+    }
+
+    @ViewBuilder
+    private var panelChoices: some View {
+        ForEach(available) { item in
+            Toggle(item.title, isOn: Binding(get: { !hidden.contains(item) }, set: { setVisible(item, $0) }))
+                .disabled(!hidden.contains(item) && visible.count == 1)
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                TabStrip(items: tabs, selection: $selection)
+                TabStrip(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }))
+                    .contextMenu { panelChoices }
+                Menu {
+                    panelChoices
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(Color.syMuted)
+                .padding(.trailing, onToggleExpand == nil ? 10 : 6)
+                .help("Choose which panels to show")
+                .accessibilityLabel("Choose panels")
                 if let onToggleExpand {
                     Button(action: onToggleExpand) {
                         Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -1712,7 +1771,7 @@ struct ClaudeInspector: View {
             }
             .padding(.top, 4)
             ClaudeHairline()
-            switch selection {
+            switch current {
             case .changes: ChangesPanel(tab: tab)
             case .tasks:
                 if let chat = tab.chat { ChatTasksPanel(chat: chat) } else { ChangesPanel(tab: tab) }
@@ -1720,6 +1779,8 @@ struct ClaudeInspector: View {
             case .pr: BranchPRPanel(tab: tab)
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .background(Theme.isBrand ? Color.syPanel : Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .leading) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(width: 1) } }
     }

@@ -21,8 +21,9 @@ struct TabStrip<ID: Hashable>: View {
     var body: some View {
         let titles = fullWidth == 0 || available == 0 || fullWidth <= available
         strip(titles: titles)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+            .clipped()
             .onChange(of: items.map { "\($0.title)|\($0.badge ?? "")" }) { fullWidth = 0 }
             .animation(Motion.spring, value: selection)
     }
