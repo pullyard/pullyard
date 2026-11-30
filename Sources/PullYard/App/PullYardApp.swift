@@ -50,6 +50,7 @@ struct PullYardApp: App {
                     RootView()
                         .environment(app)
                         .onOpenURL { app.handle(url: $0) }
+                        .modifier(MenuBarStatusAttach(app: app))
                 }
             }
         }
@@ -134,13 +135,6 @@ struct PullYardApp: App {
         }
         .defaultSize(width: 1120, height: 820)
         .commandsRemoved()
-
-        MenuBarExtra(isInserted: Binding(get: { app.showMenuBar }, set: { app.showMenuBar = $0 })) {
-            ThemedRoot { MenuBarView().environment(app) }
-        } label: {
-            MenuBarLabel(app: app)
-        }
-        .menuBarExtraStyle(.window)
 
         Window("Software Update", id: "update") {
             ThemedRoot { UpdateView() }

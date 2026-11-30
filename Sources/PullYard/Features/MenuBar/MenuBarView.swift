@@ -1,24 +1,19 @@
 import SwiftUI
 
-struct MenuBarLabel: View {
+struct MenuBarStatusAttach: ViewModifier {
     let app: AppModel
+    @Environment(\.openWindow) private var openWindow
 
-    var body: some View {
-        let count = app.reviewRequestCount
-        if count > 0 {
-            HStack(spacing: 2) {
-                Image(systemName: "ferry").accessibilityLabel("PullYard")
-                Text("\(count)")
-            }
-        } else {
-            Image(systemName: "ferry").accessibilityLabel("PullYard")
+    func body(content: Content) -> some View {
+        content.onAppear {
+            MenuBarStatusItem.shared.openWindow = { id in openWindow(id: id) }
+            MenuBarStatusItem.shared.attach(app)
         }
     }
 }
 
 struct MenuBarView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openWindow) private var openWindow
     @State private var rows = RowAppearTracker()
     @State private var ready = false
     @State private var refreshing = false
@@ -199,6 +194,11 @@ struct MenuBarView: View {
         if app.section == .claude || app.section == nil { app.section = .prs(app.forgeCaps.pullFilters.first ?? .mine) }
         app.forgeSelection = item
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func openWindow(id: String) {
+        MenuBarStatusItem.shared.close()
+        MenuBarStatusItem.shared.openWindow?(id)
     }
 
     private func show(_ route: Route?) {
