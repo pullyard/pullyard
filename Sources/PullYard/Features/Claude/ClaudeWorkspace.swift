@@ -150,7 +150,7 @@ final class ClaudeTab: Identifiable {
 
     var isDraft: Bool {
         guard kind == .chat, sessionId.isEmpty, let chat else { return false }
-        return chat.items.isEmpty && !chat.busy
+        return !chat.hasItems && !chat.busy
     }
 
     func applyEnvironment(_ id: String?) {

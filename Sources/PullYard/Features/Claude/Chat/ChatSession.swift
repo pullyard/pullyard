@@ -200,7 +200,13 @@ final class ChatSession {
     let folder: String
     let configDir: String?
     var sessionId: String?
-    var items: [ChatItem] = []
+    var items: [ChatItem] = [] {
+        didSet {
+            let has = !items.isEmpty
+            if hasItems != has { hasItems = has }
+        }
+    }
+    private(set) var hasItems = false
     var historyLoading = false
     @ObservationIgnored var ledger: AgentUsageLedger? = .shared
     @ObservationIgnored var announceResume = true

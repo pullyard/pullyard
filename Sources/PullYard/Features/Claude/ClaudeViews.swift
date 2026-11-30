@@ -306,18 +306,7 @@ struct ClaudeProjectsColumn: View {
         let listedTabs = ws.listedTabs
         if !listedTabs.isEmpty {
             AgentSectionHeader(title: "Open", collapsed: $openCollapsed, count: listedTabs.count) {
-                Text(ws.totalMemory > 0 ? ProcessMemory.format(ws.totalMemory) : "0 MB")
-                    .font(.syCaption2.monospacedDigit())
-                    .foregroundStyle(Color.syDim)
-                    .help("Memory used by running Claude processes")
-                if ws.awakeCount > 0 {
-                    Button { ws.sleepAll() } label: { Image(systemName: "moon.zzz") }
-                        .buttonStyle(.borderless)
-                        .font(.syCaption)
-                        .foregroundStyle(Color.syMuted)
-                        .help("Sleep all idle sessions and free memory")
-                        .accessibilityLabel("Sleep all idle sessions")
-                }
+                OpenTabsMemory(ws: ws)
             }
             ForEach(openCollapsed ? [] : listedTabs) { tab in
                 OpenTabRow(tab: tab, selected: ws.selectedTabID == tab.id, pinned: prefs.isPinned(tab.sessionId))
@@ -352,6 +341,7 @@ struct ClaudeProjectsColumn: View {
                 .padding(.horizontal, 8)
                 .padding(.top, 6)
         }
+        let groups = groups
         if !groups.isEmpty, !(groups.count == 1 && groups[0].headerless && groups[0].sessions.isEmpty) {
             AgentSectionHeader(title: prefs.grouping == .none ? "Recent" : prefs.grouping == .account ? "Accounts" : "Projects") {
                 Menu {
@@ -439,6 +429,25 @@ struct ClaudeProjectsColumn: View {
 
     /// Selecting a session shows it in the list: the list switches to the session's
     /// account when it is filtered to another one, then scrolls to its row.
+    private struct OpenTabsMemory: View {
+        let ws: ClaudeWorkspace
+
+        var body: some View {
+            Text(ws.totalMemory > 0 ? ProcessMemory.format(ws.totalMemory) : "0 MB")
+                .font(.syCaption2.monospacedDigit())
+                .foregroundStyle(Color.syDim)
+                .help("Memory used by running Claude processes")
+            if ws.awakeCount > 0 {
+                Button { ws.sleepAll() } label: { Image(systemName: "moon.zzz") }
+                    .buttonStyle(.borderless)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+                    .help("Sleep all idle sessions and free memory")
+                    .accessibilityLabel("Sleep all idle sessions")
+            }
+        }
+    }
+
     private func reveal(_ tab: ClaudeTab, proxy: ScrollViewProxy) {
         guard !tab.sessionId.isEmpty else { return }
         let owner = tab.profile?.id ?? ws.sessionsByID[tab.sessionId]?.profileID ?? ClaudeProfiles.defaultID
@@ -1573,8 +1582,12 @@ struct ClaudeControlBar: View {
             }
             } else if let chat = tab.chat, chat.totalCost > 0 || chat.sessionId != nil {
                 Text(chat.model.replacingOccurrences(of: "claude-", with: "")).font(.syCaption).foregroundStyle(Color.syMuted)
+                    .lineLimit(1)
+                    .fixedSize()
                 if chat.totalCost > 0, SessionCost.billedPerUse || SessionCost.budget > 0 {
                     Text(SessionCost.format(chat.totalCost))
+                        .lineLimit(1)
+                        .fixedSize()
                         .font(.syCaption.monospacedDigit())
                         .foregroundStyle(chat.budgetPaused ? Color.syAmber : Color.syMuted)
                         .help(SessionCost.budget > 0 ? "Session cost · limit \(SessionCost.format(SessionCost.budget))" : "Session cost")
