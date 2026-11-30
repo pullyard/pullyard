@@ -209,6 +209,8 @@ final class JiraBoardStore: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var generation = 0
+    private var loadedAt: [JiraBoardTab: Date] = [:]
+    private static let staleAfter: TimeInterval = 60
     let isDemo = ProcessInfo.processInfo.arguments.contains("-PYDemo")
 
     private init() {
@@ -290,11 +292,18 @@ final class JiraBoardStore: ObservableObject {
         loadedSprint = false
         loadedBacklog = false
         loadedList = false
+        loadedAt = [:]
         error = nil
+    }
+
+    private func isStale(_ tab: JiraBoardTab) -> Bool {
+        guard let at = loadedAt[tab] else { return false }
+        return Date.now.timeIntervalSince(at) > Self.staleAfter
     }
 
     func load(_ tab: JiraBoardTab, force: Bool = false) async {
         guard !isDemo, let client, let site else { return }
+        let refresh = force || isStale(tab)
         let token = generation
         loading = true
         defer { if token == generation { loading = false } }
@@ -322,7 +331,7 @@ final class JiraBoardStore: ObservableObject {
             }
             switch tab {
             case .sprint:
-                guard force || !loadedSprint else { return }
+                guard refresh || !loadedSprint else { return }
                 async let config = try? client.columns(board: board.id)
                 let active = board.isScrum ? ((try? await client.sprints(board: board.id, states: "active")) ?? []).first : nil
                 let cards: [JiraCard]
@@ -337,8 +346,9 @@ final class JiraBoardStore: ObservableObject {
                 sprint = active
                 sprintCards = cards
                 loadedSprint = true
+                loadedAt[.sprint] = .now
             case .backlog:
-                guard force || !loadedBacklog else { return }
+                guard refresh || !loadedBacklog else { return }
                 var groups: [JiraBacklogGroup] = []
                 if board.isScrum {
                     let sprints = (try? await client.sprints(board: board.id, states: "active,future")) ?? []
@@ -353,13 +363,15 @@ final class JiraBoardStore: ObservableObject {
                 guard token == generation else { return }
                 backlog = groups
                 loadedBacklog = true
+                loadedAt[.backlog] = .now
             case .list:
-                guard force || !loadedList else { return }
+                guard refresh || !loadedList else { return }
                 let page = try await client.cards("/rest/agile/1.0/board/\(board.id)/issue", jql: "ORDER BY updated DESC", limit: 50)
                 guard token == generation else { return }
                 list = page.cards
                 listTotal = page.total
                 loadedList = true
+                loadedAt[.list] = .now
             }
             error = nil
         } catch {

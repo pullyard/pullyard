@@ -67,7 +67,7 @@ struct OverviewView: View {
         .background(BrandBackdrop())
         .refreshable {
             pulling = true
-            await model.refreshOverview()
+            await refreshAll()
             pulling = false
         }
         .pullToRefreshLogo(isRefreshing: pulling)
@@ -75,7 +75,7 @@ struct OverviewView: View {
         .accountButton()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await model.refreshOverview() } } label: { RefreshGlyph(isRefreshing: model.isRefreshing) }
+                Button { Task { await refreshAll() } } label: { RefreshGlyph(isRefreshing: model.isRefreshing || JiraBoardStore.shared.loading) }
                     .disabled(model.isRefreshing)
                     .accessibilityLabel("Refresh")
             }
@@ -85,6 +85,12 @@ struct OverviewView: View {
             await model.refreshOverview()
         }
         .feedbackChrome { Task { await model.refreshOverview() } }
+    }
+
+    private func refreshAll() async {
+        async let jira: Void = JiraBoardStore.shared.load(.sprint, force: true)
+        await model.refreshOverview()
+        await jira
     }
 
     private var header: some View {

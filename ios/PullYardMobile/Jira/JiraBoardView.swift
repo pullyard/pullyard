@@ -54,6 +54,7 @@ struct JiraBoardView: View {
     @ObservedObject private var store = JiraBoardStore.shared
     @ObservedObject private var jira = JiraStore.shared
     @AppStorage("jira.board.tab") private var tab: JiraBoardTab = .sprint
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("jira.board.onlyMe") private var onlyMe = true
     @State private var query = ""
     @State private var person: String?
@@ -92,6 +93,9 @@ struct JiraBoardView: View {
             JiraCardSheet(key: card.key).pySheetStyle()
         }
         .onChange(of: tab) { column = nil }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await store.load(tab) } }
+        }
     }
 
     private var searchPrompt: String {
@@ -114,6 +118,11 @@ struct JiraBoardView: View {
                 }
             }
             .accessibilityElement(children: .combine)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { Task { await store.load(tab, force: true) } } label: { RefreshGlyph(isRefreshing: store.loading) }
+                .disabled(store.loading)
+                .accessibilityLabel("Refresh")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {

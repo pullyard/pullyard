@@ -182,6 +182,7 @@ struct RootView: View {
                 KeyboardDismisser.install()
                 model.reloadFocus()
                 model.handleForeground()
+                Task { await JiraBoardStore.shared.load(.sprint) }
                 consumePendingLink()
             }
             if phase == .background {
