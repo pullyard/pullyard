@@ -392,7 +392,7 @@ struct AgentActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 10) {
-                        AgentWake(phase: phase)
+                        AgentInfoRow(phase: phase, steps: context.state.steps, mac: context.attributes.mac)
                         AgentDetailLine(state: context.state, stale: context.isStale)
                         AgentPermissionButtons(session: context.attributes.session, state: context.state)
                     }
@@ -491,32 +491,35 @@ private struct AgentTimer: View {
     }
 }
 
-private struct AgentWake: View {
+private struct AgentInfoRow: View {
     let phase: AgentActivityAttributes.ContentState.Phase
+    let steps: Int
+    let mac: String?
 
     var body: some View {
         let active = phase == .working || phase == .waiting
-        ZStack {
-            WaveLine(phase: 0, amplitude: active ? 3 : 0)
-                .stroke(
-                    active
-                        ? AnyShapeStyle(LinearGradient(colors: [WidgetPalette.violet, WidgetPalette.sky, AgentPhaseStyle.color(phase)], startPoint: .leading, endPoint: .trailing))
-                        : AnyShapeStyle(AgentPhaseStyle.color(phase).opacity(0.6)),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                )
+        HStack(spacing: 6) {
+            if let mac {
+                Image(systemName: "laptopcomputer")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(mac)
+                    .lineLimit(1)
+                Text("·")
+            }
+            Text(steps == 1 ? "1 step" : "\(steps) steps")
+                .monospacedDigit()
+            Spacer(minLength: 6)
             if !active {
-                HStack {
-                    Spacer()
-                    Image(systemName: AgentPhaseStyle.symbol(phase))
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(WidgetPalette.navy)
-                        .frame(width: 18, height: 18)
-                        .background(Circle().fill(AgentPhaseStyle.color(phase)))
-                }
+                Image(systemName: AgentPhaseStyle.symbol(phase))
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(WidgetPalette.navy)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(AgentPhaseStyle.color(phase)))
             }
         }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.white.opacity(0.6))
         .frame(height: 18)
-        .accessibilityHidden(true)
     }
 }
 
@@ -605,7 +608,7 @@ private struct AgentLockScreenView: View {
                     .minimumScaleFactor(0.6)
                     .frame(width: 96, alignment: .trailing)
             }
-            AgentWake(phase: phase)
+            AgentInfoRow(phase: phase, steps: context.state.steps, mac: nil)
             AgentDetailLine(state: context.state, stale: context.isStale)
             AgentPermissionButtons(session: context.attributes.session, state: context.state)
         }
