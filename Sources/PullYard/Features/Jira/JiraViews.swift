@@ -651,6 +651,7 @@ struct JiraIssueCard: View {
     let onChange: (JiraIssue) -> Void
     @State private var transitions: [JiraTransition] = []
     @State private var loadingTransitions = false
+    @State private var transitionsError: String?
     @State private var moving = false
     @State private var error: String?
     @State private var expanded = false
@@ -952,7 +953,30 @@ struct JiraIssueCard: View {
                     }
                     .padding(10)
                 } else {
-                    Text("No transitions available").font(.syCaption).foregroundStyle(Color.syMuted).padding(10)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let transitionsError {
+                            Label(transitionsError, systemImage: "exclamationmark.triangle.fill")
+                                .font(.syCaption)
+                                .foregroundStyle(Color.syAmber)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        } else {
+                            Text("Jira offers no moves from this status for your account. Your Jira permissions or the workflow may not allow it.")
+                                .font(.syCaption)
+                                .foregroundStyle(Color.syMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(spacing: 12) {
+                            Button("Try again") { Task { await loadTransitions() } }
+                                .buttonStyle(.link)
+                            if let url = URL(string: issue.url) {
+                                Button("Open in Jira") { LinkBrowser.open(url) }
+                                    .buttonStyle(.link)
+                            }
+                        }
+                        .font(.syCaption)
+                    }
+                    .padding(10)
                 }
             } else {
                 ForEach(orderedTransitions) { t in
@@ -972,10 +996,19 @@ struct JiraIssueCard: View {
     }
 
     private func loadTransitions() async {
-        guard let client = JiraConnections.shared.client(for: issue.connectionID) else { return }
+        guard let client = JiraConnections.shared.client(for: issue.connectionID) else {
+            transitionsError = "This ticket's Jira connection isn't available. Reconnect Jira in Settings."
+            return
+        }
         loadingTransitions = true
-        transitions = (try? await client.transitions(issue.key)) ?? []
-        loadingTransitions = false
+        defer { loadingTransitions = false }
+        do {
+            transitions = try await client.transitions(issue.key)
+            transitionsError = nil
+        } catch {
+            transitions = []
+            transitionsError = error.localizedDescription
+        }
     }
 
     private func move(_ t: JiraTransition) {
