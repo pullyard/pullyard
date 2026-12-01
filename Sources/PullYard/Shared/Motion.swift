@@ -64,7 +64,7 @@ struct HoverHighlight: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: radius).fill(color.opacity(hovering ? 0.06 : 0)))
-            .onHover { h in withAnimation(Motion.fade) { hovering = h } }
+            .onScrollSafeHover { h in withAnimation(Motion.fade) { hovering = h } }
     }
 }
 

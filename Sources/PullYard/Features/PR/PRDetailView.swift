@@ -1139,7 +1139,7 @@ private struct CommitTimelineRow: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
     }
 }
 

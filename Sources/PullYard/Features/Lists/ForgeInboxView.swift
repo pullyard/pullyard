@@ -116,7 +116,7 @@ struct ForgeNotificationRow: View {
             .opacity(hovering ? 1 : 0.45)
         }
         .padding(.vertical, 5)
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
     }
 }
 

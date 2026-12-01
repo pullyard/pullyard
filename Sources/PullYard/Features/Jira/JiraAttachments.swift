@@ -300,7 +300,7 @@ struct JiraAttachmentTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .help(attachment.filename)
         .accessibilityLabel("\(attachment.kind == .video ? "Video" : attachment.kind == .image ? "Image" : "File") \(attachment.filename)")
         .task(id: attachment.id) {

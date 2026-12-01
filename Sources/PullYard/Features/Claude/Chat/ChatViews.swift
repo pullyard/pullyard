@@ -8,6 +8,7 @@ struct ChatView: View {
     let chat: ChatSession
     @State private var follow = ChatFollow()
     @State private var search = ChatSearchState()
+    @State private var tableController = ChatTableController()
 
     private var searchMatches: [String] { search.open ? search.matches(in: chat.items) : [] }
 
@@ -18,6 +19,42 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !ScrollProbe.experiment("tablechat") && !ScrollProbe.experiment("swiftuichat") {
+                // Transcript as an HTML page in WKWebView (see Web/WebChatCore.swift).
+                WebChatView(tab: tab, chat: chat, highlight: currentMatch, controller: tableController)
+                    .background {
+                        // The native WorkingIndicator / PermissionCard shortcuts, kept for the web
+                        // transcript so they work while the composer has focus.
+                        if chat.busy {
+                            Button("") { chat.interrupt() }.keyboardShortcut(.escape, modifiers: []).hidden()
+                        }
+                        if let p = chat.pendingPermissions.first(where: { !$0.resolved }), p.toolName != "AskUserQuestion", p.toolName != "ExitPlanMode" {
+                            Button("") { chat.respond(p, allow: true) }.keyboardShortcut(.return, modifiers: [.command]).hidden()
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if search.open {
+                            ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
+                                .transition(.opacity)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        ChatTableJumpToLatest(controller: tableController, chat: chat)
+                    }
+            } else if !ScrollProbe.experiment("swiftuichat") {
+                // AppKit table: scrolls on AppKit's concurrent scrolling thread (see ChatTableList).
+                let entries = chat.displayItems
+                ChatTableList(tab: tab, chat: chat, entries: entries, starts: Self.turnStarts(entries), highlight: currentMatch, controller: tableController)
+                    .overlay(alignment: .topTrailing) {
+                        if search.open {
+                            ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
+                                .transition(.opacity)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        ChatTableJumpToLatest(controller: tableController, chat: chat)
+                    }
+            } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -112,6 +149,7 @@ struct ChatView: View {
                 .overlay(alignment: .bottom) {
                     JumpToLatestOverlay(follow: follow, chat: chat, proxy: proxy)
                 }
+            }
             }
             if chat.sleeping && !chat.running {
                 HStack(spacing: 8) {
@@ -450,7 +488,7 @@ struct JumpToLatestButton: View {
             .offset(y: hover ? -2 : 0)
         }
         .buttonStyle(PressReporter(pressed: $pressed))
-        .onHover { h in withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { hover = h } }
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: newCount)
         .help(newCount > 0 ? "\(newCount) new — jump to the latest message" : "Jump to the latest message")
     }
@@ -675,7 +713,7 @@ struct WelcomeSuggestionButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
-        .onHover { h in withAnimation(Motion.fade) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
     }
 }
 
@@ -1016,7 +1054,7 @@ struct LingeringHover: ViewModifier {
     @State private var hide: DispatchWorkItem?
 
     func body(content: Content) -> some View {
-        content.onHover { inside in
+        content.onScrollSafeHover { inside in
             hide?.cancel()
             if inside {
                 withAnimation(Motion.fade) { hover = true }
@@ -1054,7 +1092,7 @@ private struct BubbleImage: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .animation(Motion.quick, value: hover)
         .help("Open preview")
         .accessibilityLabel("Open attached image")
@@ -1082,7 +1120,7 @@ struct MessageActionButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .help(help)
         .accessibilityLabel(help)
     }
@@ -1320,7 +1358,9 @@ struct ToolDetails: View {
             case "ExitPlanMode":
                 MarkdownView(text: call.string("plan") ?? "")
             case "AskUserQuestion":
-                ForEach(Array((call.input["questions"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, q in
+                // While the question card is open it already shows each question above its options.
+                let asking = call.permission.map { !$0.resolved } ?? false
+                ForEach(Array((asking ? [] : call.input["questions"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, q in
                     Text(q["question"] as? String ?? "").font(.syCallout.weight(.medium))
                 }
                 if let r = call.resultText { Text(r).font(.syCallout).foregroundStyle(Color.syMuted).textSelection(.enabled) }
@@ -1339,7 +1379,7 @@ struct ToolDetails: View {
         }
     }
 
-    private var bashOutput: String? {
+    var bashOutput: String? {
         if let s = call.structured {
             let out = (s["stdout"] as? String ?? "") + ((s["stderr"] as? String).flatMap { $0.isEmpty ? nil : "\n" + $0 } ?? "")
             return out.isEmpty ? call.resultText : out
@@ -1357,7 +1397,7 @@ struct ToolDetails: View {
         }
     }
 
-    private var diffLines: [DiffLine] {
+    var diffLines: [DiffLine] {
         if let patch = call.structured?["structuredPatch"] as? [[String: Any]], !patch.isEmpty {
             var out: [DiffLine] = []
             var idx = 0

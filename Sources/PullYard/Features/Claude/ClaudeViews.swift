@@ -47,6 +47,7 @@ struct ClaudeProjectsColumn: View {
     @State private var ready = false
     @State private var cursor: String?
     @FocusState private var listFocused: Bool
+    @State private var scrollProxy = PYScrollProxy()
 
     private var ws: ClaudeWorkspace { app.claude }
 
@@ -172,21 +173,19 @@ struct ClaudeProjectsColumn: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
                 .padding(.bottom, 2)
-            ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+            PYScrollView(proxy: scrollProxy) {
+                VStack(alignment: .leading, spacing: 0) {
                     listContent
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 6)
             }
             .onChange(of: cursor) { _, key in
-                if let key { withAnimation(Motion.fade) { proxy.scrollTo(key) } }
+                if let key { scrollProxy.scrollTo(key) }
             }
             .onChange(of: ws.selectedTabID) { _, id in
                 guard let id, let tab = ws.tabs.first(where: { $0.id == id }) else { return }
-                reveal(tab, proxy: proxy)
-            }
+                reveal(tab)
             }
         }
         .focusable()
@@ -315,6 +314,7 @@ struct ClaudeProjectsColumn: View {
                     .modifier(HoverHighlight(radius: 7))
                     .contentShape(Rectangle())
                     .id("tab:\(tab.id.uuidString)")
+                    .pyScrollID("tab:\(tab.id.uuidString)")
                     .onTapGesture {
                         ws.selectedTabID = tab.id
                         cursor = "tab:\(tab.id.uuidString)"
@@ -448,7 +448,7 @@ struct ClaudeProjectsColumn: View {
         }
     }
 
-    private func reveal(_ tab: ClaudeTab, proxy: ScrollViewProxy) {
+    private func reveal(_ tab: ClaudeTab) {
         guard !tab.sessionId.isEmpty else { return }
         let owner = tab.profile?.id ?? ws.sessionsByID[tab.sessionId]?.profileID ?? ClaudeProfiles.defaultID
         if let filter = ws.accountFilter, filter != owner, ClaudeProfiles.shared.hasSeveral,
@@ -460,7 +460,7 @@ struct ClaudeProjectsColumn: View {
         }
         let target = tab.sessionId
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            withAnimation(Motion.smooth) { proxy.scrollTo(target) }
+            scrollProxy.scrollTo(target)
         }
     }
 
@@ -551,6 +551,7 @@ struct ClaudeProjectsColumn: View {
         .rowAppear(s.id, ws.sessionRows)
         .contentShape(Rectangle())
         .id(s.id)
+        .pyScrollID(s.id)
         .onTapGesture {
             cursor = s.id
             listFocused = true
@@ -710,7 +711,7 @@ struct AgentAccountGroupHeader: View {
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover ? Color.syText.opacity(0.05) : Color.clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
         .help(profile.email ?? profile.label)
         .padding(.top, 4)
     }
@@ -829,8 +830,8 @@ struct AgentProjectPicker: View {
             .frame(height: 34)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.sySunken))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(searchFocused ? Color.syLineStrong : Color.syLine))
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+            PYScrollView {
+                VStack(alignment: .leading, spacing: 2) {
                     if !environments.isEmpty {
                         sectionTitle("Environments")
                         ForEach(environments) { env in
@@ -1023,7 +1024,7 @@ struct ProjectHeader: View {
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover ? Color.syText.opacity(0.05) : Color.clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
         .help(project.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
         .textCase(nil)
         .padding(.top, 4)
@@ -1470,7 +1471,7 @@ private struct AgentProjectCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
         .help("New session in \(path)")
     }
 }
@@ -2298,7 +2299,7 @@ struct InspectorPRDetail: View {
             .padding(10)
             ClaudeHairline()
             if let pr = model?.pr {
-                ScrollView { content(pr).padding(12) }
+                PYScrollView { content(pr).padding(12) }
                     .liveRefresh(updated: model?.lastUpdated, refreshing: model?.loading ?? false, footer: false, button: false) { await model?.load(full: true) }
             } else if let e = model?.error {
                 ErrorStateView(message: e) { Task { await model?.load() } }
@@ -2468,7 +2469,7 @@ struct AgentBranchMenu: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .onHover { hover = $0 }
+            .onScrollSafeHover { hover = $0 }
             .help(helpText(branch: branch, git: git))
             .popover(isPresented: $open, arrowEdge: .bottom) { panel(branch: branch, git: git) }
         } else {
@@ -2702,7 +2703,7 @@ private struct BranchPanelRow: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .allowsHitTesting(!current)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(current ? [.isSelected] : [])
     }
 }
@@ -2800,7 +2801,7 @@ private struct ClaudeTabChip: View {
         .onTapGesture { ws.selectedTabID = tab.id }
         .simultaneousGesture(TapGesture(count: 2).onEnded { AgentTabMenu.rename(tab, ws: ws) })
         .contextMenu { AgentTabMenu(tab: tab, ws: ws) }
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(tab.title), \(tab.projectName), \(tab.state.title)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

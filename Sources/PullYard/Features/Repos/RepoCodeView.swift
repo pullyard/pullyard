@@ -248,7 +248,7 @@ struct RepoCodeView: View {
             }
             .padding([.horizontal, .bottom], 10)
         case .image(let img):
-            ScrollView([.horizontal, .vertical]) {
+            PYScrollView([.horizontal, .vertical]) {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fit)

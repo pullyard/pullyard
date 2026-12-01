@@ -844,7 +844,7 @@ private struct StackListRow: View {
         )
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(current || opening ? Color.syIndigo.opacity(0.5) : Color.clear))
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
+        .onScrollSafeHover { hovered = $0 }
         .onTapGesture(perform: onOpen)
         .contextMenu {
             Button("Open #\(node.number)", action: onOpen).disabled(current)

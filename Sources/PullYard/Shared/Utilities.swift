@@ -377,7 +377,7 @@ struct StatusChip: View {
         .background(Capsule().fill(color.opacity(hovering ? 0.2 : (scheme == .dark ? 0.18 : 0.12))))
         .overlay { if contrast == .increased { Capsule().strokeBorder(color, lineWidth: 1) } }
         .fixedSize()
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
     }
 }
 

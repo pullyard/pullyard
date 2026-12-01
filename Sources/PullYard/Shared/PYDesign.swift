@@ -217,7 +217,7 @@ struct PYListRow: ViewModifier {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onHover { hover = $0 }
+                .onScrollSafeHover { hover = $0 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 22))
                 .listRowBackground(PYListRowBackground(selected: selected, hover: hover))
                 .listRowSeparator(.hidden)

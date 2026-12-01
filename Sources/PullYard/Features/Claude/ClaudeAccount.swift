@@ -256,7 +256,7 @@ struct ClaudeAuthView: View {
     static let installCommand = "curl -fsSL https://claude.ai/install.sh | bash"
 
     var body: some View {
-        ScrollView {
+        PYScrollView {
             VStack(spacing: 18) {
                 Image(systemName: "terminal").font(.system(size: 34, weight: .light)).foregroundStyle(Color.syMuted)
                 Text("Agents").font(.syTitle.weight(.bold)).foregroundStyle(Color.syText)

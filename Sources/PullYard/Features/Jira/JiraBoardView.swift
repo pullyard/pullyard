@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What one Jira account's board looked like the last time it was fetched.
 struct JiraBoardSnapshot: Codable, Equatable {
@@ -696,7 +697,7 @@ struct JiraBoardView: View {
                         .padding(.vertical, 6)
                         .onTapGesture { model.error = nil }
                 }
-                ScrollView(.horizontal) {
+                PYScrollView(.horizontal) {
                     let groups = model.grouped(visibleIssues)
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(Array(groups.enumerated()), id: \.element.column.id) { index, entry in
@@ -771,6 +772,47 @@ struct JiraAccountTabs: View {
     }
 }
 
+/// Drop handling for a column's card list: finds the card under the pointer from the measured
+/// card frames, shows the insertion mark on it, and drops the dragged key before that card.
+private struct CardListDropDelegate: DropDelegate {
+    let order: [String]
+    let frames: [String: CGRect]
+    let enabled: Bool
+    @Binding var target: String?
+    let onDrop: (String, String?) -> Void
+
+    /// The card the pointer is over; a gap between cards belongs to the card below it.
+    private func card(at point: CGPoint) -> String? {
+        order.first { key in frames[key].map { point.y <= $0.maxY } ?? false }
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { enabled && info.hasItemsConforming(to: [.text]) }
+
+    func dropEntered(info: DropInfo) { target = card(at: info.location) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let key = card(at: info.location)
+        if key != target { target = key }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { target = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let before = card(at: info.location)
+        target = nil
+        guard enabled, let provider = info.itemProviders(for: [.text]).first else { return false }
+        _ = provider.loadTransferable(type: String.self) { result in
+            guard case .success(let key) = result else { return }
+            DispatchQueue.main.async {
+                guard key != before else { return }
+                onDrop(key, before)
+            }
+        }
+        return true
+    }
+}
+
 struct JiraBoardColumnView: View, Equatable {
     let column: JiraBoardColumn
     let issues: [JiraIssue]
@@ -782,7 +824,9 @@ struct JiraBoardColumnView: View, Equatable {
     let onDrop: (String, String?) -> Void
     @State private var targeted = false
     @State private var targetCard: String?
+    @State private var cardFrames: [String: CGRect] = [:]
     @Environment(\.colorScheme) private var scheme
+    private static let cardSpace = "jira.board.cards"
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 20, style: .continuous) }
 
@@ -806,8 +850,8 @@ struct JiraBoardColumnView: View, Equatable {
             .padding(.top, 14)
             .padding(.bottom, 10)
             .accessibilityElement(children: .combine)
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 10) {
+            PYScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 10) {
                     if issues.isEmpty { emptySlot }
                     ForEach(issues) { issue in
                         JiraBoardCard(issue: issue, busy: moving.contains(issue.key)) { onOpen(issue) }
@@ -825,21 +869,20 @@ struct JiraBoardColumnView: View, Equatable {
                                         .transition(.opacity)
                                 }
                             }
-                            .dropDestination(for: String.self) { keys, _ in
-                                guard canDrop, let key = keys.first, key != issue.key else { return false }
-                                onDrop(key, issue.key)
-                                return true
-                            } isTargeted: { on in
-                                if on { targetCard = issue.key } else if targetCard == issue.key { targetCard = nil }
-                            }
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: { cardFrames[issue.key] = $0 }
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
                 .padding(.bottom, 10)
+                .coordinateSpace(.named(Self.cardSpace))
+                // One drop target for the whole list instead of one per card: each per-card
+                // `dropDestination` adds an AppKit view, and AppKit walks every view on each scroll
+                // frame (measured on a ~100-card board: ~7 ms → ~2 ms of main thread per frame).
+                .onDrop(of: [.text], delegate: CardListDropDelegate(
+                    order: issues.map(\.key), frames: cardFrames, enabled: canDrop, target: $targetCard, onDrop: onDrop))
                 .animation(Motion.fade, value: targetCard)
             }
-            .scrollIndicators(.never)
         }
         .frame(width: 292)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -931,7 +974,9 @@ struct JiraBoardCard: View {
         .onTapGesture(perform: onOpen)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Open", onOpen)
-        .onHover { h in withAnimation(Motion.fade) { hover = h } }
+        .onScrollSafeHover { h in
+            withAnimation(Motion.fade) { hover = h }
+        }
         .help("\(issue.key) · \(issue.status)")
         .contextMenu {
             Button("Open in Jira") { openInBrowser(issue.url) }
@@ -1237,7 +1282,7 @@ private struct JiraPeopleRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(Color.syText.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0))
-            .onHover { hover = $0 }
+            .onScrollSafeHover { hover = $0 }
     }
 }
 
@@ -1324,7 +1369,7 @@ struct AvatarStackItem<Content: View>: View {
             .background(Circle().fill(selected ? Color.syAccent : Color.syPanel))
             .scaleEffect(hover ? 1.08 : 1)
             .animation(Motion.fade, value: hover)
-            .onHover { hover = $0 }
+            .onScrollSafeHover { hover = $0 }
             .contentShape(Circle())
     }
 }

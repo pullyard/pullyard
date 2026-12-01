@@ -268,4 +268,92 @@ final class ChatScrollPerfTests: XCTestCase {
         streamRun("full", window: w, text: text)
         w.close()
     }
+
+    // A window shaped like the app: a heavy sidebar next to the chat. Compares the chat
+    // inline in the window's graph against the chat in its own ScrollIsland.
+    private struct HeavySidebar: View {
+        @State private var hover: Int?
+        var body: some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(0..<160, id: \.self) { i in
+                        HStack {
+                            Circle().fill(LinearGradient(colors: [.purple, .blue], startPoint: .top, endPoint: .bottom)).frame(width: 10, height: 10)
+                            VStack(alignment: .leading) {
+                                Text("Session \(i) with a long-ish title").lineLimit(1)
+                                Text("folder/path/\(i) · 3 min ago").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(hover == i ? Color.gray.opacity(0.2) : .clear))
+                        .onHover { hover = $0 ? i : nil }
+                        .help("Session \(i)")
+                    }
+                }
+            }
+            .frame(width: 300)
+        }
+    }
+
+    private func runShell(_ name: String, island: Bool) {
+        let chat = makeChat()
+        let follow = ChatFollow()
+        let content = list(chat, .full, follow: follow)
+        let root = HStack(spacing: 0) {
+            HeavySidebar()
+            if island { ScrollIsland { content } } else { content }
+        }
+        let w = window(root)
+        w.setContentSize(NSSize(width: 1300, height: 900))
+        settle(0.4)
+        follow.stick = false
+        scrollRun(name, window: w)
+        w.close()
+    }
+
+    func testShellInline() { runShell("shell-inline", island: false) }
+    func testShellIsland() { runShell("shell-island", island: true) }
+
+    // The app's window chrome: full-size content under a transparent titlebar with a
+    // toolbar. Compared against a plain titled window to see what the chrome costs.
+    private func chromeWindow<V: View>(_ view: V, fullSize: Bool, toolbar: Bool) -> NSWindow {
+        var mask: NSWindow.StyleMask = [.titled, .resizable, .closable, .miniaturizable]
+        if fullSize { mask.insert(.fullSizeContentView) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 900), styleMask: mask, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        if fullSize {
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+        }
+        if toolbar {
+            let tb = NSToolbar(identifier: "perf")
+            window.toolbar = tb
+            window.toolbarStyle = .unified
+        }
+        window.contentView = NSHostingView(rootView: view)
+        window.setFrameOrigin(NSPoint(x: 40, y: 40))
+        window.orderFrontRegardless()
+        settle(0.6)
+        return window
+    }
+
+    private func runChrome(_ name: String, fullSize: Bool, toolbar: Bool, island: Bool = false) {
+        let chat = makeChat()
+        let follow = ChatFollow()
+        let content = list(chat, .full, follow: follow)
+        let root = HStack(spacing: 0) {
+            HeavySidebar()
+            if island { ScrollIsland { content } } else { content }
+        }
+        let w = chromeWindow(root, fullSize: fullSize, toolbar: toolbar)
+        follow.stick = false
+        scrollRun(name, window: w)
+        w.close()
+    }
+
+    func testChromePlain() { runChrome("chrome-plain", fullSize: false, toolbar: false) }
+    func testChromeFullSize() { runChrome("chrome-fullsize", fullSize: true, toolbar: false) }
+    func testChromeFullSizeToolbar() { runChrome("chrome-fullsize-toolbar", fullSize: true, toolbar: true) }
+    func testChromeFullSizeToolbarIsland() { runChrome("chrome-fullsize-toolbar-island", fullSize: true, toolbar: true, island: true) }
 }

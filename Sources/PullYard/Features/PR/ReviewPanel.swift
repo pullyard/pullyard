@@ -24,7 +24,7 @@ struct ReviewPanel: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Color.syLine).frame(height: 1)
-            ScrollView {
+            PYScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     progress
                     if !pr.viewerDidAuthor {

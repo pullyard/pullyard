@@ -68,7 +68,7 @@ struct ResolveConflictsSheet: View {
                 Spacer()
                 if model.conflicts == .checking { PYLoader(size: 12) }
             }
-            ScrollView {
+            PYScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     if files.isEmpty {
                         Text(model.conflicts == .checking ? "Checking which files conflict…" : "File list unavailable — Claude will find the conflicts while merging")

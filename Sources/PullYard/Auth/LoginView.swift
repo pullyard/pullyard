@@ -6,6 +6,7 @@ struct LoginView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("loginProvider") private var providerRaw = GitProvider.github.rawValue
     @State private var host = ""
+    @State private var scrollProxy = PYScrollProxy()
     @State private var email = ""
     @State private var token = ""
     @State private var clientID = ""
@@ -48,8 +49,7 @@ struct LoginView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-        ScrollView {
+        PYScrollView(proxy: scrollProxy) {
             VStack(spacing: 18) {
                 if !embedded {
                     WelcomeHero(pace: pace)
@@ -169,6 +169,7 @@ struct LoginView: View {
                             .padding(.vertical, 8)
                             .card(radius: 10, fill: Color.syRed.opacity(0.08))
                             .id("loginError")
+                            .pyScrollID("loginError")
                     }
                 }
                 .welcomeStage(1.95 * pace, enabled: !embedded)
@@ -178,8 +179,8 @@ struct LoginView: View {
             .frame(maxWidth: .infinity)
         }
         .onChange(of: error) { _, value in
-            if value != nil { withAnimation(Motion.smooth) { proxy.scrollTo("loginError", anchor: .center) } }
-        }
+            // The error card's frame reaches the proxy on the content's next layout pass.
+            if value != nil { DispatchQueue.main.async { scrollProxy.scrollTo("loginError", anchor: .center) } }
         }
         .background { if !embedded { WelcomeBackdrop() } }
         .onAppear(perform: providerChanged)

@@ -275,7 +275,7 @@ struct NotificationRow: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
     }
 
     private var icon: String {

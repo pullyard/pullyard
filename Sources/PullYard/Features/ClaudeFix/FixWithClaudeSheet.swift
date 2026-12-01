@@ -164,7 +164,7 @@ struct FixWithClaudeSheet: View {
                 Button("All") { selected = Set(threads.map(\.id)) }.buttonStyle(.link).font(.syCaption)
                 Button("None") { selected = [] }.buttonStyle(.link).font(.syCaption)
             }
-            ScrollView {
+            PYScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     if threads.isEmpty {
                         Text("No unresolved comments").font(.syCallout).foregroundStyle(Color.syDim)
@@ -215,7 +215,7 @@ struct FixWithClaudeSheet: View {
                 Button("All") { ciSelected = Set(failing.map(\.id)) }.buttonStyle(.link).font(.syCaption)
                 Button("None") { ciSelected = [] }.buttonStyle(.link).font(.syCaption)
             }
-            ScrollView {
+            PYScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(failing) { c in
                         Toggle(isOn: Binding(get: { ciSelected.contains(c.id) }, set: { on in if on { ciSelected.insert(c.id) } else { ciSelected.remove(c.id) } })) {

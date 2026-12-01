@@ -313,7 +313,7 @@ struct JiraTab: View {
         let keys = Self.keys(for: pr)
         let linked = account.linkedKeys(for: pr.url)
         let hiddenCount = account.hiddenKeys(for: pr.url).count
-        ScrollView {
+        PYScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if !account.isConfigured {
                     JiraPanel { JiraConnectForm() }
@@ -621,7 +621,7 @@ struct JiraIssueRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .help("Show details")
         .contextMenu {
             Button("Open in Jira") { openInBrowser(issue.url) }
@@ -891,7 +891,7 @@ struct JiraIssueCard: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .onHover { inside in
+        .onScrollSafeHover { inside in
             guard inside, transitions.isEmpty, !loadingTransitions else { return }
             Task { await loadTransitions() }
         }
@@ -1068,7 +1068,7 @@ private struct JiraStatusRow: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!current)
-        .onHover { hover = $0; onHover($0) }
+        .onScrollSafeHover { hover = $0; onHover($0) }
         .accessibilityAddTraits(current ? [.isSelected] : [])
     }
 }
@@ -1106,7 +1106,7 @@ struct JiraChipButtonStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(enabled ? 1 : 0.5)
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onHover { hover = $0 }
+                .onScrollSafeHover { hover = $0 }
                 .animation(Motion.fade, value: hover)
                 .animation(Motion.fade, value: done)
         }

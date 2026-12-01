@@ -151,7 +151,7 @@ struct StickyNote: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.syAmber.opacity(hovered ? 0.22 : 0.16)))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.syAmber.opacity(hovered ? 0.8 : 0.45), lineWidth: hovered ? 1.5 : 1))
-        .onHover { h in withAnimation(Motion.fade) { hovered = h } }
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hovered = h } }
         .help("Click to read and edit all notes")
     }
 }

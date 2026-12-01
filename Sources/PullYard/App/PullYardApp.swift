@@ -41,7 +41,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct PullYardApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var app = AppModel()
+    @State private var app: AppModel
+
+    init() {
+        let app = AppModel()
+        _app = State(initialValue: app)
+        DispatchQueue.main.async {
+            ScrollActivity.start()
+            ScrollProbe.start(app: app)
+            ChatFixture.start(app: app)
+        }
+    }
 
     var body: some Scene {
         Window("PullYard", id: "main") {
@@ -205,7 +215,7 @@ struct HelpCommands: View {
 
 struct ShortcutsView: View {
     var body: some View {
-        ScrollView {
+        PYScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(CommandGroupKind.allCases, id: \.self) { group in
                     VStack(alignment: .leading, spacing: 6) {

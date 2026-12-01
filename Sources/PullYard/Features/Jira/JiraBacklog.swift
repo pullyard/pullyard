@@ -491,7 +491,7 @@ private struct JiraTabButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.syText.opacity(configuration.isPressed ? 0.08 : hover ? 0.05 : 0)))
-            .onHover { hover = $0 }
+            .onScrollSafeHover { hover = $0 }
     }
 }
 
@@ -764,7 +764,7 @@ struct JiraBacklogRow: View {
         .opacity(busy ? 0.6 : 1)
         // A tap gesture, not a Button, so the row can be dragged to another sprint.
         .onTapGesture(perform: onOpen)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(issue.key), \(issue.summary), \(issue.status)")
         .accessibilityAddTraits(.isButton)
@@ -996,7 +996,7 @@ private struct JiraListRow: View {
         .background(Color.syText.opacity(hover ? 0.05 : 0))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(issue.key), \(issue.summary), \(issue.status), \(issue.assignee ?? "unassigned")")
         .accessibilityAddTraits(.isButton)

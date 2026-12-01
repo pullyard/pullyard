@@ -498,7 +498,7 @@ struct LicensesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Third-Party Licenses").font(.syHeadline).foregroundStyle(Color.syText)
-            ScrollView {
+            PYScrollView {
                 Text(Legal.notices ?? "Licenses are bundled with the app. See \(Legal.noticesURL)")
                     .font(.syCaption.monospaced())
                     .foregroundStyle(Color.syText)
@@ -592,7 +592,7 @@ struct SettingsTabBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover { h in hovered = h ? tab.id : (hovered == tab.id ? nil : hovered) }
+                .onScrollSafeHover { h in hovered = h ? tab.id : (hovered == tab.id ? nil : hovered) }
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }

@@ -361,7 +361,7 @@ struct OwnerChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
     }
 }
 
@@ -399,7 +399,7 @@ private struct ProjectSegment: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .help(count.map { "\(repo) · \($0) open" } ?? repo)
     }
 }
@@ -564,7 +564,7 @@ private struct PickerPanelRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
     }
 }
 

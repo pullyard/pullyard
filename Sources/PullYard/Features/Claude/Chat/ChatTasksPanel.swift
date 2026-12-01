@@ -215,7 +215,7 @@ private struct ChatTaskRow: View {
             if open { details }
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.syText.opacity(hover || open ? 0.05 : 0)))
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .contextMenu {
             if !command.isEmpty {
                 Button("Copy Command") { copy(command) }
@@ -309,7 +309,7 @@ struct ToolStopButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { h in withAnimation(Motion.fade) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
         .help(call.taskId == nil ? "Stop — interrupts Claude's current turn" : "Stop this task")
         .accessibilityLabel("Stop")
     }

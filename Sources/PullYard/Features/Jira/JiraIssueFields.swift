@@ -179,7 +179,7 @@ struct JiraHoverChipStyle: ButtonStyle {
                 .foregroundStyle(hover && enabled ? Color.syText : Color.syMuted)
                 .brightness(hover && enabled ? 0.06 : 0)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .onHover { hover = $0 }
+                .onScrollSafeHover { hover = $0 }
         }
     }
 }
@@ -220,7 +220,7 @@ struct JiraPickRow<Icon: View>: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!selected)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
     }
 }
 

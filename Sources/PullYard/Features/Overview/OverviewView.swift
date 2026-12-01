@@ -118,7 +118,7 @@ struct OverviewView: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 4)
 
     var body: some View {
-        ScrollView {
+        PYScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 header
                 hero
@@ -404,7 +404,7 @@ private struct OverviewTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .pyCardSurface(hover: hovering, accent: kind.tint)
         .contentShape(Rectangle())
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(kind.title), \(count.map(String.init) ?? "loading")")
     }

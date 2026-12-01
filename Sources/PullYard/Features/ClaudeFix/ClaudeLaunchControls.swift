@@ -327,7 +327,7 @@ private struct WorktreeOptionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

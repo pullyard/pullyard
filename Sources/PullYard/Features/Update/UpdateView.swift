@@ -79,7 +79,7 @@ struct UpdateView: View {
 
     @ViewBuilder
     private var notes: some View {
-        ScrollView {
+        PYScrollView {
             Group {
                 if showsRelease, let release = updater.release {
                     VStack(alignment: .leading, spacing: 8) {

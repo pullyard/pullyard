@@ -126,7 +126,7 @@ struct FocusSidebarRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
         .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
         .popover(isPresented: $showPicker, arrowEdge: .trailing) {
             FocusPicker()
@@ -418,7 +418,7 @@ private struct FocusRepoRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
         .accessibilityLabel(adding ? "Add \(repo)" : repo)
         .accessibilityAddTraits(checked ? .isSelected : [])
     }

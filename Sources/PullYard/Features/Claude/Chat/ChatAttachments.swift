@@ -186,7 +186,7 @@ struct ChatThumb: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .animation(Motion.quick, value: hover)
         .help("Open preview")
         .accessibilityLabel("Image preview")
@@ -427,7 +427,7 @@ struct ChatFileChip: View {
         .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: Radius.m, style: .continuous).fill(Color.syText.opacity(hover ? 0.08 : 0.05)))
         .overlay(RoundedRectangle(cornerRadius: Radius.m, style: .continuous).strokeBorder(hover ? Color.syLineStrong : Color.syLine))
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .animation(Motion.quick, value: hover)
         .contextMenu {
             Button("Quick Look") { onOpen() }

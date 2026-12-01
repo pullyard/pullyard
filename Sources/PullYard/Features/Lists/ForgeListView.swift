@@ -272,7 +272,7 @@ struct ForgeItemDetailView: View {
     var caps = ForgeCapabilities(pullFilters: [])
 
     var body: some View {
-        ScrollView {
+        PYScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     StateBadge(state: item.visualState)

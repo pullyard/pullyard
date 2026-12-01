@@ -781,7 +781,7 @@ struct ComposerRoundButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .animation(Motion.smooth, value: enabled)
-        .onHover { h in withAnimation(Motion.fade) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
         .help(help)
         .accessibilityLabel(style == .stop ? "Stop" : "Send")
     }

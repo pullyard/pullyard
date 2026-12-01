@@ -28,6 +28,11 @@ struct JiraImplementForm: View {
     @State private var findings = ""
     @State private var answers: [UUID: String] = [:]
     @AppStorage("jira.implement.autoDraft") private var autoDraft = true
+    /// Haiku asks its questions in this language; the prompt it writes stays English.
+    @AppStorage("jira.implement.questionLanguage") private var questionLanguage: JiraQuestionLanguage = .english
+    /// The language the questions on screen are in, so a switch knows whether to translate them.
+    @State private var questionsLanguage: JiraQuestionLanguage = .english
+    @State private var translateRun: JiraPromptDraftRun?
 
     private static let profileKey = "jira.implement.profile"
     private static let modeKey = "jira.implement.mode"
@@ -78,7 +83,8 @@ struct JiraImplementForm: View {
             guard autoDraft, folder != nil, untouched else { return }
             draft()
         }
-        .onDisappear { draftRun?.cancel() }
+        .onDisappear { draftRun?.cancel(); translateRun?.cancel() }
+        .onChange(of: questionLanguage) { translateQuestions() }
     }
 
     /// True while the prompt is still what PullYard or Haiku wrote, so redrafting loses nothing.
@@ -89,15 +95,18 @@ struct JiraImplementForm: View {
     private func draft(followUp: JiraDraftFollowUp? = nil) {
         guard let folder else { return }
         draftRun?.cancel()
+        translateRun?.cancel()
+        translateRun = nil
         let run = JiraPromptDraftRun()
         draftRun = run
+        let language = questionLanguage
         drafting = true
         draftError = nil
         if followUp == nil { questions = []; answers = [:]; findings = "" }
         let configDir = ClaudeProfiles.shared.profile(id: profileID)?.configDir
         Task {
             do {
-                let outcome = try await run.run(issue: issue, folder: folder, configDir: configDir, followUp: followUp)
+                let outcome = try await run.run(issue: issue, folder: folder, configDir: configDir, language: language, followUp: followUp)
                 guard draftRun === run else { return }
                 withAnimation(Motion.fade) {
                     switch outcome {
@@ -109,6 +118,7 @@ struct JiraImplementForm: View {
                         // Keep what was already learned across rounds.
                         findings = [findings, found].filter { !$0.isEmpty }.joined(separator: "\n")
                         questions = asked
+                        questionsLanguage = language
                         answers = [:]
                     }
                 }
@@ -131,6 +141,36 @@ struct JiraImplementForm: View {
         }
         let previous = findings
         draft(followUp: JiraDraftFollowUp(findings: previous, answers: pairs))
+    }
+
+    /// Restates the open questions in the newly picked language, keeping the answers typed so far.
+    private func translateQuestions() {
+        translateRun?.cancel()
+        translateRun = nil
+        guard let folder, !questions.isEmpty, !drafting, questionLanguage != questionsLanguage else { return }
+        let run = JiraPromptDraftRun()
+        translateRun = run
+        let source = questions, target = questionLanguage
+        let configDir = ClaudeProfiles.shared.profile(id: profileID)?.configDir
+        Task {
+            let translated = try? await run.translate(source, to: target, folder: folder, configDir: configDir)
+            guard translateRun === run else { return }
+            translateRun = nil
+            guard questions == source else { return }
+            // On failure the picker goes back to the language the questions are actually in.
+            guard let translated else { questionLanguage = questionsLanguage; return }
+            // Picked options move with their translation; typed answers stay as typed.
+            var moved: [UUID: String] = [:]
+            for (old, new) in zip(source, translated) {
+                guard let a = answers[old.id], !a.isEmpty else { continue }
+                if let i = old.options.firstIndex(of: a), i < new.options.count { moved[new.id] = new.options[i] } else { moved[new.id] = a }
+            }
+            withAnimation(Motion.fade) {
+                questions = translated
+                answers = moved
+                questionsLanguage = target
+            }
+        }
     }
 
     private func cancelDraft() {
@@ -370,7 +410,7 @@ struct JiraImplementForm: View {
                     .lineLimit(2)
             }
             if !questions.isEmpty && !drafting {
-                ScrollView { questionsCard }
+                PYScrollView { questionsCard }
                     .frame(minHeight: 240, maxHeight: .infinity)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.22)))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syViolet.opacity(0.45)))
@@ -406,6 +446,8 @@ struct JiraImplementForm: View {
                     Text("No guesses: answer what you know. Anything you skip goes to the agent as “verify first”.")
                         .font(.syCaption).foregroundStyle(Color.syMuted)
                 }
+                Spacer(minLength: 8)
+                languageMenu
             }
             ForEach(Array(questions.enumerated()), id: \.element.id) { i, q in
                 JiraQuestionCard(number: i + 1, question: q, answer: Binding(get: { answers[q.id] ?? "" }, set: { answers[q.id] = $0 }))
@@ -422,6 +464,30 @@ struct JiraImplementForm: View {
             }
         }
         .padding(16)
+    }
+
+    /// Which language Haiku asks in. Switching translates the open questions; the prompt stays English.
+    private var languageMenu: some View {
+        Menu {
+            Picker("Questions in", selection: $questionLanguage) {
+                ForEach(JiraQuestionLanguage.allCases) { Text($0.nativeName).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 5) {
+                if translateRun != nil {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "globe")
+                }
+                Text(questionLanguage.nativeName)
+            }
+            .font(.syCaption.weight(.semibold))
+        }
+        .menuStyle(.button)
+        .buttonStyle(JiraChipButtonStyle())
+        .fixedSize()
+        .help("Language of Haiku's questions. The prompt for the agent is always written in English")
     }
 
     private var draftingPlaceholder: some View {
@@ -572,7 +638,7 @@ private struct ImplementOptionCard<Icon: View>: View {
                 .strokeBorder(highlighted ? Color.syAccent.opacity(0.7) : Color.syLine, style: StrokeStyle(lineWidth: highlighted ? 1.5 : 1, dash: highlighted ? [5, 4] : []))
         )
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
     }
 }
 
@@ -661,7 +727,7 @@ private struct ImplementChoiceRow<Icon: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -99,6 +99,7 @@ struct CommandPalette: View {
     @State private var searching = false
     @State private var hoverPoint: CGPoint?
     @FocusState private var focused: Bool
+    @State private var scrollProxy = PYScrollProxy()
 
     private var rowHeight: CGFloat { TextZoom.shared.size(34) }
     private var headerHeight: CGFloat { TextZoom.shared.size(26) }
@@ -192,47 +193,45 @@ struct CommandPalette: View {
         let sections = Set(list.map(\.section)).count
         let content = CGFloat(list.count) * rowHeight + CGFloat(sections) * headerHeight + 12
         let cap = 8 * rowHeight + 2 * headerHeight + 12
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { index, command in
-                        if index == 0 || list[index - 1].section != command.section {
-                            Text(command.section.title)
-                                .font(.syCaption.weight(.semibold))
-                                .foregroundStyle(Color.syDim)
-                                .padding(.horizontal, 10)
-                                .frame(height: headerHeight, alignment: .bottomLeading)
-                                .padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
+        PYScrollView(proxy: scrollProxy) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { index, command in
+                    if index == 0 || list[index - 1].section != command.section {
+                        Text(command.section.title)
+                            .font(.syCaption.weight(.semibold))
+                            .foregroundStyle(Color.syDim)
+                            .padding(.horizontal, 10)
+                            .frame(height: headerHeight, alignment: .bottomLeading)
+                            .padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    row(command, selected: index == selection)
+                        .id(index)
+                        .pyScrollID(index)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            selection = index
+                            run(list)
                         }
-                        row(command, selected: index == selection)
-                            .id(index)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selection = index
-                                run(list)
-                            }
-                            .onContinuousHover(coordinateSpace: .global) { phase in
-                                guard case .active(let point) = phase, point != hoverPoint else { return }
-                                hoverPoint = point
-                                if selection != index { selection = index }
-                            }
-                            .accessibilityAction { selection = index; run(list) }
-                    }
-                    if list.isEmpty {
-                        Text(query.isEmpty ? "No results" : app.forge == nil ? "Nothing matches “\(query)”" : "Nothing matches “\(query)” in commands or loaded items")
-                            .foregroundStyle(Color.syMuted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 20)
-                    }
+                        .onContinuousHover(coordinateSpace: .global) { phase in
+                            guard case .active(let point) = phase, point != hoverPoint else { return }
+                            hoverPoint = point
+                            if selection != index { selection = index }
+                        }
+                        .accessibilityAction { selection = index; run(list) }
                 }
-                .padding(6)
+                if list.isEmpty {
+                    Text(query.isEmpty ? "No results" : app.forge == nil ? "Nothing matches “\(query)”" : "Nothing matches “\(query)” in commands or loaded items")
+                        .foregroundStyle(Color.syMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 20)
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: list.isEmpty ? 64 : min(content, cap))
-            .onChange(of: selection) { _, i in
-                withAnimation(Motion.quick) { proxy.scrollTo(i) }
-            }
+            .padding(6)
+        }
+        .frame(height: list.isEmpty ? 64 : min(content, cap))
+        .onChange(of: selection) { _, i in
+            scrollProxy.scrollTo(i)
         }
     }
 

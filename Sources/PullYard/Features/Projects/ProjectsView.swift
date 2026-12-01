@@ -553,7 +553,7 @@ struct ProjectCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .pyCardSurface(hover: hovering, accent: accent)
         .contentShape(shape)
-        .onHover { h in withAnimation(Motion.fade) { hovering = h } }
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hovering = h } }
 
         if let route = c?.route {
             NavigationLink(value: route) { content }.buttonStyle(.plain)

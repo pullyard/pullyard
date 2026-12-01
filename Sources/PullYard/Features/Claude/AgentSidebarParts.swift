@@ -60,7 +60,7 @@ struct AgentSectionHeader<Accessory: View>: View {
             Spacer(minLength: 6)
             if collapsed?.wrappedValue != true { accessory }
         }
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .padding(.horizontal, 12)
         .padding(.top, 14)
         .padding(.bottom, 4)
@@ -138,7 +138,7 @@ struct AgentAccountSwitcher: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
         .help("Claude account")
         .accessibilityLabel(allMode ? "All Claude accounts" : "Claude account \(active.label)")
         .popover(isPresented: $open, arrowEdge: .bottom) { panel }
@@ -252,7 +252,7 @@ private struct AccountPanelRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(checked ? [.isSelected] : [])
     }
 }
@@ -293,7 +293,7 @@ struct PanelActionRow: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .onHover { hover = $0 }
+        .onScrollSafeHover { hover = $0 }
     }
 }
 
@@ -324,7 +324,7 @@ struct AgentNewSessionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
         .help("Start a new session in a project")
     }
 }

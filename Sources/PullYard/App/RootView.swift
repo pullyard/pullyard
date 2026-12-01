@@ -19,6 +19,7 @@ struct RootView: View {
                 MainView().transition(.opacity)
             }
         }
+        .modifier(NoScrollEdgeEffect())
         .animation(Motion.smooth, value: app.phase)
         .sheet(item: Binding(get: { app.unlockRequest }, set: { app.unlockRequest = $0 })) { account in
             UnlockView(account: account, sheet: true) { app.unlocked(account) }
@@ -819,7 +820,7 @@ struct SidebarRow: View {
         .tag(section)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { app.section = section }
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
         .animation(Motion.fade, value: selected)
         .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
         .help(count > 0 ? "\(spoken) (\(count))" : spoken)
@@ -1155,7 +1156,7 @@ struct SidebarPulseCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         .help("Open Overview (⌥⌘0)")
@@ -1226,5 +1227,23 @@ private struct SidebarHighlightOff: NSViewRepresentable {
             for sub in view.subviews { out += tables(in: sub) }
             return out
         }
+    }
+}
+
+/// macOS 26 gives every scroll view next to the toolbar a soft "scroll edge effect" (a blurred,
+/// faded edge) that the system re-renders on every scroll frame. On a 120 Hz display that work
+/// shows up as micro-stutter in every list, with the app's main thread idle. Our bars are opaque,
+/// so the effect adds nothing visible worth that cost.
+private struct NoScrollEdgeEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !ScrollProbe.experiment("edge") {
+            content.scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }

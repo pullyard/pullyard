@@ -27,11 +27,32 @@ enum JiraPromptDrafter {
     - Done when: acceptance criteria and the tests to run or add.
     """
 
-    static func arguments() -> [String] {
+    static func arguments(language: JiraQuestionLanguage = .english) -> [String] {
         ["-p", "--model", "haiku", "--output-format", "json",
          "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
          "--max-turns", "30", "--strict-mcp-config", "--no-session-persistence",
-         "--disable-slash-commands", "--append-system-prompt", instructions]
+         "--disable-slash-commands", "--append-system-prompt", instructions + language.instruction]
+    }
+
+    /// Restates open questions in another language. No investigation, so no file tools are needed.
+    static func translationArguments() -> [String] {
+        ["-p", "--model", "haiku", "--output-format", "json",
+         "--tools", "Read", "--allowedTools", "Read",
+         "--max-turns", "3", "--strict-mcp-config", "--no-session-persistence",
+         "--disable-slash-commands", "--append-system-prompt", """
+         You translate questions for a user. Keep the meaning, technical terms, code identifiers, file paths and the \
+         "who" values exactly as they are. Keep the same number and order of questions and of options. Reply with ONLY \
+         one JSON object, no prose and no code fence: {"status":"questions","questions":[{"question":"...","why":"...","who":"...","options":["..."]}]}
+         """]
+    }
+
+    static func translationRequest(_ questions: [JiraDraftQuestion], to language: JiraQuestionLanguage) -> String {
+        let items: [[String: Any]] = questions.map {
+            ["question": $0.question, "why": $0.why ?? "", "who": $0.who ?? "you", "options": $0.options]
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: ["questions": items], options: [.prettyPrinted]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "Translate the question, why and options texts into \(language.rawValue).\n\n" + json
     }
 
     static func request(for issue: JiraIssue, followUp: JiraDraftFollowUp? = nil) -> String {
@@ -78,6 +99,43 @@ enum JiraPromptDrafter {
     }
 }
 
+/// The language Haiku asks its questions in. The prompt for the agent is always English.
+enum JiraQuestionLanguage: String, CaseIterable, Identifiable, Sendable {
+    case english = "English"
+    case russian = "Russian"
+    case armenian = "Armenian"
+    case ukrainian = "Ukrainian"
+    case german = "German"
+    case spanish = "Spanish"
+    case french = "French"
+
+    var id: String { rawValue }
+
+    /// The language's own name, as shown in the picker.
+    var nativeName: String {
+        switch self {
+        case .english: "English"
+        case .russian: "Русский"
+        case .armenian: "Հայերեն"
+        case .ukrainian: "Українська"
+        case .german: "Deutsch"
+        case .spanish: "Español"
+        case .french: "Français"
+        }
+    }
+
+    var instruction: String {
+        guard self != .english else { return "" }
+        return """
+
+
+        Language: write every "question", "why" and "options" text in \(rawValue), keeping code identifiers, file paths \
+        and technical terms as they are. Keep "findings" and the final prompt in English: translate the user's answers \
+        into English when you use them.
+        """
+    }
+}
+
 struct JiraDraftQuestion: Identifiable, Equatable, Sendable {
     let id = UUID()
     let question: String
@@ -116,13 +174,28 @@ final class JiraPromptDraftRun: @unchecked Sendable {
     }
 
     @MainActor
-    func run(issue: JiraIssue, folder: String, configDir: String?, followUp: JiraDraftFollowUp? = nil) async throws -> JiraDraftOutcome {
+    func run(issue: JiraIssue, folder: String, configDir: String?, language: JiraQuestionLanguage = .english,
+             followUp: JiraDraftFollowUp? = nil) async throws -> JiraDraftOutcome {
+        try await run(request: JiraPromptDrafter.request(for: issue, followUp: followUp),
+                      arguments: JiraPromptDrafter.arguments(language: language), folder: folder, configDir: configDir)
+    }
+
+    /// The same questions in another language, in the same order; nil when Haiku's reply doesn't line up.
+    @MainActor
+    func translate(_ questions: [JiraDraftQuestion], to language: JiraQuestionLanguage, folder: String, configDir: String?) async throws -> [JiraDraftQuestion]? {
+        let outcome = try await run(request: JiraPromptDrafter.translationRequest(questions, to: language),
+                                    arguments: JiraPromptDrafter.translationArguments(), folder: folder, configDir: configDir)
+        guard case .questions(_, let translated) = outcome, translated.count == questions.count else { return nil }
+        return translated
+    }
+
+    @MainActor
+    private func run(request: String, arguments: [String], folder: String, configDir: String?) async throws -> JiraDraftOutcome {
         guard let bin = ClaudeLauncher.claudeBinary else { throw APIError(message: "Claude Code CLI not found") }
-        let request = JiraPromptDrafter.request(for: issue, followUp: followUp)
         return try await Task.detached(priority: .userInitiated) { [self] in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
-            p.arguments = JiraPromptDrafter.arguments()
+            p.arguments = arguments
             p.currentDirectoryURL = URL(fileURLWithPath: folder)
             var env = ProcessInfo.processInfo.environment
             for key in env.keys where key == "PULLYARD_TOKEN" || key == "CLAUDECODE" || key.hasPrefix("CLAUDE_CODE_") { env.removeValue(forKey: key) }
