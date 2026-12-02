@@ -152,7 +152,7 @@ struct JiraAttachmentCacheSection: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Downloaded attachments").foregroundStyle(Color.syText)
-                Text("Images, videos and files opened from Jira issues are kept on this Mac so they open instantly next time.")
+                Text("Images, videos and files opened from Jira work items stay on this Mac, so they open instantly next time.")
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
             }
@@ -161,7 +161,7 @@ struct JiraAttachmentCacheSection: View {
                 if let bytes {
                     Text(JiraAttachmentStore.size(bytes))
                 } else {
-                    ProgressView().controlSize(.small)
+                    PYLoader(size: 12)
                 }
             }
             .font(.syCallout)
@@ -172,7 +172,7 @@ struct JiraAttachmentCacheSection: View {
         }
         .task { await refresh() }
         .confirmationDialog("Delete all downloaded Jira attachments?", isPresented: $confirmClear) {
-            Button("Clear All", role: .destructive) {
+            Button("Clear all", role: .destructive) {
                 Task {
                     clearing = true
                     await JiraAttachmentStore.clearAll()
@@ -279,7 +279,7 @@ struct JiraAttachmentTile: View {
                     }
                     if attachment.kind == .video {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
                             .background(Circle().fill(.black.opacity(0.55)))
@@ -299,7 +299,7 @@ struct JiraAttachmentTile: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .help(attachment.filename)
         .accessibilityLabel("\(attachment.kind == .video ? "Video" : attachment.kind == .image ? "Image" : "File") \(attachment.filename)")
@@ -406,7 +406,7 @@ struct JiraMediaViewer: View {
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(.black.opacity(0.5)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .keyboardShortcut(key, modifiers: [])
         .opacity(enabled ? 1 : 0)
         .disabled(!enabled)
@@ -441,7 +441,7 @@ struct JiraMediaViewer: View {
                 player = p
                 p.play()
             case .image:
-                if let full = NSImage(contentsOf: url) { image = full } else { error = "Can't show this image here. Try Quick Look." }
+                if let full = NSImage(contentsOf: url) { image = full } else { error = "Can’t show this image here. Try Quick Look." }
             case .other:
                 break
             }

@@ -40,7 +40,7 @@ final class FixTour {
         FixTourStep(id: 2, title: "Queued messages", before: "A message sent while the agent worked went straight to the CLI and could not be taken back.", after: "It waits in the app, is marked Queued and has a Cancel link.", tryIt: "The second message is queued. Cancel it, or finish the turn to see it delivered.", actionTitle: "Finish the turn"),
         FixTourStep(id: 3, title: "Rejected model change rolls back", before: "If the CLI refused a model, mode or effort change the picker still showed the new value.", after: "The picker returns to the real value and an error appears in the chat.", tryIt: "The demo asked for Opus and the CLI refused. The model menu still says Sonnet."),
         FixTourStep(id: 4, title: "Undelivered message is reported", before: "If the process was gone the message was silently lost and the chat looked busy.", after: "An error says the message was not delivered.", tryIt: "The demo sent a message to a dead process. See the red notice."),
-        FixTourStep(id: 5, title: "Session cost is not double counted", before: "Each turn's cumulative total was added again, so two turns of $0.0085 and $0.0141 showed $0.0226.", after: "The session shows the cumulative total.", tryIt: "Open the usage ring in the composer."),
+        FixTourStep(id: 5, title: "Session cost is not double counted", before: "Each turn’s cumulative total was added again, so two turns of $0.0085 and $0.0141 showed $0.0226.", after: "The session shows the cumulative total.", tryIt: "Open the usage ring in the composer."),
         FixTourStep(id: 6, title: "No false \"Sign-in expired\"", before: "Any error mentioning 401 or an API key showed the sign-in banner.", after: "Only real authentication errors do.", tryIt: "A tool error mentioning 401 is shown as a normal notice."),
         FixTourStep(id: 7, title: "Search in conversation", before: "There was no way to find text in a long chat.", after: "⌘F opens search with previous and next match.", tryIt: "Click the chat, press ⌘F and type \"retry\"."),
         FixTourStep(id: 8, title: "Prompt history", before: "Earlier prompts had to be retyped.", after: "↑ and ↓ in an empty composer walk through sent prompts.", tryIt: "Click the empty composer and press ↑."),
@@ -48,7 +48,7 @@ final class FixTour {
         FixTourStep(id: 10, title: "MCP server status", before: "A failed or signed-out MCP server was invisible.", after: "The composer shows how many servers are down.", tryIt: "Open the amber MCP menu in the composer bar."),
         FixTourStep(id: 11, title: "History keeps thinking and images", before: "Resumed sessions dropped thinking blocks and attached images.", after: "Both are restored, and parsing no longer blocks the window.", tryIt: "The first message has its image and the reply starts with a thinking block."),
         FixTourStep(id: 12, title: "Drop images anywhere", before: "Only a thin strip accepted drops and the highlight flickered.", after: "The whole chat pane is a drop target with a steady highlight.", tryIt: "Drag an image from Finder over the chat, or preview the highlight.", actionTitle: "Preview highlight"),
-        FixTourStep(id: 13, title: "Export and copy as Markdown", before: "A conversation could not be taken out of the app.", after: "The tab's … menu copies or exports it as Markdown.", tryIt: "Use the … menu, or copy the demo transcript now.", actionTitle: "Copy transcript"),
+        FixTourStep(id: 13, title: "Export and copy as Markdown", before: "A conversation could not be taken out of the app.", after: "The tab’s … menu copies or exports it as Markdown.", tryIt: "Use the … menu, or copy the demo transcript now.", actionTitle: "Copy transcript"),
         FixTourStep(id: 14, title: "Saved prompts", before: "Reusable prompts lived in notes outside the app.", after: "The bookmark menu in the composer saves and inserts prompts.", tryIt: "Type something, open the bookmark menu and save it."),
         FixTourStep(id: 15, title: "Refresh errors are visible", before: "A failed background refresh was swallowed and stale data looked current.", after: "After two failures a banner offers Retry.", tryIt: "The banner at the bottom is simulated. It clears on the next successful refresh."),
         FixTourStep(id: 16, title: "PR panel for GitLab, Bitbucket, Gitea", before: "The inspector said the folder was not linked to GitHub and offered a github.com link.", after: "It reads any remote and builds the right create link and agent prompt.", tryIt: "The demo folder has a gitlab.com remote. Open the PR tab in the inspector."),
@@ -299,7 +299,7 @@ struct FixTourOverlay: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .foregroundStyle(Color.white)
             .background(Color.syAgentAccent, in: Capsule())
             .shadow(color: .black.opacity(0.2), radius: 8, y: 3)

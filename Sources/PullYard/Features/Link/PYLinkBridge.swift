@@ -218,12 +218,12 @@ struct PYLinkBridge {
     private func launchChoice(_ message: PYLinkMessage) throws -> (profile: String?, environment: AgentEnvironment?) {
         var profile: String?
         if let id = message.account {
-            guard ClaudeProfiles.shared.visible.contains(where: { $0.id == id }) else { throw FixFailure.message("That Claude account isn't on \(server.desktopName) anymore.") }
+            guard ClaudeProfiles.shared.visible.contains(where: { $0.id == id }) else { throw FixFailure.message("That Claude account isn’t on \(server.desktopName) anymore.") }
             profile = id
         }
         var environment: AgentEnvironment?
         if let id = message.environment {
-            guard let found = AgentEnvironments.shared.environment(id: id) else { throw FixFailure.message("That environment isn't on \(server.desktopName) anymore.") }
+            guard let found = AgentEnvironments.shared.environment(id: id) else { throw FixFailure.message("That environment isn’t on \(server.desktopName) anymore.") }
             environment = found
         }
         return (profile, environment)
@@ -239,7 +239,7 @@ struct PYLinkBridge {
             }
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
-                return reply(message, error: "\((folder as NSString).lastPathComponent) doesn't exist on \(server.desktopName).", client: client)
+                return reply(message, error: "\((folder as NSString).lastPathComponent) doesn’t exist on \(server.desktopName).", client: client)
             }
             let prompt = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
             let tab = app.claude.newSession(folder: folder, prompt: prompt?.isEmpty == false ? prompt : nil, kind: .chat, profileID: choice.profile, environmentID: choice.environment?.id)
@@ -272,7 +272,7 @@ struct PYLinkBridge {
 
     private func setPinned(_ message: PYLinkMessage, client: PYLinkClient) {
         guard let found = sessionKey(message.session), !found.key.isEmpty else {
-            return reply(message, error: "This session can't be pinned until the agent has started.", client: client)
+            return reply(message, error: "This session can’t be pinned until the agent has started.", client: client)
         }
         AgentSessionPrefs.shared.setPinned(found.key, message.pinned ?? true)
         sendPrefs(message, client: client)
@@ -286,7 +286,7 @@ struct PYLinkBridge {
         } else if !found.key.isEmpty {
             AgentSessionPrefs.shared.rename(found.key, to: title)
         } else {
-            return reply(message, error: "This session can't be renamed yet.", client: client)
+            return reply(message, error: "This session can’t be renamed yet.", client: client)
         }
         sendPrefs(message, client: client)
     }
@@ -355,7 +355,7 @@ struct PYLinkBridge {
                 guard FileManager.default.fileExists(atPath: info.cwd) else { return fail("The folder of this session no longer exists on \(server.desktopName).") }
                 tab = app.claude.resume(info, kind: .chat, asleep: false)
             } else {
-                return fail("This session isn't on \(server.desktopName) anymore.")
+                return fail("This session isn’t on \(server.desktopName) anymore.")
             }
             var reply = PYLinkMessage(type: "started")
             reply.id = message.id
@@ -383,14 +383,14 @@ struct PYLinkBridge {
     }
 
     private func plan(_ message: PYLinkMessage) async throws -> FixPlan {
-        guard let app, let api = app.api else { throw FixFailure.message("PullYard on \(server.desktopName) isn't signed in to GitHub.") }
+        guard let app, let api = app.api else { throw FixFailure.message("PullYard on \(server.desktopName) isn’t signed in to GitHub.") }
         guard let full = message.repo, let repo = RepoRef(full: full), let number = message.number else { throw FixFailure.message("Missing pull request.") }
         let kind = message.kind ?? "comments"
         let extra = message.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let response = try await api.pullRequest(ItemRef(repo: repo, number: number))
-        guard let pr = response.repository?.pullRequest else { throw FixFailure.message("\(full) #\(number) isn't available to this account.") }
+        guard let pr = response.repository?.pullRequest else { throw FixFailure.message("\(full) #\(number) isn’t available to this account.") }
         guard let folder = await LocalRepoStore.detect(repo) else {
-            throw FixFailure.message("There's no local clone of \(full) on \(server.desktopName). Open the pull request once in PullYard on the Mac and pick its folder.")
+            throw FixFailure.message("There’s no local clone of \(full) on \(server.desktopName). Open the pull request once in PullYard on the Mac and pick its folder.")
         }
         var prompt: String
         let name: String
@@ -418,15 +418,15 @@ struct PYLinkBridge {
             reply.error = text
             client.channel.send(json: reply)
         }
-        guard let app, let tab = tab(message.session), let chat = tab.chat else { return fail("This session isn't open on \(server.desktopName).") }
+        guard let app, let tab = tab(message.session), let chat = tab.chat else { return fail("This session isn’t open on \(server.desktopName).") }
         let replacement = message.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !replacement.isEmpty else { return fail("The message is empty.") }
         guard !chat.busy else { return fail("The agent is working. Stop it first, then edit the message.") }
-        guard chat.sessionId?.isEmpty == false else { return fail("This session can't be edited yet.") }
+        guard chat.sessionId?.isEmpty == false else { return fail("This session can’t be edited yet.") }
         guard let itemID = message.replacesItem, itemID.hasPrefix("u") else { return fail("Only your own messages can be edited.") }
         let uid = String(itemID.dropFirst())
         guard let index = chat.items.firstIndex(where: { if case .user(let id, _, _) = $0 { return id == uid } else { return false } }),
-              case let .user(_, original, images) = chat.items[index] else { return fail("That message isn't in this session anymore.") }
+              case let .user(_, original, images) = chat.items[index] else { return fail("That message isn’t in this session anymore.") }
         let later = chat.items[(index + 1)...].filter { if case .user(_, let text, _) = $0 { return text == original } else { return false } }.count
         let touchedFiles = chat.items[(index + 1)...].contains {
             if case .tool(let call) = $0 { return ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(call.name) }
@@ -455,7 +455,7 @@ struct PYLinkBridge {
                 }
                 if let error = chat.lastError, error != previousError { return fail(error) }
             }
-            fail("Editing didn't finish on \(server.desktopName).")
+            fail("Editing didn’t finish on \(server.desktopName).")
         }
     }
 
@@ -490,7 +490,7 @@ struct PYLinkBridge {
                 let isolate = UserDefaults.standard.object(forKey: "agentFix.isolatedWorktree") as? Bool ?? true
                 let mode = ClaudePermissionMode(rawValue: UserDefaults.standard.string(forKey: "claudeMode") ?? "") ?? .standard
                 guard let tab = try await ClaudeLauncher.startForPR(app: app, prompt: plan.prompt, folder: plan.folder, isolate: isolate, pr: plan.pr, repo: plan.repo, target: .app, mode: mode, name: plan.name, profileID: choice.profile, environmentID: choice.environment?.id) else {
-                    return fail("The agent didn't start on \(server.desktopName).")
+                    return fail("The agent didn’t start on \(server.desktopName).")
                 }
                 if plan.kind == "conflicts" || plan.kind == "comments" {
                     app.claude.prFixes[ItemRef(repo: plan.repo, number: plan.number)] = CIFixLaunch(tabID: tab.id, target: .app, headOid: plan.pr.headRefOid, at: Date())

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("oauthClientID") private var clientID = ""
     @AppStorage(Theme.styleKey) private var themeStyle = ThemeStyle.pullyard.rawValue
     @AppStorage(Theme.appearanceKey) private var appearance = AppearanceMode.auto.rawValue
+    @AppStorage(Theme.colorModeKey) private var colorMode = ColorMode.graphite.rawValue
     @State private var browserTick = 0
     @State private var confirmClaudeLogout = false
     @State private var loggingOut = false
@@ -19,7 +20,7 @@ struct SettingsView: View {
     @State private var tokenFailed = false
     @State private var refreshingToken = false
     @AppStorage("clipboard.watch") private var watchClipboard = true
-    @AppStorage(ListDensity.key) private var density: ListDensity = .roomy
+    @AppStorage(ListDensity.key) private var density: ListDensity = ListDensity.defaultValue
     @AppStorage("settings.tab") private var tab = "general"
     @AppStorage(SessionCost.budgetKey) private var sessionBudget = 0.0
     @AppStorage(Updater.autoCheckKey) private var autoCheckUpdates = true
@@ -50,7 +51,7 @@ struct SettingsView: View {
         .sheet(isPresented: $showLicenses) { LicensesSheet() }
         .modifier(AccountDialogs(pendingSwitch: $pendingSwitch, confirmSignOut: $confirmSignOut, showAdd: $showAddAccount))
         .confirmationDialog("Sign out of Claude Code?", isPresented: $confirmClaudeLogout) {
-            Button("Sign Out", role: .destructive) {
+            Button("Sign out", role: .destructive) {
                 loggingOut = true
                 Task {
                     app.claude.sleepAll()
@@ -71,11 +72,19 @@ struct SettingsView: View {
                 Picker("Theme", selection: $themeStyle) {
                     ForEach(ThemeStyle.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 Picker("Mode", selection: $appearance) {
                     ForEach(AppearanceMode.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
+                if themeStyle == ThemeStyle.pullyard.rawValue {
+                    LabeledContent("Colour") {
+                        ColorModePicker(selection: $colorMode)
+                    }
+                    Text((ColorMode(rawValue: colorMode) ?? .graphite).detail)
+                        .font(.syCaption)
+                        .foregroundStyle(Color.syMuted)
+                }
                 Picker("Text size", selection: Binding(get: { Double(TextZoom.shared.scale) }, set: { TextZoom.shared.setScale(CGFloat($0)) })) {
                     ForEach(TextZoom.levels, id: \.self) { level in
                         Text(abs(level - 1) < 0.001 ? "100% (default)" : "\(Int((level * 100).rounded()))%").tag(Double(level))
@@ -85,11 +94,16 @@ struct SettingsView: View {
                 Picker("List density", selection: $density) {
                     ForEach(ListDensity.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 .help("How much each pull request row shows")
                 Toggle("Show PullYard in the menu bar", isOn: Binding(get: { app.showMenuBar }, set: { app.showMenuBar = $0 }))
             } header: {
                 SettingsHeader(title: "Appearance", icon: "paintpalette.fill", color: .syViolet)
+            }
+            Section {
+                LaunchAtLoginToggle()
+            } header: {
+                SettingsHeader(title: "Startup", icon: "power", color: .sySlate)
             }
             Section {
                 Picker("Open links in", selection: Binding(get: { LinkBrowser.selected }, set: { LinkBrowser.selected = $0; browserTick += 1 })) {
@@ -134,7 +148,7 @@ struct SettingsView: View {
                     Text("Current version \(Updater.shared.currentDisplayVersion)")
                         .foregroundStyle(Color.syMuted)
                     Spacer()
-                    Button("Check Now") {
+                    Button("Check now") {
                         openWindow(id: "update")
                         Task { await Updater.shared.check(userInitiated: true) }
                     }
@@ -187,9 +201,9 @@ struct SettingsView: View {
                         }
                         Spacer()
                         if app.canLock {
-                            Button("Lock Now") { app.lockNow() }
+                            Button("Lock now") { app.lockNow() }
                         }
-                        Button("Sign Out…", role: .destructive) { confirmSignOut = true }
+                        Button("Sign out…", role: .destructive) { confirmSignOut = true }
                     }
                     if let tokenStatus {
                         Label(tokenStatus, systemImage: tokenFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
@@ -222,7 +236,7 @@ struct SettingsView: View {
                         }
                         .disabled(loggingOut)
                     case .notInstalled:
-                        Text("claude CLI isn't installed").foregroundStyle(Color.syMuted)
+                        Text("Claude Code isn’t installed").foregroundStyle(Color.syMuted)
                     default:
                         HStack {
                             Text("Not signed in to Claude").foregroundStyle(Color.syMuted)
@@ -241,7 +255,7 @@ struct SettingsView: View {
                             Text(v == 0 ? "No limit" : SessionCost.format(v)).tag(v)
                         }
                     }
-                    Text("When an agent session's reported cost reaches the limit, new messages wait until you continue. Useful with API keys, OpenRouter or another endpoint; with a Claude plan the cost is an estimate.")
+                    Text("When an agent session’s reported cost reaches the limit, new messages wait until you continue. Useful with API keys, OpenRouter or another endpoint; with a Claude plan the cost is an estimate.")
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                 } header: {
@@ -280,7 +294,7 @@ struct SettingsView: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                     Spacer()
-                    Button("Open Diagnostics") { openWindow(id: "diagnostics") }
+                    Button("Open diagnostics") { openWindow(id: "diagnostics") }
                 }
             } header: {
                 SettingsHeader(title: "Diagnostics", icon: "gauge.with.dots.needle.33percent", color: .sySky)
@@ -301,7 +315,7 @@ struct SettingsView: View {
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Buy me a pizza 🍕").foregroundStyle(Color.syText)
+                        Text("Buy me a pizza").foregroundStyle(Color.syText)
                         Text("Pay what you want, from $3. PullYard stays free and open source.")
                             .font(.syCaption)
                             .foregroundStyle(Color.syMuted)
@@ -314,10 +328,10 @@ struct SettingsView: View {
             }
             Section {
                 HStack(spacing: 14) {
-                    DrawnLogoMark(key: "settings-about", size: 56)
+                    DrawnLogoMark(key: "settings-about", size: 56, colored: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("PullYard")
-                            .font(.system(size: TextZoom.shared.size(22), weight: .semibold, design: .serif))
+                            .font(.sy(size: 22, weight: .semibold))
                             .foregroundStyle(Color.syText)
                         Text("Version \(Updater.shared.currentVersion)")
                             .font(.syCaption.monospacedDigit())
@@ -336,7 +350,7 @@ struct SettingsView: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                     Spacer()
-                    Button("Third-Party Licenses…") { showLicenses = true }
+                    Button("Third-party licenses…") { showLicenses = true }
                 }
             } header: {
                 SettingsHeader(title: "About", icon: "info.circle.fill", color: .syMuted)
@@ -359,7 +373,7 @@ struct AgentSettingsForm: View {
                     Text("Chat").tag(ClaudeTabKind.chat)
                     Text("Terminal").tag(ClaudeTabKind.terminal)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 Picker("Model", selection: $d.model) {
                     Text("Default").tag("")
                     ForEach(d.modelChoices) { m in
@@ -403,7 +417,7 @@ struct AgentSettingsForm: View {
                     Text("30 minutes").tag(30)
                     Text("1 hour").tag(60)
                 }
-                Text("A sleeping session uses no memory: the claude process stops, the conversation stays, and the next message resumes it.")
+                Text("A sleeping session uses no memory. The conversation stays, and the next message picks up where it left off.")
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
                 Toggle("Reopen sessions from last time", isOn: $d.restoreTabs)
@@ -420,7 +434,7 @@ struct AgentSettingsForm: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                 }
-                Button("Add Prompt") { PromptLibrary.shared.add(text: "Describe what the agent should do", title: "New prompt") }
+                Button("Add prompt") { PromptLibrary.shared.add(text: "Describe what the agent should do", title: "New prompt") }
             } header: {
                 SettingsHeader(title: "Saved prompts", icon: "bookmark.fill", color: .syCoral)
             }
@@ -591,7 +605,7 @@ struct SettingsTabBar: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.syText.opacity(selected ? 0.08 : hovered == tab.id ? 0.04 : 0)))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .onScrollSafeHover { h in hovered = h ? tab.id : (hovered == tab.id ? nil : hovered) }
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])

@@ -40,7 +40,7 @@ enum WhisperError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notDownloaded: return "The Whisper model isn't downloaded on the Mac. Download it in PullYard Settings → Dictation."
+        case .notDownloaded: return "The Whisper model isn’t downloaded yet. Download it in Settings → Dictation."
         case .empty: return "No speech was recognized."
         }
     }

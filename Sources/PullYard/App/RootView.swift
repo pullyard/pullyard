@@ -39,20 +39,24 @@ struct RootView: View {
 struct ThemedRoot<Content: View>: View {
     @AppStorage(Theme.styleKey) private var style = ThemeStyle.pullyard.rawValue
     @AppStorage(Theme.appearanceKey) private var appearance = AppearanceMode.auto.rawValue
+    @AppStorage(Theme.colorModeKey) private var colorMode = ColorMode.graphite.rawValue
     @ViewBuilder let content: Content
 
     var body: some View {
         let current = ThemeStyle(rawValue: style) ?? .pullyard
+        let mode = ColorMode(rawValue: colorMode) ?? .graphite
         let _ = Theme.style = current
+        let _ = Theme.colorMode = mode
         content
             .font(.syBody)
             .tint(Color.syAccent)
-            .id(current)
+            .id("\(current.rawValue).\(mode.rawValue)")
             .onAppear {
                 Theme.applyAppearance()
                 TextZoom.shared.installEqualsShortcut()
             }
             .onChange(of: style) { Theme.applyAppearance() }
+            .onChange(of: colorMode) { Theme.applyAppearance() }
             .onChange(of: appearance) { Theme.applyAppearance() }
     }
 }
@@ -85,6 +89,8 @@ struct MainView: View {
             }
             .sheet(isPresented: $app.showOpenLink) { OpenLinkSheet() }
             .sheet(isPresented: $app.showQuickOpen) { AgentQuickOpen().environment(app) }
+            .sheet(item: Binding(get: { app.showOnboarding ? nil : WhatsNew.shared.pending }, set: { WhatsNew.shared.pending = $0 })) { WhatsNewSheet(notes: $0) }
+            .task { WhatsNew.shared.checkOnLaunch() }
             .confirmationDialog(
                 "Close “\(app.claude.pendingClose?.title ?? "")”?",
                 isPresented: Binding(get: { app.claude.pendingClose != nil }, set: { if !$0 { app.claude.pendingClose = nil } }),
@@ -250,7 +256,6 @@ struct DetailColumn: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        @Bindable var app = app
         Group {
             if app.section == .claude {
                 ClaudeWorkspaceView()
@@ -264,18 +269,14 @@ struct DetailColumn: View {
                 ForgeDetailColumn()
                     .surface(.panel)
             } else {
-                NavigationStack(path: $app.detailPath) {
+                NavigationStack(path: Binding(get: { ownsDetail ? app.detailPath : [] }, set: { app.detailPath = $0 })) {
                     WindowRootFrame(minWidth: 320, minHeight: 240) {
-                        if let root = app.detailRoot {
+                        if let root = app.detailRoot, ownsDetail {
                             RouteView(route: root).id(root).transition(.routeSwap)
+                        } else if let line = placeholderLine {
+                            QuietDetailPlaceholder(line: line)
                         } else {
-                            PYEmptyState(
-                                title: "Nothing open yet",
-                                message: "Select a pull request, issue or project from the list.",
-                                shortcuts: [("⌘L", "Open by link"), ("⌘K", "Command palette"), ("⌘/", "Shortcuts")],
-                                nextUp: true
-                            )
-                            .transition(.opacity)
+                            Color.clear
                         }
                     }
                     .navigationDestination(for: Route.self) { route in
@@ -284,6 +285,18 @@ struct DetailColumn: View {
                 }
                 .surface(.panel)
             }
+        }
+    }
+
+    private var ownsDetail: Bool {
+        app.section != .notifications || app.detailSection == .notifications
+    }
+
+    private var placeholderLine: String? {
+        switch app.section {
+        case .notifications?: return "Select a notification to open it here."
+        case .repos?: return "Select a repository to browse its code."
+        default: return nil
         }
     }
 }
@@ -430,11 +443,20 @@ struct SidebarView: View {
         .task(id: "\(RepoFocus.shared.query(app.cacheAccount))|\(app.cacheAccount ?? "")") { await app.refreshFocusCounts() }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
-                if !compact, app.forge == nil {
-                    SidebarPulseCard()
-                }
-                if let version = Updater.shared.availableVersion {
-                    UpdateAvailableRow(version: version, compact: compact)
+                let showsPulse = !compact && app.forge == nil
+                let version = Updater.shared.availableVersion
+                if showsPulse || version != nil {
+                    VStack(spacing: 0) {
+                        if showsPulse {
+                            SidebarPulseCard()
+                        }
+                        if let version {
+                            UpdateAvailableRow(version: version, compact: compact)
+                        }
+                    }
+                    .padding(.top, 8)
+                    .background(Theme.isBrand ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
+                    .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
                 }
                 userFooter
             }
@@ -471,19 +493,23 @@ struct SidebarView: View {
             out.append(SidebarItem(section: .notifications, title: inbox, icon: "bell.fill", color: .syAmber, count: app.unreadCount))
         }
         out.append(SidebarItem(section: .claude, title: "Agents", icon: "terminal.fill", color: .syCoral, count: app.claude.attentionCount > 0 ? app.claude.attentionCount : app.claude.tabs.filter(\.running).count))
+        if jiraOnTop {
+            out.append(SidebarItem(section: .jira, title: "Jira board", icon: "rectangle.split.3x1.fill", color: .sySky))
+        }
         return out
     }
+
+    private var jiraOnTop: Bool { JiraConnections.shared.isConfigured }
 
     private func prCount(_ f: PRFilter) -> Int {
         f == .reviewRequested ? app.sidebarReviewCount : (f == .mine ? app.sidebarMineCount : 0)
     }
 
     private var groupKeys: [String] {
-        guard app.forge != nil else { return ["prs", "issues", "code", "jira"] }
         var keys = ["prs"]
-        if !app.forgeCaps.issueFilters.isEmpty { keys.append("issues") }
-        if app.forgeCaps.repositories { keys.append("code") }
-        keys.append("jira")
+        if app.forge == nil || !app.forgeCaps.issueFilters.isEmpty { keys.append("issues") }
+        if app.forge == nil || app.forgeCaps.repositories { keys.append("code") }
+        if !jiraOnTop { keys.append("jira") }
         return keys
     }
 
@@ -496,7 +522,7 @@ struct SidebarView: View {
                 SidebarItemList(group: key, items: prItems(title))
             }
         case "issues":
-            SidebarGroup("Issues", key: key, collapsible: true) {
+            SidebarGroup("Issues", key: key, collapsible: true, expandedByDefault: false) {
                 SidebarItemList(group: key, items: (app.forge != nil ? app.forgeCaps.issueFilters : IssueFilter.allCases).map {
                     SidebarItem(section: .issues($0), title: $0.title, icon: $0.tileIcon, color: $0.tint, group: "Issues")
                 })
@@ -519,19 +545,14 @@ struct SidebarView: View {
     private func prItems(_ title: String) -> [SidebarItem] {
         if app.forge != nil {
             let caps = app.forgeCaps
-            var out = caps.pullFilters.map {
+            return caps.pullFilters.map {
                 SidebarItem(section: .prs($0), title: $0.title, icon: $0.tileIcon, color: $0.tint, count: prCount($0), group: title)
             }
-            if caps.pullFilters.contains(.mine) {
-                out.append(SidebarItem(section: .myPRsByRepo, title: "My \(app.provider.requestShort)s by project", icon: "folder.fill", color: .syCoral, group: title))
-            }
-            return out
         }
         return PRFilter.allCases.map {
             SidebarItem(section: .prs($0), title: $0.title, icon: $0.tileIcon, color: $0.tint, count: prCount($0), group: title)
         } + [
             SidebarItem(section: .allPRs, title: "All PRs", icon: "rectangle.stack.fill", color: .sySky, group: title),
-            SidebarItem(section: .myPRsByRepo, title: "My PRs by project", icon: "folder.fill", color: .syCoral, group: title),
             SidebarItem(section: .stacks, title: "Stacks", icon: "square.stack.3d.up.fill", color: .syIndigo, group: title),
         ]
     }
@@ -577,7 +598,7 @@ struct UpdateAvailableRow: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.sySky.opacity(0.12)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         .help("Update to PullYard \(version)")
@@ -594,13 +615,13 @@ struct SidebarGroup<Content: View>: View {
     @AppStorage private var expanded: Bool
     @Environment(\.sidebarGroupKeys) private var groupKeys
 
-    init(_ title: String, key: String? = nil, collapsible: Bool = false, @ViewBuilder content: () -> Content) {
+    init(_ title: String, key: String? = nil, collapsible: Bool = false, expandedByDefault: Bool = true, @ViewBuilder content: () -> Content) {
         self.title = Text(title)
         self.rawTitle = title
         self.key = key
         self.collapsible = collapsible
         self.content = content()
-        _expanded = AppStorage(wrappedValue: true, "sidebar.expanded.\(title)")
+        _expanded = AppStorage(wrappedValue: expandedByDefault, "sidebar.expanded.\(title)")
     }
 
     @Environment(\.sidebarCompact) private var compact
@@ -643,9 +664,7 @@ struct SidebarGroup<Content: View>: View {
                 .accessibilityHidden(true)
         } else {
             let label = title
-                .textCase(.uppercase)
-                .font(.syCaption2.weight(.bold))
-                .tracking(0.8)
+                .font(.sySubheadline.weight(.medium))
                 .foregroundStyle(Color.syDim)
                 .padding(.top, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -763,16 +782,24 @@ struct SidebarRow: View {
 
     private var spoken: String { group.map { "\($0): \(title)" } ?? title }
 
+    private func iconColor(_ selected: Bool) -> Color {
+        if Theme.isTide { return selected ? .syAccent : .syAccent.opacity(0.85) }
+        if Theme.isSignals { return SidebarSignal.color(section) }
+        if Theme.isClassic { return color }
+        return selected ? .syText : .syMuted
+    }
+
     var body: some View {
-        let selected = app.section == section
+        let selected = app.section == section || (section == .prs(.mine) && app.section == .myPRsByRepo)
         Group {
                 if compact {
-                    SidebarIcon(systemImage: icon, color: color)
+                    SidebarIcon(systemImage: icon, color: iconColor(selected))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, Space.xs)
                         .overlay(alignment: .topTrailing) {
                             if count > 0 {
                                 Text(count > 99 ? "99+" : "\(count)")
+                                    .countTransition(count)
                                     .font(.syCaption2.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(Color.syOnAccent)
                                     .lineLimit(1)
@@ -784,20 +811,18 @@ struct SidebarRow: View {
                         }
                 } else {
                     HStack(spacing: 8) {
-                        SidebarIcon(systemImage: icon, color: color)
+                        SidebarIcon(systemImage: icon, color: iconColor(selected))
                         Text(title)
                             .font(.syBody)
-                            .foregroundStyle(Color.syText)
+                            .foregroundStyle(selected ? Color.syText : Color.syText.opacity(0.86))
                             .fontWeight(selected ? .medium : .regular)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if count > 0 {
                             Text(section == .notifications && count >= GitHubAPI.notificationPageSize ? "\(GitHubAPI.notificationPageSize)+" : "\(count)")
-                                .font(.syCaption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(selected ? color : Color.syMuted)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(selected ? color.opacity(0.18) : Color.syText.opacity(0.06)))
+                                .countTransition(count)
+                                .font(.syCaption.monospacedDigit())
+                                .foregroundStyle(Color.syDim)
                         }
                     }
                     .padding(.leading, Space.m)
@@ -808,9 +833,7 @@ struct SidebarRow: View {
             .background {
                 let shape = RoundedRectangle(cornerRadius: Radius.m + 1, style: .continuous)
                 if selected {
-                    shape
-                        .fill(LinearGradient(colors: [color.opacity(0.20), color.opacity(0.08)], startPoint: .leading, endPoint: .trailing))
-                        .overlay(shape.strokeBorder(color.opacity(0.28), lineWidth: 1))
+                    shape.fill(Color.sySelected)
                 } else if hovering {
                     shape.fill(Color.syHover)
                 }
@@ -830,6 +853,20 @@ struct SidebarRow: View {
     }
 }
 
+enum SidebarSignal {
+    static func color(_ section: SidebarSection) -> Color {
+        switch section {
+        case .overview, .prs(.mine), .myPRsByRepo, .issues(.mine): return .syAccent
+        case .notifications, .prs(.reviewRequested), .prs(.assigned), .issues(.assigned): return .syAmber
+        case .prs(.mentioned), .issues(.mentioned): return .syViolet
+        case .prs(.reviewed): return .syGreen
+        case .claude: return .syCoral
+        case .jira, .projects, .stacks: return .syIndigo
+        case .allPRs, .repos: return .syTeal
+        }
+    }
+}
+
 struct SidebarIcon: View {
     let systemImage: String
     let color: Color
@@ -837,17 +874,10 @@ struct SidebarIcon: View {
     var body: some View {
         let side = TextZoom.shared.size(21)
         Image(systemName: systemImage.hasSuffix(".fill") ? String(systemImage.dropLast(5)) : systemImage)
-            .font(.syIcon(10.5))
+            .font(.syIcon(13, weight: .regular))
             .foregroundStyle(color)
             .frame(width: side, height: side)
             .accessibilityHidden(true)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(0.14)))
-            .overlay {
-                if !GlassSupport.isAvailable {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.35)), lineWidth: 1)
-                }
-            }
     }
 }
 
@@ -944,7 +974,7 @@ struct ContentColumn: View {
         case .prs(let f):
             SearchListView(title: f.title, kind: "pr", baseQuery: f.query).id("pr-\(f.rawValue)")
         case .myPRsByRepo:
-            SearchListView(title: "My PRs by project", kind: "pr", baseQuery: PRFilter.mine.query, grouped: true).id("pr-mine-by-repo")
+            SearchListView(title: PRFilter.mine.title, kind: "pr", baseQuery: PRFilter.mine.query, grouped: true).id("pr-mine-by-repo")
         case .allPRs:
             AllPRsView()
         case .stacks:
@@ -1018,7 +1048,7 @@ struct RateLimitBanner: View {
         if let until = app.rateLimitedUntil {
             HStack(spacing: 6) {
                 Image(systemName: "hourglass").foregroundStyle(Color.syAmber)
-                Text("\(app.provider.title) rate limit — live updates paused until \(until.formatted(date: .omitted, time: .shortened))")
+                Text("\(app.provider.title) rate limit reached. Updates resume at \(until.formatted(date: .omitted, time: .shortened)).")
                     .foregroundStyle(Color.syMuted)
                     .lineLimit(1)
             }
@@ -1041,7 +1071,7 @@ struct SyncErrorBanner: View {
         if let error = app.syncError, app.rateLimitedUntil == nil {
             HStack(spacing: 6) {
                 Image(systemName: "wifi.exclamationmark").foregroundStyle(Color.syAmber)
-                Text("Can't refresh — showing the last known data").foregroundStyle(Color.syMuted).lineLimit(1)
+                Text(RefreshFailure(error, rateLimitedUntil: nil).banner(service: app.provider.title, updated: app.lastBadgeRefresh)).foregroundStyle(Color.syMuted).lineLimit(1)
                 Button("Retry") { Task { await app.refreshBadges() } }
                     .buttonStyle(.borderless)
                     .foregroundStyle(Color.sySky)
@@ -1052,7 +1082,7 @@ struct SyncErrorBanner: View {
             .pyGlassCapsule(outline: false)
             .overlay(Capsule().stroke(Color(nsColor: .separatorColor)))
             .padding(.bottom, app.clipboardRoute == nil ? 16 : 0)
-            .help(error)
+            .help(RefreshText.withCode(error))
             .transition(.opacity)
         }
     }
@@ -1106,14 +1136,18 @@ struct SidebarPulseCard: View {
 
     var body: some View {
         let waiting = app.reviewRequestCount
-        let running = app.claude.tabs.filter(\.running).count
         let attention = app.claude.attentionCount
+        let summary = app.myPRSummary
+        let failing = summary.failing
+        let ready = summary.ready
+        let prefix = app.provider.numberPrefix
+        let sailed = Harbor.shared.sailedToday
         Button { app.section = .overview } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
-                    PullYardLogoMark(progress: 1, size: 26)
+                    ShipLineMark(size: 22)
                     Text("Today")
-                        .font(.system(size: TextZoom.shared.size(14), weight: .semibold, design: .serif))
+                        .font(.sy(size: 14, weight: .semibold))
                         .foregroundStyle(Color.syText)
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -1121,41 +1155,52 @@ struct SidebarPulseCard: View {
                         .foregroundStyle(Color.syDim)
                         .opacity(hovering ? 1 : 0)
                 }
-                pulseLine(icon: "eye.fill", tint: waiting > 0 ? .syCoral : .syGreen, text: waiting == 0 ? "No reviews waiting" : plural(waiting, "review waiting", "reviews waiting"))
-                if attention > 0 {
-                    pulseLine(icon: "hand.raised.fill", tint: .syCoralInk, text: plural(attention, "agent needs you", "agents need you"))
-                } else if running > 0 {
-                    HStack(spacing: 6) {
-                        PYLoader(size: 11, label: "Agents working")
-                            .frame(width: 14)
-                        Text(plural(running, "agent working", "agents working"))
-                            .font(.syCaption)
-                            .foregroundStyle(Color.syMuted)
+                if waiting > 0 {
+                    pulseLine(icon: "eye.fill", tint: .sySky, text: plural(waiting, "review waits", "reviews wait") + " for you")
+                }
+                if let first = failing.first {
+                    pulseLine(icon: "xmark.circle.fill", tint: .syRed, text: failing.count == 1 ? "\(prefix)\(first.number) has failing checks" : "\(failing.count) with failing checks")
+                }
+                if let first = ready.first {
+                    pulseLine(icon: "arrow.triangle.merge", tint: .syGreen, text: ready.count == 1 ? "\(prefix)\(first.number) is ready to merge" : "\(ready.count) ready to merge")
+                }
+                if let line = app.claude.statusLine {
+                    if attention > 0 {
+                        pulseLine(icon: "hand.raised.fill", tint: .syCoral, text: line, ink: .syCoralInk)
+                    } else {
+                        pulseLine(icon: "terminal.fill", tint: .syCoral, text: line)
                     }
                 }
                 if app.unreadCount > 0 {
                     pulseLine(icon: "bell.fill", tint: .syAmber, text: plural(app.unreadCount, "unread notification", "unread notifications"))
                 }
+                if waiting == 0, failing.isEmpty, ready.isEmpty, app.claude.statusLine == nil, app.unreadCount == 0 {
+                    pulseLine(icon: "checkmark", tint: .syDim, text: "Nothing needs you right now")
+                }
+                if sailed > 0 {
+                    HStack(spacing: 6) {
+                        ShipLineMark(size: 14, color: .sySky, lineWidth: 1.2)
+                            .frame(width: 14)
+                        Text("\(sailed) sailed today")
+                            .font(.syCaption)
+                            .foregroundStyle(Color.syMuted)
+                            .lineLimit(1)
+                            .countTransition(sailed)
+                    }
+                    .transition(.opacity)
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 20)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.syRaised.opacity(hovering ? 1 : 0.75))
-                    .overlay(alignment: .bottom) {
-                        HarborWaves()
-                            .frame(height: 12)
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 4)
-                            .opacity(0.6)
-                    }
+                    .fill(Color.syRaised)
+                    .overlay { if hovering { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.syHover) } }
             }
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.fast)) { hovering = h } }
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
@@ -1163,7 +1208,7 @@ struct SidebarPulseCard: View {
         .accessibilityLabel("Today: open Overview")
     }
 
-    private func pulseLine(icon: String, tint: Color, text: String) -> some View {
+    private func pulseLine(icon: String, tint: Color, text: String, ink: Color = .syMuted) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.syIcon(10))
@@ -1171,9 +1216,12 @@ struct SidebarPulseCard: View {
                 .frame(width: 14)
             Text(text)
                 .font(.syCaption)
-                .foregroundStyle(Color.syMuted)
+                .foregroundStyle(ink)
                 .lineLimit(1)
+                .contentTransition(Motion.reduced ? .identity : .numericText())
+                .animation(Motion.count, value: text)
         }
+        .transition(.opacity)
     }
 }
 

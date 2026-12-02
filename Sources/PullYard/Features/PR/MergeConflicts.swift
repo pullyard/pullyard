@@ -41,7 +41,7 @@ enum MergeConflicts {
             let refspecs = ["+refs/heads/\(base):refs/remotes/\(remote)/\(base)", "refs/pull/\(number)/head"]
             _ = Git.run(["fetch", "--no-tags", "--no-write-fetch-head", "--quiet", remote] + refspecs, in: folder, env: env, timeout: 120)
             guard has(baseRev), has(headOid) else {
-                return .unavailable("Couldn't fetch the latest \(base) and PR commits into \(abbreviate(folder)).")
+                return .unavailable("Couldn’t fetch the latest \(base) and PR commits into \(abbreviate(folder)).")
             }
         }
         let r = Git.run(["merge-tree", "--write-tree", "--name-only", "--no-messages", baseRev, headOid], in: folder)

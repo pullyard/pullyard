@@ -42,6 +42,7 @@ struct AllPRsView: View {
                 SearchListView(title: "All PRs · \(Self.short(repo))", kind: "pr", baseQuery: baseQuery, ignoresFocus: true)
                     .id("all-prs|\(baseQuery)")
             } else {
+                VStack(spacing: 0) {
                 Spacer()
                 if loadingRepos && repos.isEmpty {
                     PullYardLoader(size: 40)
@@ -56,6 +57,9 @@ struct AllPRsView: View {
                     }
                 }
                 Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .columnTitle("All pull requests", subtitle: pinned.isEmpty ? "No projects chosen" : plural(pinned.count, "project", "projects"))
             }
         }
         .task(id: account) { await loadRepos(); await loadOrgs() }
@@ -91,7 +95,7 @@ struct AllPRsView: View {
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help("Choose which projects show up here")
             .popover(isPresented: $showProjects, arrowEdge: .bottom) { projectsPanel }
         }
@@ -126,18 +130,28 @@ struct AllPRsView: View {
 
     private var projectsPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FlowLayout(spacing: 4, lineSpacing: 4) {
-                    OwnerChip(login: "All", avatar: nil, selected: owner == nil) { owner = nil }
+            HStack(spacing: 6) {
+                Text("Owner")
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+                Picker("Owner", selection: Binding(get: { owner ?? "" }, set: { value in
+                    owner = value.isEmpty ? nil : value
+                    if !value.isEmpty { Task { await loadOwner(value) } }
+                })) {
+                    Text("All owners").tag("")
+                    Divider()
                     ForEach(owners) { o in
-                        OwnerChip(login: o.login, avatar: o.avatarUrl ?? "https://github.com/\(o.login).png?size=40", selected: owner == o.login) {
-                            owner = o.login
-                            Task { await loadOwner(o.login) }
-                        }
+                        Text(o.login).tag(o.login)
                     }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
-            PickerPanel(title: owner.map { "PROJECTS · \($0.uppercased())" } ?? "PROJECTS", placeholder: "Filter, or owner/repo to add any",
+            PickerPanel(title: owner.map { "Projects · \($0)" } ?? "Projects", placeholder: "Filter, or owner/repo to add any",
                         items: (owner == nil ? pinned.filter { p in !repos.contains { $0.nameWithOwner == p } } : []).map { name in
                             PickerPanel.Item(id: name, title: Self.short(name), subtitle: name, avatar: Self.ownerAvatar(name), icon: nil)
                         } + panelRepos.map { r in
@@ -198,7 +212,7 @@ struct AllPRsView: View {
                         Image(systemName: "person.2.fill").foregroundStyle(Color.syMuted)
                         Text("Author: anyone").lineLimit(1)
                     }
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.syDim)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Color.syDim)
                 }
                 .font(.syCallout.weight(.medium))
                 .foregroundStyle(Color.syText)
@@ -208,7 +222,7 @@ struct AllPRsView: View {
                 .overlay(Capsule().strokeBorder(Color.syLine))
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help("Filter by author")
             .popover(isPresented: $showAuthors, arrowEdge: .bottom) {
                 PickerPanel(title: "FILTER BY AUTHOR", placeholder: "Filter authors",
@@ -226,7 +240,7 @@ struct AllPRsView: View {
                 Button { setAuthor(nil) } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Color.syDim)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .help("Show every author")
             }
             Spacer(minLength: 0)
@@ -338,33 +352,6 @@ struct AllPRsView: View {
     }
 }
 
-/// An owner (you or an organization) in the Projects panel's filter row.
-struct OwnerChip: View {
-    let login: String
-    let avatar: String?
-    let selected: Bool
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let avatar { Avatar(url: avatar, size: 16) } else { Image(systemName: "square.grid.2x2").font(.syCaption) }
-                Text(login).lineLimit(1)
-            }
-            .font(.syCaption.weight(selected ? .semibold : .regular))
-            .foregroundStyle(selected ? Color.syText : Color.syMuted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(selected ? Color.syRaised : (hover ? Color.syText.opacity(0.06) : Color.clear)))
-            .overlay(Capsule().strokeBorder(selected ? Color.syLineStrong : Color.syLine))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onScrollSafeHover { hover = $0 }
-    }
-}
-
 /// One project in the All PRs bar, styled like the account switcher.
 private struct ProjectSegment: View {
     let repo: String
@@ -398,7 +385,7 @@ private struct ProjectSegment: View {
                 .strokeBorder(selected ? Color.syLineStrong : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .help(count.map { "\(repo) · \($0) open" } ?? repo)
     }
@@ -446,7 +433,7 @@ struct PickerPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+            Text(title).font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                 .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
             TextField(placeholder, text: $query)
                 .onSubmit {
@@ -489,7 +476,7 @@ struct PickerPanel: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Group {
-                                    if adding { ProgressView().controlSize(.small) } else { Image(systemName: "plus.circle.fill").foregroundStyle(Color.syAgentAccent) }
+                                    if adding { PYLoader(size: 12) } else { Image(systemName: "plus.circle.fill").foregroundStyle(Color.syAgentAccent) }
                                 }
                                 .frame(width: 24, height: 24)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -502,7 +489,7 @@ struct PickerPanel: View {
                             .padding(.horizontal, 8).padding(.vertical, 4)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PYPress())
                     }
                     ForEach(shown) { item in
                         PickerPanelRow(item: item, selected: isSelected(item.id)) { onPick(item.id) }
@@ -556,14 +543,14 @@ private struct PickerPanelRow: View {
                     Text(trailing).font(.syCaption.monospacedDigit()).foregroundStyle(Color.syDim)
                 }
                 if selected {
-                    Image(systemName: "checkmark").font(.syCaption.weight(.bold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
+                    Image(systemName: "checkmark").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
     }
 }

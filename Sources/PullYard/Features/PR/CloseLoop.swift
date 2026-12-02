@@ -25,6 +25,17 @@ enum CloseLoop {
     static func defaultReply(head: String) -> String {
         head.isEmpty ? "Fixed." : "Fixed in \(head.prefix(7))."
     }
+
+    static func reviewer(of threads: [ReviewThread], excluding me: String?) -> String? {
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        for thread in threads {
+            guard let login = thread.comments.nodes.first?.author?.login, login != me else { continue }
+            if counts[login] == nil { order.append(login) }
+            counts[login, default: 0] += 1
+        }
+        return order.max { counts[$0, default: 0] < counts[$1, default: 0] }
+    }
 }
 
 struct CloseLoopBanner: View {
@@ -37,15 +48,15 @@ struct CloseLoopBanner: View {
         if let pending = CloseLoop.pending(app.claude.reviewFixes[model.ref], pr: pr) {
             HStack(spacing: 8) {
                 IconTile(systemImage: "checkmark.bubble.fill", color: .syGreen, size: 18)
-                Text(plural(pending.newCommits, "new commit", "new commits") + " since Fix with agent · " + plural(pending.threads.count, "thread still open", "threads still open"))
+                Text(plural(pending.newCommits, "commit", "commits") + " since you handed this to an agent. " + plural(pending.threads.count, "thread is", "threads are") + " still open.")
                     .foregroundStyle(Color.syText)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Spacer()
                 Button("Reply and resolve…") { onOpen(pending.threads) }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color.syGreenFill)
-                Button { app.claude.reviewFixes[model.ref] = nil } label: { Image(systemName: "xmark").font(.syCaption2.weight(.bold)) }
+                Button { app.claude.reviewFixes[model.ref] = nil } label: { Image(systemName: "xmark").font(.syCaption2.weight(.semibold)) }
                     .buttonStyle(.borderless)
                     .help("Dismiss")
                     .accessibilityLabel("Dismiss")
@@ -153,7 +164,18 @@ struct CloseLoopSheet: View {
             failures = result
             selected = Set(result.keys)
             let done = chosen.count - result.count
-            if done > 0 { app.showToast(resolve ? "Replied and resolved \(plural(done, "thread", "threads"))" : "Replied to \(plural(done, "thread", "threads"))") }
+            if done > 0 {
+                let text = resolve ? "Replied and resolved \(plural(done, "thread", "threads"))" : "Replied to \(plural(done, "thread", "threads"))"
+                let replied = chosen.filter { result[$0.id] == nil }
+                if model.features.requestReviewers, let login = CloseLoop.reviewer(of: replied, excluding: app.user?.login) {
+                    let model = model
+                    app.showToast(text, action: ToastAction(title: "Re-request review from @\(login)") {
+                        Task { if await model.requestReviewers([login]) { app.showToast("Review requested from @\(login)") } }
+                    })
+                } else {
+                    app.showToast(text)
+                }
+            }
             if result.isEmpty {
                 app.claude.reviewFixes[model.ref] = nil
                 dismiss()

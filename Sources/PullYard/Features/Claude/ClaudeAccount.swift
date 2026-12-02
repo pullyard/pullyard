@@ -259,7 +259,7 @@ struct ClaudeAuthView: View {
         PYScrollView {
             VStack(spacing: 18) {
                 Image(systemName: "terminal").font(.system(size: 34, weight: .light)).foregroundStyle(Color.syMuted)
-                Text("Agents").font(.syTitle.weight(.bold)).foregroundStyle(Color.syText)
+                Text("Agents").font(.syTitle.weight(.semibold)).foregroundStyle(Color.syText)
                 Text("Runs Claude Code, installed on this Mac").font(.syCallout).foregroundStyle(Color.syMuted)
                 ClaudeProfileSwitcher()
                 switch store.status {
@@ -282,7 +282,7 @@ struct ClaudeAuthView: View {
 
     private var installCard: some View {
         card {
-            Text("Claude Code isn't installed").font(.syHeadline).foregroundStyle(Color.syText)
+            Text("Claude Code isn’t installed").font(.syHeadline).foregroundStyle(Color.syText)
             Text("Install the CLI from Terminal, then press “Check again”.")
                 .font(.syCallout).foregroundStyle(Color.syMuted)
             Text(Self.installCommand)
@@ -312,7 +312,7 @@ struct ClaudeAuthView: View {
                         Text("Confirm the sign-in in your browser…")
                     }
                     if let url = store.fallbackURL {
-                        Text("Browser didn't open, or the page shows a code? Finish the sign-in in Terminal: the code goes straight to Claude Code, never through PullYard.").font(.syCaption).foregroundStyle(Color.syMuted)
+                        Text("Browser didn’t open, or the page shows a code? Finish the sign-in in Terminal: the code goes straight to Claude Code, never through PullYard.").font(.syCaption).foregroundStyle(Color.syMuted)
                         HStack {
                             Button("Open sign-in link") { LinkBrowser.open(url) }
                             Button("Sign in in Terminal") { store.loginInTerminal(method: method, email: email) }
@@ -406,14 +406,14 @@ struct ClaudeAccountCard: View {
                 ClaudeProfileMenuItems(showAdd: $showAdd, removeTarget: $removeTarget)
                 Divider()
                 if endpoint != nil {
-                    Button("Edit endpoint…") { editEndpoint = profile }
-                    if endpoint?.kind == .openRouter { Button("OpenRouter activity") { openInBrowser("https://openrouter.ai/activity") } }
+                    Button("Edit Endpoint…") { editEndpoint = profile }
+                    if endpoint?.kind == .openRouter { Button("OpenRouter Activity") { openInBrowser("https://openrouter.ai/activity") } }
                 } else {
-                    Button("Sign out of this account…", role: .destructive) { confirmLogout = true }
+                    Button("Sign Out of This Account…", role: .destructive) { confirmLogout = true }
                     Divider()
-                    Button("Usage page") { openInBrowser("https://claude.ai/settings/usage") }
+                    Button("Usage Page") { openInBrowser("https://claude.ai/settings/usage") }
                 }
-                Button("Refresh status") { Task { await store.refresh(force: true) } }
+                Button("Refresh Status") { Task { await store.refresh(force: true) } }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }

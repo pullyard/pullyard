@@ -423,10 +423,9 @@ struct JiraClient: Sendable {
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             let message = (obj?["errorMessages"] as? [String])?.first ?? (obj?["message"] as? String)
             switch status {
-            case 401: throw APIError(message: "Jira rejected the credentials (401). Check the email and API token.", status: 401)
-            case 403: throw APIError(message: message ?? "No permission in Jira (403)", status: 403)
-            case 404: throw APIError(message: message ?? "Not found in Jira (404)", status: 404)
-            default: throw APIError(message: "Jira \(status): \(message ?? HTTPURLResponse.localizedString(forStatusCode: status))", status: status)
+            case 401: throw APIError(message: "Jira no longer accepts this email and API token. Update them in Settings → Integrations.", status: 401, detail: "HTTP 401")
+            case 403, 404: throw message.map { APIError(message: $0, status: status, detail: "HTTP \(status)") } ?? APIError.http("Jira", status: status, message: nil)
+            default: throw APIError.http("Jira", status: status, message: message)
             }
         }
         return data
@@ -522,7 +521,7 @@ struct JiraClient: Sendable {
     private static func check(_ response: URLResponse) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            throw APIError(message: status == 403 ? "No permission to open this attachment (403)" : "Jira \(status): couldn't load the attachment", status: status)
+            throw APIError(message: status == 403 ? "Your Jira account can’t open this attachment." : "Couldn’t load this attachment from Jira. Try again in a minute.", status: status, detail: "HTTP \(status)")
         }
     }
 

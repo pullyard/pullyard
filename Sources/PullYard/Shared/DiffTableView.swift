@@ -122,7 +122,7 @@ private enum DiffStyle {
     }
 
     private(set) static var gutterAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.syGutter]
-    static var commentMarkAttributes: [NSAttributedString.Key: Any] { [.font: NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold), .foregroundColor: NSColor.syCoral] }
+    static var commentMarkAttributes: [NSAttributedString.Key: Any] { [.font: NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .bold), .foregroundColor: NSColor.syAccent] }
     static let changeBarWidth: CGFloat = 3
 
     static func codeText(_ line: DiffLine) -> String {

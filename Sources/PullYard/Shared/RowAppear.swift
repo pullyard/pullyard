@@ -10,6 +10,19 @@ enum RowEntrance {
     case highlight
 }
 
+struct RowDelta: Equatable {
+    let added: Int
+    let changed: Int
+    let at: Date
+
+    var summary: String {
+        var parts: [String] = []
+        if added > 0 { parts.append("\(added) new") }
+        if changed > 0 { parts.append("\(changed) changed") }
+        return parts.isEmpty ? "No changes" : parts.joined(separator: " · ")
+    }
+}
+
 @Observable
 @MainActor
 final class RowAppearTracker {
@@ -18,7 +31,10 @@ final class RowAppearTracker {
     private static let stagger = 0.03
 
     private(set) var epoch = 0
+    private(set) var lastDelta: RowDelta?
     @ObservationIgnored private var seen: Set<String> = []
+    @ObservationIgnored private var signatures: [String: String] = [:]
+    @ObservationIgnored private var changed: [String: Date] = [:]
     @ObservationIgnored private var cascade: [String: Int] = [:]
     @ObservationIgnored private var fresh: [String: Date] = [:]
     @ObservationIgnored private var cascadeStart = Date.distantPast
@@ -43,7 +59,7 @@ final class RowAppearTracker {
         ingest(ids, mode: seen.isEmpty ? .silent : .refresh)
     }
 
-    func ingest<S: Sequence>(_ ids: S, mode: RowAppearMode) where S.Element == String {
+    func ingest<S: Sequence>(_ ids: S, mode: RowAppearMode, signatures sigs: [String: String] = [:]) where S.Element == String {
         let list = Array(ids)
         var mode = mode
         if mode == .refresh, seen.isEmpty { mode = .cascade }
@@ -51,16 +67,34 @@ final class RowAppearTracker {
         case .cascade:
             cascade = [:]
             fresh = [:]
+            changed = [:]
+            lastDelta = nil
             for (i, id) in list.prefix(Self.cascadeLimit).enumerated() { cascade[id] = i }
             cascadeStart = Date()
         case .refresh:
             let now = Date()
-            for id in list where !seen.contains(id) { fresh[id] = now }
+            var added = 0
+            var touched = 0
+            for id in list {
+                if !seen.contains(id) {
+                    fresh[id] = now
+                    added += 1
+                } else if let sig = sigs[id], let old = signatures[id], old != sig {
+                    changed[id] = now
+                    touched += 1
+                }
+            }
+            lastDelta = RowDelta(added: added, changed: touched, at: now)
         case .append, .silent:
             break
         }
+        signatures.merge(sigs) { _, new in new }
         seen.formUnion(list)
         epoch += 1
+    }
+
+    func isChanged(_ id: String) -> Bool {
+        changed[id].map { Date().timeIntervalSince($0) < 60 } ?? false
     }
 
     func isPending(_ id: String) -> Bool {
@@ -79,6 +113,9 @@ final class RowAppearTracker {
             if age < 1 { return .insert }
             return age < 60 ? .highlight : nil
         }
+        if let at = changed.removeValue(forKey: id) {
+            return Date().timeIntervalSince(at) < 60 ? .highlight : nil
+        }
         return nil
     }
 
@@ -86,6 +123,9 @@ final class RowAppearTracker {
         seen = []
         cascade = [:]
         fresh = [:]
+        changed = [:]
+        signatures = [:]
+        lastDelta = nil
         epoch += 1
     }
 }
@@ -115,12 +155,7 @@ struct RowAppear: ViewModifier {
     }
 
     private var glowLayer: some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(Color.sySky).frame(width: 3)
-            Rectangle().fill(Color.sySky.opacity(0.10))
-        }
-        .allowsHitTesting(false)
-        .transition(.opacity)
+        ArrivedEdgeLayer().transition(.opacity)
     }
 
     private func run() {
@@ -154,8 +189,8 @@ struct RowAppear: ViewModifier {
         t.disablesAnimations = true
         withTransaction(t) { glow = true }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            withAnimation(.easeOut(duration: 1.2)) { glow = false }
+            try? await Task.sleep(for: .seconds(Motion.Dur.arrive))
+            withAnimation(Motion.arriveFade) { glow = false }
         }
     }
 }

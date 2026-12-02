@@ -60,6 +60,7 @@ struct SheetFrame<Content: View>: View {
             if let model {
                 model.sheetDepth = max(0, model.sheetDepth - 1)
                 if model.sheetDepth == 0, model.busy == false {
+                    if model.deferredError != nil { model.actionErrorTitle = "Couldn’t delete the branch" }
                     model.actionError = model.deferredError
                     model.deferredError = nil
                 }
@@ -138,7 +139,6 @@ struct ReviewSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(plural(model.pending.count, "pending inline comment", "pending inline comments"))
                         .font(.sy(size: 10, weight: .semibold))
-                        .textCase(.uppercase)
                         .foregroundStyle(Color.syMuted)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 3) {
@@ -179,17 +179,12 @@ struct ReviewSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(submitTitle) {
+                PYAsyncButton(submitTitle, busy: submitBusyTitle) {
                     let body = text, ev = event, ref = model.ref, number = "\(model.provider.numberPrefix)\(pr.number)"
-                    Task {
-                        guard await model.submitReview(event: ev, body: body) else { return }
-                        dismiss()
-                        switch ev {
-                        case "APPROVE": app.showToast("Approved \(number)", kind: .approved, action: app.nextReviewAction(after: ref))
-                        case "REQUEST_CHANGES": app.showToast("Requested changes on \(number)", action: app.nextReviewAction(after: ref))
-                        default: app.showToast("Review submitted on \(number)")
-                        }
-                    }
+                    guard await model.submitReview(event: ev, body: body) else { return false }
+                    dismiss()
+                    app.announceReview(ev, ref: ref, number: number)
+                    return true
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent)
@@ -205,6 +200,14 @@ struct ReviewSheet: View {
         case "APPROVE": return .syGreenFill
         case "REQUEST_CHANGES": return .syRedFill
         default: return .syAccentFill
+        }
+    }
+
+    private var submitBusyTitle: String {
+        switch event {
+        case "APPROVE": return "Approving…"
+        case "REQUEST_CHANGES": return "Requesting changes…"
+        default: return "Submitting…"
         }
     }
 
@@ -236,6 +239,7 @@ struct MergeSheet: View {
     @State private var message = ""
     @State private var deleteBranch = true
     @State private var confirmMerge: Bool?
+    @State private var working: String?
 
     private enum Gate {
         case clean, waiting, conflicts, behind, blocked
@@ -353,7 +357,7 @@ struct MergeSheet: View {
         var parts: [String] = []
         if confirmMerge == true { parts.append("Not everything required for merging is done. \(model.features.serviceTitle) may reject the merge.") }
         if deletesBranch { parts.append("The branch \(pr.headRefName) will be deleted afterwards. You can restore it from the confirmation.") }
-        parts.append("This can't be undone on \(model.features.serviceTitle).")
+        parts.append("This can’t be undone on \(model.features.serviceTitle).")
         return parts.joined(separator: " ")
     }
 
@@ -374,7 +378,9 @@ struct MergeSheet: View {
     }
 
     private func enqueue() {
+        working = "Adding…"
         Task {
+            defer { working = nil }
             guard await model.simple(.enqueue) else { return }
             app.showToast("Added to the \(model.features.queueTitle)")
             dismiss()
@@ -384,7 +390,7 @@ struct MergeSheet: View {
     @ViewBuilder
     private func primaryButton(_ gate: Gate) -> some View {
         if usesQueue {
-            Button("Add to \(model.features.queueTitle)", action: enqueue)
+            Button(action: enqueue) { BusyLabel(title: "Add to \(model.features.queueTitle)", busyTitle: "Adding…", busy: working == "Adding…") }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.syGreenFill)
                 .keyboardShortcut(.defaultAction)
@@ -398,13 +404,13 @@ struct MergeSheet: View {
     private func gatedPrimaryButton(_ gate: Gate) -> some View {
         switch gate {
         case .clean:
-            Button("Merge…", action: mergeNow)
+            Button(action: mergeNow) { BusyLabel(title: "Merge…", busyTitle: "Merging…", busy: working == "Merging…") }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.syGreenFill)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy || allowed.isEmpty)
         case .waiting where canAutoMerge:
-            Button("Merge when ready", action: enableAuto)
+            Button(action: enableAuto) { BusyLabel(title: "Merge when ready", busyTitle: "Enabling…", busy: working == "Enabling…") }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.syGreenFill)
                 .keyboardShortcut(.defaultAction)
@@ -455,7 +461,7 @@ struct MergeSheet: View {
     }
 
     private var mergeAnywayButton: some View {
-        Button("Merge anyway…", action: mergeNow)
+        Button(action: mergeNow) { BusyLabel(title: "Merge anyway…", busyTitle: "Merging…", busy: working == "Merging…") }
             .buttonStyle(.bordered)
             .foregroundStyle(Color.syRed)
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.syRed.opacity(0.6)))
@@ -492,7 +498,9 @@ struct MergeSheet: View {
 
     private func enableAuto() {
         let m = method.rawValue
+        working = "Enabling…"
         Task {
+            defer { working = nil }
             guard await model.enableAutoMerge(method: m) else { return }
             dismiss()
             app.showToast("Auto-merge enabled for \(model.provider.numberPrefix)\(pr.number)")
@@ -503,20 +511,23 @@ struct MergeSheet: View {
         let t = title.trimmingCharacters(in: .whitespaces)
         let b = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let del = deletesBranch
-        let number = "\(model.provider.numberPrefix)\(pr.number)", base = pr.baseRefName, branch = pr.headRefName, sha = pr.headRefOid, ref = model.ref
+        let base = pr.baseRefName, branch = pr.headRefName, sha = pr.headRefOid, ref = model.ref
         let headRepo = pr.headRepository?.nameWithOwner
+        let sailing = Sailing(ref: ref, url: pr.url, title: pr.title, base: base, openedAt: pr.createdAt, mergedAt: Date(), autoMerge: false, mine: pr.viewerDidAuthor)
+        working = "Merging…"
         Task {
+            defer { working = nil }
             guard await model.merge(method: method.rawValue, title: t.isEmpty ? nil : t, body: b.isEmpty ? nil : b, deleteBranch: del) else { return }
             let deleted = del && model.deferredError == nil
             dismiss()
             if deleted, let headRepo, model.api != nil {
-                app.showToast("Merged \(number) into \(base)", kind: .merged, action: ToastAction(title: "Restore branch") {
+                Harbor.shared.sailedHere(sailing, action: ToastAction(title: "Restore branch") {
                     Task {
                         if await model.restoreBranch(branch, repo: headRepo, sha: sha) { app.showToast("Restored branch \(branch)") }
                     }
                 })
             } else {
-                app.showToast("Merged \(number) into \(base)", kind: .merged, action: app.nextReviewAction(after: ref))
+                Harbor.shared.sailedHere(sailing, action: app.nextReviewAction(after: ref))
             }
         }
     }
@@ -604,7 +615,7 @@ struct ReviewersSheet: View {
                                     Text("team").font(.syCaption).foregroundStyle(Color.syMuted)
                                 }
                                 if r.codeOwner {
-                                    Text("code owner").font(.syCaption).foregroundStyle(Color.syViolet)
+                                    Text("code owner").font(.syCaption).foregroundStyle(Color.syMuted)
                                 }
                                 loadLabel(r.login)
                                 if model.reviewersToReRequest.contains(r.login) {
@@ -662,7 +673,7 @@ struct ReviewersSheet: View {
             Text("· " + ReviewLoad.label(n))
                 .font(.syCaption.monospacedDigit())
                 .foregroundStyle(ReviewLoad.busy(n) ? Color.syAmber : Color.syDim)
-                .help("Open pull requests waiting for \(handle)'s review, among those you can see")
+                .help("Open pull requests waiting for \(handle)’s review, among those you can see")
         }
     }
 }
@@ -748,7 +759,7 @@ struct JobLogSheet: View {
             if let log {
                 LogTextView(text: errorsOnly ? filterErrors(log) : log)
             } else if let error {
-                ErrorStateView(message: error)
+                ErrorStateView(title: "Couldn’t load the log", message: error)
             } else {
                 LoadingView()
             }

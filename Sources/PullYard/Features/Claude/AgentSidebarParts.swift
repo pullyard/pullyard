@@ -6,18 +6,11 @@ struct AgentRowBackground: View {
     var focused = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        let accent = Color.syAgentAccent
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         shape
-            .fill(selected
-                ? AnyShapeStyle(LinearGradient(colors: [accent.opacity(0.20), accent.opacity(0.07)], startPoint: .leading, endPoint: .trailing))
-                : AnyShapeStyle(focused ? Color.syText.opacity(0.06) : Color.clear))
+            .fill(selected ? Color.sySelected : (focused ? Color.syHover : Color.clear))
             .overlay {
-                if selected {
-                    shape.strokeBorder(accent.opacity(0.28))
-                } else if focused {
-                    shape.strokeBorder(Color.syLineStrong)
-                }
+                if focused, !selected { shape.strokeBorder(Color.syLine) }
             }
             .padding(.horizontal, 4)
     }
@@ -33,9 +26,8 @@ struct AgentSectionHeader<Accessory: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             HStack(spacing: 5) {
-                Text(title.uppercased())
-                    .font(.syCaption2.weight(.semibold))
-                    .tracking(0.6)
+                Text(title)
+                    .font(.sySubheadline.weight(.medium))
                     .foregroundStyle(hover && collapsed != nil ? Color.syMuted : Color.syDim)
                 if let collapsed {
                     if collapsed.wrappedValue, let count {
@@ -44,7 +36,7 @@ struct AgentSectionHeader<Accessory: View>: View {
                             .foregroundStyle(Color.syDim)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.syCaption2.weight(.bold))
+                        .font(.syCaption2.weight(.semibold))
                         .foregroundStyle(Color.syDim)
                         .rotationEffect(.degrees(collapsed.wrappedValue ? 0 : 90))
                         .opacity(hover || collapsed.wrappedValue ? 1 : 0)
@@ -113,12 +105,19 @@ struct AgentAccountSwitcher: View {
                         }
                     }
                     .frame(width: 36, height: 28)
-                } else {
+                } else if profiles.hasSeveral {
                     ProfileBadge(profile: active, size: 28)
+                } else {
+                    Text(active.initial)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color.syMuted)
+                        .frame(width: 16, height: 16)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.syText.opacity(0.07)))
+                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(allMode ? "All accounts" : active.label)
-                        .font(.syCallout.weight(.semibold))
+                        .font(.syCallout.weight(profiles.hasSeveral ? .semibold : .medium))
                         .foregroundStyle(Color.syText)
                         .lineLimit(1)
                     Text(subtitle(active))
@@ -137,7 +136,7 @@ struct AgentAccountSwitcher: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover || open ? Color.syText.opacity(0.06) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
         .help("Claude account")
         .accessibilityLabel(allMode ? "All Claude accounts" : "Claude account \(active.label)")
@@ -160,9 +159,8 @@ struct AgentAccountSwitcher: View {
     private var panel: some View {
         let active = profiles.active
         return VStack(alignment: .leading, spacing: 2) {
-            Text("CLAUDE ACCOUNTS")
-                .font(.syCaption2.weight(.semibold))
-                .tracking(0.6)
+            Text("Claude accounts")
+                .font(.sySubheadline.weight(.medium))
                 .foregroundStyle(Color.syDim)
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
@@ -241,7 +239,7 @@ private struct AccountPanelRow: View {
                         .background(Capsule().fill(Color.syText.opacity(0.07)))
                 }
                 Image(systemName: "checkmark")
-                    .font(.syCaption.weight(.bold))
+                    .font(.syCaption.weight(.semibold))
                     .foregroundStyle(Color.syAgentAccent)
                     .opacity(checked ? 1 : 0)
                     .frame(width: 14)
@@ -251,7 +249,7 @@ private struct AccountPanelRow: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover ? Color.syText.opacity(0.07) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(checked ? [.isSelected] : [])
     }
@@ -280,7 +278,7 @@ struct PanelActionRow: View {
                 Spacer(minLength: 6)
                 if checked {
                     Image(systemName: "checkmark")
-                        .font(.syCaption.weight(.bold))
+                        .font(.syCaption.weight(.semibold))
                         .foregroundStyle(Color.syAgentAccent)
                         .frame(width: 14)
                 }
@@ -291,7 +289,7 @@ struct PanelActionRow: View {
             .contentShape(Rectangle())
             .opacity(disabled ? 0.45 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .disabled(disabled)
         .onScrollSafeHover { hover = $0 }
     }
@@ -319,11 +317,11 @@ struct AgentNewSessionRow: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.syAgentAccent.opacity(hover ? 0.16 : 0.09)))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.syAgentAccent.opacity(hover ? 0.4 : 0.22)))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover ? Color.syHover : Color.syRaised))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(hover ? Color.syLineStrong : Color.syLine))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
         .help("Start a new session in a project")
     }
@@ -385,7 +383,7 @@ struct AgentAccountTabs: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

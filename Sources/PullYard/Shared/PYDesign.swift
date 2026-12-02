@@ -1,40 +1,23 @@
 import SwiftUI
 
 struct PYBackdrop: View, Equatable {
-    var tints: [Color] = [.syAccent, .syViolet]
+    var tints: [Color] = []
     var base: Color = .syWindow
     var strength: Double = 1
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static func == (a: Self, b: Self) -> Bool {
-        a.tints == b.tints && a.base == b.base && a.strength == b.strength
+        a.base == b.base
     }
 
     var body: some View {
-        let palette = Array((tints.isEmpty ? [Color.syAccent, .syViolet] : tints).prefix(4))
-        let alpha = (scheme == .dark ? 0.16 : 0.10) * strength
-        ZStack {
-            base
-            if !reduceTransparency, Theme.isBrand {
-                ForEach(Array(palette.enumerated()), id: \.offset) { i, color in
-                    let x = palette.count == 1 ? 0.5 : 0.1 + 0.8 * Double(i) / Double(palette.count - 1)
-                    RadialGradient(
-                        colors: [color.opacity(alpha), color.opacity(0)],
-                        center: UnitPoint(x: x, y: i.isMultiple(of: 2) ? 0.1 : 0.92),
-                        startRadius: 0,
-                        endRadius: 520
-                    )
-                }
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+        base
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 
 struct PYCardSurface: ViewModifier {
-    var radius: CGFloat = 14
+    var radius: CGFloat = 12
     var hover = false
     var accent: Color = .syAccent
     var selected = false
@@ -44,26 +27,18 @@ struct PYCardSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background {
-                if hover {
-                    shape.fill(Color.black.opacity(scheme == .dark ? 0.35 : 0.10)).blur(radius: 8).offset(y: 5).padding(4)
-                }
-            }
-            .background { shape.fill(selected ? accent.opacity(scheme == .dark ? 0.16 : 0.10) : Color.clear).background(shape.fill(Color.syRaised)) }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.14 : 0.7), Color.syLine], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1
-                )
+                shape
+                    .fill(Color.syRaised)
+                    .overlay { if hover || selected { shape.fill(selected ? accent.opacity(scheme == .dark ? 0.10 : 0.06) : Color.syHover) } }
             }
             .overlay {
-                if hover || selected { shape.strokeBorder(accent.opacity(selected ? 0.7 : 0.45), lineWidth: 1) }
+                shape.strokeBorder(selected ? accent.opacity(0.55) : (hover ? Color.syLineStrong : Color.syLine), lineWidth: 1)
             }
-            .offset(y: hover && !Motion.reduced ? -2 : 0)
     }
 }
 
 extension View {
-    func pyCardSurface(radius: CGFloat = 14, hover: Bool = false, accent: Color = .syAccent, selected: Bool = false) -> some View {
+    func pyCardSurface(radius: CGFloat = 12, hover: Bool = false, accent: Color = .syAccent, selected: Bool = false) -> some View {
         modifier(PYCardSurface(radius: radius, hover: hover, accent: accent, selected: selected))
     }
 }
@@ -76,7 +51,6 @@ struct PYGlowDot: View {
         Circle()
             .fill(color)
             .frame(width: size, height: size)
-            .shadow(color: color.opacity(0.7), radius: size * 0.45)
             .accessibilityHidden(true)
     }
 }
@@ -87,14 +61,9 @@ struct PYCountBadge: View {
 
     var body: some View {
         Text("\(count)")
-            .font(.syCaption.weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(tint.opacity(0.16)))
-            .contentTransition(.numericText())
-            .animation(Motion.snappy, value: count)
+            .font(.syCaption.monospacedDigit())
+            .foregroundStyle(Color.syMuted)
+            .countTransition(count)
     }
 }
 
@@ -114,7 +83,7 @@ struct PYSearchPill: View {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Color.syDim)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityLabel("Clear search")
             }
         }
@@ -122,7 +91,8 @@ struct PYSearchPill: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(width: width)
-        .pyGlassCapsule(tint: focused ? Color.syAccent.opacity(0.12) : nil)
+        .background(Capsule().fill(Color.syRaised))
+        .overlay(Capsule().strokeBorder(focused ? Color.syAccent.opacity(0.55) : Color.syLine, lineWidth: 1))
         .animation(Motion.fade, value: focused)
     }
 }
@@ -143,10 +113,10 @@ struct PYEmptySlot: View {
         }
         .foregroundStyle(active ? tint : Color.syDim)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 26)
+        .padding(.vertical, 24)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(active ? tint : Color.syLineStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(active ? tint : Color.syLineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
         )
     }
 }
@@ -160,7 +130,7 @@ struct PYPillMenuLabel: View {
         HStack(spacing: 5) {
             Image(systemName: icon).foregroundStyle(Color.syMuted)
             Text(title).foregroundStyle(value == nil ? Color.syText : Color.syMuted)
-            if let value { Text(value).fontWeight(.semibold).foregroundStyle(Color.syText) }
+            if let value { Text(value).fontWeight(.medium).foregroundStyle(Color.syText) }
         }
         .font(.syCaption.weight(.medium))
     }
@@ -170,7 +140,8 @@ extension View {
     func pyPill(interactive: Bool = true) -> some View {
         padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .pyGlassCapsule(interactive: interactive)
+            .background(Capsule().fill(Color.syRaised))
+            .overlay(Capsule().strokeBorder(Color.syLine, lineWidth: 1))
     }
 }
 
@@ -193,23 +164,37 @@ struct PYListRowBackground: View {
     let selected: Bool
     var hover = false
     var accent: Color = .syAccent
-    @Environment(\.colorScheme) private var scheme
+    var rail: Color?
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        ZStack {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        ZStack(alignment: .leading) {
             Color.syList
+            if let rail, !selected {
+                shape
+                    .fill(rail.opacity(0.06))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+            }
             shape
-                .fill(selected ? accent.opacity(scheme == .dark ? 0.20 : 0.12) : Color.syRaised.opacity(hover ? 1 : (scheme == .dark ? 0.55 : 0.75)))
-                .overlay(shape.strokeBorder(selected ? accent.opacity(0.5) : (hover ? Color.syLineStrong : Color.syLine), lineWidth: 1))
+                .fill(selected ? accent.opacity(0.12) : (hover ? Color.syHover : Color.clear))
                 .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.vertical, 1)
+            if let rail {
+                Capsule()
+                    .fill(rail)
+                    .frame(width: 3)
+                    .padding(.vertical, 9)
+                    .padding(.leading, 8)
+            }
         }
     }
 }
 
 struct PYListRow: ViewModifier {
     let selected: Bool
+    var trailing: CGFloat = 22
+    var rail: Color?
     @State private var hover = false
 
     func body(content: Content) -> some View {
@@ -218,8 +203,8 @@ struct PYListRow: ViewModifier {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onScrollSafeHover { hover = $0 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 22))
-                .listRowBackground(PYListRowBackground(selected: selected, hover: hover))
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: trailing))
+                .listRowBackground(PYListRowBackground(selected: selected, hover: hover, rail: rail))
                 .listRowSeparator(.hidden)
         } else {
             content
@@ -230,5 +215,5 @@ struct PYListRow: ViewModifier {
 }
 
 extension View {
-    func pyListRow(selected: Bool) -> some View { modifier(PYListRow(selected: selected)) }
+    func pyListRow(selected: Bool, trailing: CGFloat = 22, rail: Color? = nil) -> some View { modifier(PYListRow(selected: selected, trailing: trailing, rail: rail)) }
 }

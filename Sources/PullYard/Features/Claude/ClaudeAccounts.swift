@@ -267,7 +267,7 @@ struct ClaudeProfileMenuItems: View {
                 }
             }
         }
-        Button("Add account…") { showAdd = true }
+        Button("Add Account…") { showAdd = true }
         Button("Rename “\(profiles.active.label)”…") { AgentRename.account(profiles.active) }
         if !profiles.active.isDefault {
             Button("Remove “\(profiles.active.label)”…", role: .destructive) { removeTarget = profiles.active }
@@ -322,11 +322,11 @@ struct ProfileBadge: View {
     var size: CGFloat = 22
 
     var body: some View {
-        let color = profile.isDefault ? Color.syCoral : ProjectPalette.color(for: profile.id)
+        let color = profile.isDefault ? Color.syMuted : ProjectPalette.color(for: profile.id)
         ZStack {
             Circle().fill(color.opacity(0.18))
             Circle().strokeBorder(color.opacity(0.35))
-            Text(profile.initial).font(.system(size: size * 0.5, weight: .bold, design: .rounded)).foregroundStyle(color)
+            Text(profile.initial).font(.system(size: size * 0.5, weight: .medium)).foregroundStyle(color)
         }
         .frame(width: size, height: size)
     }
@@ -360,7 +360,7 @@ struct AddClaudeProfileSheet: View {
                     Text("Claude sign-in").tag(Access.signIn)
                     ForEach(AgentEndpoint.Kind.allCases) { Text($0.title).tag(Access.endpoint($0)) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 .labelsHidden()
                 .onChange(of: access) { _, new in
                     if new == .endpoint(.openRouter) { baseURL = AgentEndpoint.openRouterURL }

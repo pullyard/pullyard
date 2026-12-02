@@ -90,8 +90,6 @@ struct ChatTasksPanel: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.sy(size: 10, weight: .semibold))
-                    .textCase(.uppercase)
-                    .tracking(0.5)
                     .foregroundStyle(Color.syMuted)
                 if collapsible {
                     Image(systemName: "chevron.down")
@@ -106,7 +104,7 @@ struct ChatTasksPanel: View {
             .padding(.bottom, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .accessibilityValue(collapsible ? (showFinished ? "Expanded" : "Collapsed") : "")
     }
 
@@ -202,7 +200,7 @@ private struct ChatTaskRow: View {
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .hoverTip(tooltip, delay: 0.3)
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 if ToolStopButton.shows(call) {
@@ -302,15 +300,15 @@ struct ToolStopButton: View {
     var body: some View {
         Button { chat.stop(call) } label: {
             Image(systemName: "stop.fill")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(hover ? Color.white : Color.syRed)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(Color.syRed.opacity(hover ? 0.9 : 0.14)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
-        .help(call.taskId == nil ? "Stop — interrupts Claude's current turn" : "Stop this task")
+        .help(call.taskId == nil ? "Stop — interrupts Claude’s current turn" : "Stop this task")
         .accessibilityLabel("Stop")
     }
 }

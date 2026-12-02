@@ -248,32 +248,3 @@ struct StackActionCard: View {
         if case .failed = state { return true } else { return false }
     }
 }
-
-struct StackSupportCard: View {
-    let buy: () -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("🍕").font(.system(size: 22))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Like the stack graph?").font(.syHeadline).foregroundStyle(Color.syText)
-                Text("PullYard is free and built by one developer. If it saves you time, a pizza keeps it going. We only ask once.")
-                    .font(.syCaption)
-                    .foregroundStyle(Color.syMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Button("Buy a Pizza", action: buy).buttonStyle(.borderedProminent).tint(Color.syAccentFill)
-                    Button("No thanks", action: dismiss)
-                }
-                .controlSize(.small)
-                .padding(.top, 4)
-            }
-        }
-        .padding(14)
-        .frame(width: 340, alignment: .leading)
-        .pyGlass(in: RoundedRectangle(cornerRadius: 14), fallback: Color.syRaised)
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.syLineStrong))
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-    }
-}

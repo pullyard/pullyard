@@ -66,7 +66,7 @@ enum WebChatUser: WebChatModule {
         let folder = ctx.folder
         switch action {
         case "copy":
-            copyToPasteboard(text)
+            copyToPasteboard(text, announce: false)
         case "retry":
             edit(id: id, text: text, replacement: text, ctx: ctx)
         case "edit":
@@ -142,8 +142,8 @@ enum WebChatUser: WebChatModule {
     .uw .u-row { display: flex; justify-content: flex-end; width: 100%; padding-left: 80px; box-sizing: border-box; }
     .uw .u-bubble { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 100%;
       padding: 10px 14px; box-sizing: border-box; border-radius: 18px 18px 6px 18px;
-      background: linear-gradient(to bottom right, color-mix(in srgb, var(--sy-agent-accent) 16%, transparent), color-mix(in srgb, var(--sy-agent-accent) 9%, transparent));
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sy-agent-accent) 24%, transparent);
+      background: var(--sy-raised);
+      box-shadow: inset 0 0 0 1px var(--sy-line);
       transition: opacity .2s ease-out; }
     .uw.queued .u-bubble { opacity: .6; }
     .uw .u-flow { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -152,12 +152,12 @@ enum WebChatUser: WebChatModule {
       position: relative; cursor: default; }
     .uw .u-img img { display: block; width: 64px; height: 64px; object-fit: cover; }
     .uw .u-img::after { content: ''; position: absolute; inset: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--sy-line-strong);
-      opacity: 0; transition: opacity .22s cubic-bezier(.2,.9,.3,1); pointer-events: none; }
+      opacity: 0; transition: opacity .22s var(--py-ease); pointer-events: none; }
     .uw .u-img:hover::after { opacity: 1; }
 
     .uw .u-chip { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border: 0; border-radius: 8px; max-width: 100%; box-sizing: border-box;
       background: color-mix(in srgb, var(--sy-text) 5%, transparent); box-shadow: inset 0 0 0 1px var(--sy-line);
-      transition: background-color .22s cubic-bezier(.2,.9,.3,1), box-shadow .22s cubic-bezier(.2,.9,.3,1); cursor: default; }
+      transition: background-color .22s var(--py-ease), box-shadow .22s var(--py-ease); cursor: default; }
     .uw .u-chip:hover { background: color-mix(in srgb, var(--sy-text) 8%, transparent); box-shadow: inset 0 0 0 1px var(--sy-line-strong); }
     .uw .u-chip img { width: 16px; height: 16px; flex: none; }
     .uw .u-chip span { font-size: var(--fs-callout); color: var(--sy-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -183,7 +183,7 @@ enum WebChatUser: WebChatModule {
     .uw .u-queued .u-link.strong { font-weight: 600; }
 
     .uw .u-editor { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: 100%; padding-left: 60px; box-sizing: border-box; }
-    .uw.ed-in .u-editor { animation: u-fade .22s cubic-bezier(.2,.9,.3,1); }
+    .uw.ed-in .u-editor { animation: u-fade .22s var(--py-ease); }
     @keyframes u-fade { from { opacity: 0; } to { opacity: 1; } }
     .uw .u-field { display: block; width: 100%; box-sizing: border-box; resize: none; margin: 0; padding: 10px 14px; border: 0; outline: none;
       font: inherit; font-size: var(--fs-body); line-height: 1.22; color: var(--sy-text); background: var(--sy-raised); border-radius: 16px;
@@ -329,7 +329,7 @@ enum WebChatUser: WebChatModule {
       nt.style.overflow = 'hidden';
       nt.style.height = from + 'px';
       nt.getBoundingClientRect();
-      nt.style.transition = 'height .22s cubic-bezier(.2,.9,.3,1)';
+      nt.style.transition = 'height .22s var(--py-ease)';
       nt.style.height = to + 'px';
       setTimeout(() => { nt.style.height = ''; nt.style.transition = ''; nt.style.overflow = ''; py.follow(); }, 240);
     }

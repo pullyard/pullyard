@@ -460,16 +460,9 @@ struct JiraBoardTabsBar: View {
                     .foregroundStyle(on ? Color.syText : Color.syMuted)
                     .padding(.horizontal, 10)
                     .frame(height: 28)
-                    .background {
-                        if on {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.syAccent.opacity(0.12))
-                                .matchedGeometryEffect(id: "tab.bg", in: ns)
-                        }
-                    }
                     .overlay(alignment: .bottom) {
                         if on {
-                            Capsule().fill(Color.syAccent).frame(height: 2).padding(.horizontal, 8).offset(y: 5)
+                            Capsule().fill(Color.syAccent).frame(height: 2).padding(.horizontal, 8).offset(y: 3)
                                 .matchedGeometryEffect(id: "tab.line", in: ns)
                         }
                     }
@@ -666,7 +659,7 @@ private struct JiraBacklogSectionHeader: View {
         Button(action: onToggle) {
             HStack(spacing: 8) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.syMuted)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                 Text(section.sprint?.name ?? "Backlog")
@@ -678,8 +671,8 @@ private struct JiraBacklogSectionHeader: View {
                 }
                 Text(countLabel).font(.syCallout.monospacedDigit()).foregroundStyle(Color.syMuted)
                 if section.sprint?.isActive == true {
-                    Text("ACTIVE")
-                        .font(.syCaption2.weight(.bold))
+                    Text("Active")
+                        .font(.syCaption2.weight(.semibold))
                         .foregroundStyle(Color.syGreen)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -692,7 +685,7 @@ private struct JiraBacklogSectionHeader: View {
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .help(section.sprint?.goal ?? (collapsed ? "Expand" : "Collapse"))
         .accessibilityLabel("\(section.sprint?.name ?? "Backlog"), \(countLabel)")
         .accessibilityHint(collapsed ? "Expand" : "Collapse")
@@ -789,7 +782,7 @@ struct JiraPriorityIcon: View {
     var body: some View {
         if let p = priority {
             Image(systemName: Self.icon(p))
-                .font(.syCaption.weight(.bold))
+                .font(.syCaption.weight(.semibold))
                 .foregroundStyle(JiraStyle.priorityColor(p))
                 .help("Priority: \(p)")
         } else {
@@ -1043,6 +1036,6 @@ struct JiraListSkeleton: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement()
-        .accessibilityLabel("Loading issues")
+        .accessibilityLabel("Loading work items")
     }
 }

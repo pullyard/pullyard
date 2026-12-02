@@ -35,14 +35,14 @@ struct MergeRequirementsList: View {
         }
         .padding(.leading, 2)
         .padding(.bottom, 2)
+        .animation(Motion.settle, value: ordered.map { "\($0.id)|\($0.state)" })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Merge requirements")
     }
 
     private func row(_ r: MergeRequirement) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon(r.state))
-                .foregroundStyle(color(r.state))
+            ReadinessGlyph(icon: icon(r.state), color: color(r.state), met: r.state == .satisfied)
                 .font(.syCaption.weight(.semibold))
                 .frame(width: 14)
                 .accessibilityHidden(true)
@@ -116,5 +116,25 @@ struct MergeRequirementsList: View {
         case .updateBranch: return "Update branch"
         case .readyForReview: return "Ready for review"
         }
+    }
+}
+
+struct ReadinessGlyph: View {
+    let icon: String
+    let color: Color
+    let met: Bool
+    @State private var justMet = false
+
+    var body: some View {
+        Group {
+            if met, justMet {
+                DrawOnCheck(size: 11, color: color)
+            } else {
+                Image(systemName: icon)
+                    .foregroundStyle(color)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
+        .onChange(of: met) { was, now in justMet = !was && now }
     }
 }

@@ -26,7 +26,7 @@ struct FilesTab: View {
                     VStack(spacing: 0) {
                         reviewBar
                         if let e = model.filesError {
-                            diffNotice(icon: "exclamationmark.triangle.fill", color: .syAmber, text: "Couldn't refresh the diff — it may be out of date", help: e, action: "Retry") {
+                            diffNotice(icon: "exclamationmark.triangle.fill", color: .syAmber, text: "Couldn’t refresh the diff — it may be out of date", help: e, action: "Retry") {
                                 Task { await model.loadFiles(force: true) }
                             }
                         }
@@ -52,7 +52,7 @@ struct FilesTab: View {
                     })
                 }
             } else if let e = model.filesError {
-                ErrorStateView(message: e) { Task { await model.loadFiles(force: true) } }
+                ErrorStateView(title: "Couldn’t load the changed files", message: e) { Task { await model.loadFiles(force: true) } }
             } else {
                 LoadingView()
             }
@@ -211,7 +211,7 @@ struct FilesTab: View {
             if model.interdiffLoading { return "Comparing with the commit you reviewed…" }
             if let e = model.interdiffError { return "Couldn’t load changes since your review: \(e)" }
             if model.interdiffRebased { return "The branch was rebased or force-pushed after your review, so this can include changes from \(model.pr?.baseRefName ?? "the base branch")." }
-            if model.interdiffFiles.isEmpty { return "No file changes since your review." }
+            if model.interdiffFiles.isEmpty { return "No file changes since your review" }
             return nil
         }()
         if let text {
@@ -404,6 +404,7 @@ private struct FileListPane: View {
     @AppStorage(DiffPrefs.filesTreeKey) private var tree = false
     @State private var mineOnly = false
     @State private var mine: Set<String> = []
+    @State private var allViewedMoment = false
 
     private var mineKey: String {
         let owners: String
@@ -454,16 +455,31 @@ private struct FileListPane: View {
                     .accessibilityLabel(tree ? "Show as a flat list" : "Group by folder")
                 }
                 HStack(spacing: 6) {
-                    if model.features.viewedFiles {
+                    if model.features.viewedFiles, total > 0, viewed == total {
+                        CompletionMark(size: 12, color: .ghGreen, play: allViewedMoment)
+                        Text(total == 1 ? "Viewed" : "All \(total) viewed")
+                            .font(.syCaption.weight(.medium))
+                            .foregroundStyle(Color.syText)
+                            .fixedSize()
+                        Spacer(minLength: 4)
+                        if model.pr?.isOpen == true, model.pr?.viewerDidAuthor == false {
+                            Button("Review…") { model.reviewNudge += 1 }
+                                .buttonStyle(.link)
+                                .font(.syCaption.weight(.semibold))
+                                .help("Write your review (⇧⌘R)")
+                                .transition(.opacity)
+                        }
+                    } else if model.features.viewedFiles {
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.syLineStrong)
-                                Capsule().fill(Color.syCoral).frame(width: total > 0 ? geo.size.width * CGFloat(viewed) / CGFloat(total) : 0)
+                                Capsule().fill(Color.syAccent).frame(width: total > 0 ? geo.size.width * CGFloat(viewed) / CGFloat(total) : 0)
                             }
                         }
                         .frame(height: 4)
-                        .animation(Motion.gentle, value: viewed)
+                        .animation(Motion.settle, value: viewed)
                         Text("\(viewed)/\(total) viewed")
+                            .countTransition(viewed)
                             .font(.syCaption.monospacedDigit())
                             .foregroundStyle(Color.syMuted)
                             .fixedSize()
@@ -478,12 +494,14 @@ private struct FileListPane: View {
                         Button { mineOnly.toggle() } label: {
                             StatusChip(text: "Mine \(ownMine.count)", icon: "person.crop.circle", color: mineOnly ? .syAccentFill : .syMuted)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PYPress())
                         .help(mineOnly ? "Show all files" : "Show only files you own (CODEOWNERS)")
                     }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(model.features.viewedFiles ? "\(viewed) of \(total) files viewed" : plural(total, "file", "files"))
+                .animation(Motion.settle, value: total > 0 && viewed == total)
+                .onChange(of: total > 0 && viewed == total) { was, now in allViewedMoment = !was && now }
             }
             .padding(8)
             List(selection: Binding(get: { focus.current ?? model.scrollTarget }, set: { p in if let p { model.revealFile(p) } })) {
@@ -518,7 +536,7 @@ private struct FileListPane: View {
     private func row(_ f: DiffFile, showDir: Bool) -> some View {
         HStack(spacing: 6) {
             Text(f.statusLetter)
-                .font(.syCaption2.weight(.bold).monospaced())
+                .font(.syCaption2.weight(.semibold).monospaced())
                 .foregroundStyle(statusColor(f.status))
                 .frame(width: 12)
             VStack(alignment: .leading, spacing: 0) {
@@ -575,7 +593,7 @@ struct FileHeader: View {
             } label: {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down").frame(width: 12)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help(collapsed ? "Expand file" : "Collapse file")
             .accessibilityLabel(collapsed ? "Expand file" : "Collapse file")
             Group {
@@ -624,25 +642,25 @@ struct FileHeader: View {
                     .help(review == nil ? "Mark file as viewed" : "Mark file as viewed (V)")
             }
             Menu {
-                Button("Copy path") { copyToPasteboard(file.id) }
+                Button("Copy Path") { copyToPasteboard(file.id) }
                 if file.status != "removed", let onBlame {
                     Button("Blame") { onBlame(file) }
                 }
                 Button(showList ? "Hide file list" : "Show file list") { showList.toggle() }
-                Button("Collapse all") { model.collapsed = Set(model.files.map(\.id)) }
-                Button("Expand all") { model.collapsed = [] }
+                Button("Collapse All") { model.collapsed = Set(model.files.map(\.id)) }
+                Button("Expand All") { model.collapsed = [] }
                 if let review {
                     Divider()
-                    Button("Next file (N)") { review.perform("n") }
-                    Button("Previous file (P)") { review.perform("p") }
-                    Button("Next hunk (])") { review.perform("]") }
-                    Button("Previous hunk ([)") { review.perform("[") }
+                    Button("Next File (N)") { review.perform("n") }
+                    Button("Previous File (P)") { review.perform("p") }
+                    Button("Next Hunk (])") { review.perform("]") }
+                    Button("Previous Hunk ([)") { review.perform("[") }
                     if model.features.viewedFiles {
                         Button(viewed ? "Mark as not viewed (V)" : "Mark as viewed (V)") { Task { await model.toggleViewed(file.id) } }
                     }
                     Divider()
-                    Toggle("Wrap lines (W)", isOn: Binding(get: { review.wrap }, set: { _ in review.perform("w") }))
-                    Toggle("Split view (S)", isOn: Binding(get: { review.split }, set: { _ in review.perform("s") }))
+                    Toggle("Wrap Lines (W)", isOn: Binding(get: { review.wrap }, set: { _ in review.perform("w") }))
+                    Toggle("Split View (S)", isOn: Binding(get: { review.split }, set: { _ in review.perform("s") }))
                         .disabled(!review.splitAvailable)
                 }
             } label: {
@@ -746,7 +764,7 @@ struct InlineThreadView: View {
                 Button { expanded = !open } label: {
                     Image(systemName: open ? "chevron.down" : "chevron.right").frame(width: 20, height: 20).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .help(open ? "Collapse thread" : "Expand thread")
                 .accessibilityLabel(open ? "Collapse thread" : "Expand thread")
                 Image(systemName: "text.bubble")

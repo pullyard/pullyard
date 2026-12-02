@@ -56,8 +56,8 @@ struct JiraConnectForm: View {
             if refreshing.contains(c.id) { WakeLoader() }
             Menu {
                 Button("Edit…") { editing = c }
-                Button("Reconnect with a new token…") { editing = c }
-                Button("Refresh projects") { refresh(c.id) }
+                Button("Reconnect with a New Token…") { editing = c }
+                Button("Refresh Projects") { refresh(c.id) }
                 Divider()
                 Button("Remove…", role: .destructive) { removing = c }
             } label: {
@@ -101,7 +101,7 @@ struct JiraConnectionEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if existing == nil {
-                Text(JiraConnections.shared.isConfigured ? "Add another Jira site. PullYard picks the right one for each ticket by its project key." : "Connect Jira to see the ticket for a pull request and move it between statuses. Your API token stays in the Keychain.")
+                Text(JiraConnections.shared.isConfigured ? "Add another Jira site. PullYard picks the right one for each work item by its project key." : "Connect Jira to see the work item behind a pull request and move it between statuses. Your API token stays in the Keychain.")
                     .font(.syCallout)
                     .foregroundStyle(Color.syMuted)
             }
@@ -163,7 +163,7 @@ struct JiraRoutingRules: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Rules").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syDim)
-            Text("Tickets go to the site that owns their project key. A rule wins over that: a repository rule first, then an organization rule.")
+            Text("Work items go to the site that owns their project key. A rule wins over that: a repository rule first, then an organization rule.")
                 .font(.syCaption)
                 .foregroundStyle(Color.syMuted)
             ForEach(rules, id: \.key) { rule in
@@ -237,7 +237,7 @@ struct JiraRepoChip: View {
                 if store.hasSeveral {
                     Section("All of \(repo.owner)") {
                         Button { store.setOrgOverride(nil, for: repo.owner) } label: {
-                            if current.org == nil { Label("By project key", systemImage: "checkmark") } else { Text("By project key") }
+                            if current.org == nil { Label("By Project Key", systemImage: "checkmark") } else { Text("By Project Key") }
                         }
                         ForEach(store.connections) { c in
                             Button { store.setOrgOverride(c.id, for: repo.owner) } label: {
@@ -258,10 +258,10 @@ struct JiraRepoChip: View {
                 .background(Capsule().fill(Color.sySky.opacity(0.12)))
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Which Jira this repository's tickets come from")
+            .help("Which Jira site this repository’s work items come from")
         }
     }
 
@@ -281,7 +281,7 @@ struct JiraRepoBadge: View {
                 .font(.syCaption2)
                 .foregroundStyle(Color.sySky)
                 .lineLimit(1)
-                .help("Jira tickets come from \(c.name)")
+                .help("Jira work items come from \(c.name)")
         }
     }
 }
@@ -328,7 +328,7 @@ struct JiraTab: View {
                         }
                     }
                     if hiddenCount > 0 {
-                        Button(hiddenCount == 1 ? "Show 1 hidden ticket" : "Show \(hiddenCount) hidden tickets") {
+                        Button(hiddenCount == 1 ? "Show 1 hidden work item" : "Show \(hiddenCount) hidden work items") {
                             account.setHiddenKeys([], for: pr.url)
                             reload += 1
                         }
@@ -368,31 +368,33 @@ struct JiraTab: View {
         HStack(spacing: 10) {
             IconTile(systemImage: "ticket", color: .sySky, size: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(count == 1 ? "1 linked ticket" : "\(count) linked tickets").font(.syHeadline).foregroundStyle(Color.syText)
+                Text(count == 1 ? "1 linked work item" : "\(count) linked work items").font(.syHeadline).foregroundStyle(Color.syText)
                 Text(sourceLine).font(.syCaption).foregroundStyle(Color.syMuted)
             }
             Spacer()
-            RefreshPill(updated: lastUpdated, refreshing: loading, error: errors.isEmpty ? nil : errors.values.first) {
-                Task { await load(Self.keys(for: pr), force: true) }
-            }
+            RefreshStatus(updated: lastUpdated, refreshing: loading, error: errors.isEmpty ? nil : errors.values.first, compact: true)
             Button {
                 withAnimation(Motion.smooth) { linking.toggle() }
             } label: {
-                if linking { Text("Cancel") } else { Label("Link ticket", systemImage: "plus") }
+                if linking { Text("Cancel") } else { Label("Link work item", systemImage: "plus") }
             }
             .controlSize(.small)
             .keyboardShortcut(linking ? .cancelAction : nil)
-            Button {
-                issues = []
-                errors = [:]
-                account.clearCache()
-                reload += 1
+            Menu {
+                Button("Reload from Jira") {
+                    issues = []
+                    errors = [:]
+                    account.clearCache()
+                    reload += 1
+                }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                Image(systemName: "ellipsis")
             }
-            .controlSize(.small)
-            .help("Reload from Jira")
-            .accessibilityLabel("Reload from Jira")
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
+            .accessibilityLabel("More")
         }
     }
 
@@ -439,11 +441,11 @@ struct JiraTab: View {
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "ticket").font(.system(size: 30)).foregroundStyle(Color.syDim)
-            Text("No Jira ticket on this pull request").font(.syHeadline).foregroundStyle(Color.syText)
+            Text("No Jira work item on this pull request").font(.syHeadline).foregroundStyle(Color.syText)
             Text("PullYard looks for keys like ABC-123 in the title, branch name and description.")
                 .font(.syCallout).foregroundStyle(Color.syMuted).multilineTextAlignment(.center)
             if !linking {
-                Button("Link a ticket") { withAnimation(Motion.smooth) { linking = true } }.controlSize(.small)
+                Button("Link a work item") { withAnimation(Motion.smooth) { linking = true } }.controlSize(.small)
             }
         }
         .frame(maxWidth: .infinity)
@@ -453,7 +455,7 @@ struct JiraTab: View {
     private var linkField: some View {
         HStack(spacing: 8) {
             Image(systemName: "link").foregroundStyle(Color.syMuted)
-            TextField("Ticket key, e.g. ABC-123", text: $manualKey)
+            TextField("Work item key, like ABC-123", text: $manualKey)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 220)
                 .onSubmit(link)
@@ -587,7 +589,7 @@ struct JiraStatusPill: View {
         let color = JiraStyle.statusColor(category)
         HStack(spacing: 5) {
             if busy { WakeLoader() } else { Circle().fill(color).frame(width: 6, height: 6) }
-            Text(status.uppercased()).font(.syCaption.weight(.bold))
+            Text(status).font(.syCaption.weight(.medium))
             if chevron { Image(systemName: "chevron.down").font(.syCaption2.weight(.semibold)) }
         }
         .foregroundStyle(color)
@@ -620,12 +622,12 @@ struct JiraIssueRow: View {
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .help("Show details")
         .contextMenu {
             Button("Open in Jira") { openInBrowser(issue.url) }
-            if let onHide { Button("Hide on this pull request", action: onHide) }
+            if let onHide { Button("Hide on This Pull Request", action: onHide) }
         }
     }
 }
@@ -674,8 +676,8 @@ struct JiraIssueCard: View {
                     }
                     .foregroundStyle(Color.syMuted)
                 }
-                .buttonStyle(.plain)
-                .help("Parent ticket — open in Jira")
+                .buttonStyle(PYPress())
+                .help("Parent work item. Opens in Jira.")
             }
             HStack(alignment: .center, spacing: 10) {
                 IconTile(systemImage: JiraStyle.typeIcon(issue.type), color: JiraStyle.typeColor(issue.type), size: 24)
@@ -696,8 +698,8 @@ struct JiraIssueCard: View {
                 if let onOpen {
                     Button(action: onOpen) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                         .buttonStyle(.borderless)
-                        .help("Open ticket")
-                        .accessibilityLabel("Open ticket")
+                        .help("Open work item")
+                        .accessibilityLabel("Open work item")
                 }
                 if let onCollapse {
                     Button(action: onCollapse) { Image(systemName: "chevron.up") }
@@ -708,12 +710,12 @@ struct JiraIssueCard: View {
                 if let onClose {
                     Button(action: onClose) {
                         Image(systemName: "xmark")
-                            .font(.syCaption.weight(.bold))
+                            .font(.syCaption.weight(.semibold))
                             .foregroundStyle(Color.syMuted)
                             .frame(width: 26, height: 26)
                             .background(Circle().fill(Color.syText.opacity(0.07)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .help("Close (Esc)")
                     .accessibilityLabel("Close")
                 }
@@ -747,18 +749,18 @@ struct JiraIssueCard: View {
                 Button { openInBrowser(issue.url) } label: { Label("Open in Jira", systemImage: "arrow.up.right.square") }
                     .buttonStyle(JiraChipButtonStyle())
                 Button {
-                    copyToPasteboard(issue.url)
+                    copyToPasteboard(issue.url, announce: false)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
                 } label: { Label(copied ? "Copied" : "Copy link", systemImage: copied ? "checkmark" : "link") }
                     .buttonStyle(JiraChipButtonStyle(done: copied))
                 Button {
-                    copyToPasteboard(issue.key)
+                    copyToPasteboard(issue.key, announce: false)
                     copiedKey = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedKey = false }
                 } label: { Label(copiedKey ? "Copied" : "Copy \(issue.key)", systemImage: copiedKey ? "checkmark" : "number") }
                     .buttonStyle(JiraChipButtonStyle(done: copiedKey))
-                    .help("Copy the ticket number")
+                    .help("Copy the work item key")
                 Spacer()
                 if let onImplement {
                     Button(action: onImplement) {
@@ -766,7 +768,7 @@ struct JiraIssueCard: View {
                     }
                     .buttonStyle(AgentGradientButtonStyle())
                     .controlSize(.regular)
-                    .help("Start a Claude session that implements this ticket")
+                    .help("Start an agent session that implements this work item")
                 }
                 if manual {
                     Button(role: .destructive, action: onUnlink) { Label("Unlink", systemImage: "link.badge.minus") }
@@ -774,7 +776,7 @@ struct JiraIssueCard: View {
                 } else if let onHide {
                     Button(action: onHide) { Label("Hide", systemImage: "eye.slash") }
                         .buttonStyle(.borderless)
-                        .help("Hide this ticket on this pull request")
+                        .help("Hide this work item on this pull request")
                 }
             }
             .controlSize(.small)
@@ -837,7 +839,7 @@ struct JiraIssueCard: View {
         let long = blocks.count > 9 || issue.description.count > 600
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("DESCRIPTION").font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+                Text("Description").font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                 Spacer()
                 if editable {
                     Button { withAnimation(Motion.fade) { editingDescription = true } } label: { Label("Edit", systemImage: "pencil") }
@@ -878,7 +880,7 @@ struct JiraIssueCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.sySunken))
-        .accessibilityLabel("Loading ticket details")
+        .accessibilityLabel("Loading work item details")
     }
 
     private var statusMenu: some View {
@@ -889,7 +891,7 @@ struct JiraIssueCard: View {
             JiraStatusPill(status: issue.status, category: issue.statusCategory, chevron: true, busy: moving)
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .fixedSize()
         .onScrollSafeHover { inside in
             guard inside, transitions.isEmpty, !loadingTransitions else { return }
@@ -936,13 +938,13 @@ struct JiraIssueCard: View {
                     .padding(.bottom, 6)
                 Divider().padding(.bottom, 4)
             }
-            Text("STATUS")
-                .font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+            Text("Status")
+                .font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                 .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
             JiraStatusRow(name: issue.status, detail: "current", category: issue.statusCategory, current: true) {}
             Divider().padding(.vertical, 4)
-            Text("MOVE TO")
-                .font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+            Text("Move to")
+                .font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                 .padding(.horizontal, 10).padding(.bottom, 2)
             if transitions.isEmpty {
                 if loadingTransitions {
@@ -997,7 +999,7 @@ struct JiraIssueCard: View {
 
     private func loadTransitions() async {
         guard let client = JiraConnections.shared.client(for: issue.connectionID) else {
-            transitionsError = "This ticket's Jira connection isn't available. Reconnect Jira in Settings."
+            transitionsError = "The Jira connection for this work item isn’t available. Reconnect Jira in Settings."
             return
         }
         loadingTransitions = true
@@ -1058,7 +1060,7 @@ private struct JiraStatusRow: View {
                 }
                 Spacer(minLength: 6)
                 if current {
-                    Image(systemName: "checkmark").font(.syCaption.weight(.bold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
+                    Image(systemName: "checkmark").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
                 }
             }
             .padding(.horizontal, 8)
@@ -1066,7 +1068,7 @@ private struct JiraStatusRow: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !current ? Color.syText.opacity(0.07) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .allowsHitTesting(!current)
         .onScrollSafeHover { hover = $0; onHover($0) }
         .accessibilityAddTraits(current ? [.isSelected] : [])
@@ -1227,10 +1229,10 @@ struct JiraMiniBoard: View {
                     Text(columns[current].name).font(.syCaption2.weight(.semibold)).foregroundStyle(currentColor)
                 }
                 if let target, target != current {
-                    Image(systemName: "arrow.right").font(.syCaption2.weight(.bold)).foregroundStyle(targetColor)
+                    Image(systemName: "arrow.right").font(.syCaption2.weight(.semibold)).foregroundStyle(targetColor)
                     Text(columns[target].name).font(.syCaption2.weight(.semibold)).foregroundStyle(targetColor)
                 } else if targetName != nil, target == nil {
-                    Image(systemName: "arrow.right").font(.syCaption2.weight(.bold)).foregroundStyle(targetColor)
+                    Image(systemName: "arrow.right").font(.syCaption2.weight(.semibold)).foregroundStyle(targetColor)
                     Text("\(targetName ?? "") · not on this board").font(.syCaption2.weight(.semibold)).foregroundStyle(targetColor)
                 } else {
                     Text("· hover a status to see where it goes").font(.syCaption2).foregroundStyle(Color.syDim)
@@ -1298,11 +1300,11 @@ private struct JiraOpenTitle: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onHover { inside in
             hover = inside
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help("Open ticket")
+        .help("Open work item")
     }
 }

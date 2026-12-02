@@ -204,7 +204,7 @@ enum WebChatCards: WebChatModule {
             }
         case "copyPR":
             guard let url = payload["url"] as? String else { return }
-            copyToPasteboard(url)
+            copyToPasteboard(url, announce: false)
         case "openPR":
             guard let url = payload["url"] as? String else { return }
             if let r = GitHubURL.parse(url, allowShort: false) {
@@ -332,6 +332,10 @@ enum WebChatCards: WebChatModule {
     .wk .tx { color: var(--sy-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .wk .el { font-size: var(--fs-caption); color: var(--sy-muted); font-variant-numeric: tabular-nums; flex: none; }
     .wk .el:empty { display: none; }
+    .wk .tx.rise { animation: wk-rise var(--py-dur-base) var(--py-ease); }
+    .reduced .wk .tx.rise { animation: wk-fade var(--py-dur-fast) ease-out; }
+    @keyframes wk-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes wk-fade { from { opacity: 0; } to { opacity: 1; } }
 
     /* ---------- created PR ---------- */
     .cpr { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px;
@@ -361,13 +365,9 @@ enum WebChatCards: WebChatModule {
     .eb .raw { font-size: var(--fs-caption); color: var(--sy-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
     /* ---------- welcome ---------- */
-    .wl { position: relative; display: flex; flex-direction: column; gap: 20px; padding: 24px; border-radius: 18px; overflow: hidden;
-      background: var(--sy-raised); box-shadow: inset 0 0 0 1px var(--sy-line), 0 6px 32px rgba(0,0,0,.05); }
-    .wl.brand { background:
-      radial-gradient(circle 230px at calc(50% - 160px) calc(50% - 90px), color-mix(in srgb, var(--sy-violet) 4.8%, transparent), transparent),
-      radial-gradient(circle 220px at calc(50% + 170px) calc(50% - 40px), color-mix(in srgb, var(--sy-accent) 4.8%, transparent), transparent),
-      radial-gradient(circle 200px at calc(50% + 20px) calc(50% + 140px), color-mix(in srgb, var(--sy-coral) 3.6%, transparent), transparent),
-      var(--sy-raised); }
+    .wl { position: relative; display: flex; flex-direction: column; gap: 20px; padding: 24px; border-radius: 16px; overflow: hidden;
+      background: var(--sy-raised); box-shadow: inset 0 0 0 1px var(--sy-line); }
+    .wl.brand { background: var(--sy-raised); }
     .wl .hd { display: flex; align-items: center; gap: 16px; min-width: 0; }
     .wl .hd .tt { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
     .wl .name { font-family: "New York", ui-serif, Georgia, serif; font-weight: 600; font-size: calc(24px * var(--zoom)); line-height: 1.2; color: var(--sy-text); }
@@ -384,16 +384,16 @@ enum WebChatCards: WebChatModule {
       display: flex; align-items: center; gap: 10px; min-height: 48px; box-sizing: border-box; padding: 10px 12px; text-align: left; cursor: default;
       border-radius: 12px; background: color-mix(in srgb, var(--sy-panel) 80%, transparent);
       box-shadow: inset 0 0 0 1px var(--sy-line), 0 3px 16px rgba(0,0,0,0);
-      transition: background-color .2s ease-out, box-shadow .2s ease-out, transform .22s cubic-bezier(.2,.9,.3,1); -webkit-user-select: none; user-select: none; }
-    .sug:hover { background: var(--sy-panel); box-shadow: inset 0 0 0 1px rgba(167,139,250,.45), 0 3px 16px rgba(0,0,0,.07); transform: translateY(-1px); }
-    .sug:active { transform: translateY(-1px) scale(.96); }
+      transition: background-color .2s ease-out, box-shadow .2s ease-out, transform .22s var(--py-ease); -webkit-user-select: none; user-select: none; }
+    .sug:hover { background: var(--sy-panel); box-shadow: inset 0 0 0 1px var(--sy-line-strong), 0 3px 16px rgba(0,0,0,0); }
+    .sug:active { transform: scale(.98); }
     .reduced .sug:hover, .reduced .sug:active { transform: none; }
     .sug:focus { outline: none; }
     .sug .gi { width: 18px; display: flex; justify-content: center; flex: none; }
-    .sug .gi .sfg { background: linear-gradient(135deg, #a78bfa, #38bdf8); }
+    .sug .gi .sfg { background: var(--sy-muted); }
     .sug .tx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     .wl .rc { display: flex; flex-direction: column; gap: 4px; }
-    .wl .rc .h { font-size: calc(10px * var(--zoom)); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: var(--sy-muted); padding-bottom: 2px; }
+    .wl .rc .h { font-size: calc(11px * var(--zoom)); font-weight: 500; color: var(--sy-muted); padding-bottom: 2px; }
     .rrow { -webkit-appearance: none; appearance: none; border: 0; margin: 0; font: inherit; font-size: var(--fs-callout); text-align: left; cursor: default;
       display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 7px; background: transparent; color: var(--sy-text);
       transition: background-color .2s ease-out; -webkit-user-select: none; user-select: none; }
@@ -412,7 +412,7 @@ enum WebChatCards: WebChatModule {
     /* ---------- footer transitions (.pop = opacity + 4px, working = opacity) ---------- */
     .e[data-kind="created-pr"].enter, .e[data-kind="budget"].enter, .e[data-kind="error"].enter { transform: translateY(4px); }
     .e[data-kind="created-pr"].entered, .e[data-kind="budget"].entered, .e[data-kind="error"].entered {
-      transition: opacity .32s cubic-bezier(.2,.9,.3,1), transform .32s cubic-bezier(.2,.9,.3,1); }
+      transition: opacity .32s var(--py-ease), transform .32s var(--py-ease); }
     .e[data-kind="working"].enter { transform: none; }
     .e[data-kind="working"].entered { transition: opacity .2s ease-out; }
     .reduced .e[data-kind].enter { transform: none; }
@@ -751,6 +751,12 @@ enum WebChatCards: WebChatModule {
           const b = e.target.closest('[data-act]');
           if (!b) return;
           py.send(b.dataset.act === 'copy' ? 'cards.copyPR' : 'cards.openPR', { url: el._d.url });
+          if (b.dataset.act === 'copy') {
+            if (!b._idle) b._idle = b.innerHTML;
+            b.innerHTML = py.sf('checkmark', 11) + ' Copied';
+            clearTimeout(b._t);
+            b._t = setTimeout(() => { b.innerHTML = b._idle; }, 1200);
+          }
         });
       }
       el._d = d;
@@ -776,7 +782,22 @@ enum WebChatCards: WebChatModule {
         el.querySelector('.wk-stop').addEventListener('click', () => py.send('cards.stop'));
       }
       const tx = el.querySelector('.tx');
-      if (tx.textContent !== d.text) tx.textContent = d.text || '';
+      el._want = d.text || '';
+      if (el._shownAt == null) {
+        tx.textContent = el._want;
+        el._shownAt = Date.now();
+      } else if (tx.textContent !== el._want && !el._tm) {
+        const swap = () => {
+          el._tm = null;
+          if (tx.textContent === el._want) return;
+          tx.textContent = el._want;
+          el._shownAt = Date.now();
+          tx.classList.remove('rise');
+          void tx.offsetWidth;
+          tx.classList.add('rise');
+        };
+        el._tm = setTimeout(swap, Math.max(0, 600 - (Date.now() - el._shownAt)));
+      }
       const n = el.querySelector('.el');
       if (d.start != null) {
         const s = String(Math.round(d.start));

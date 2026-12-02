@@ -216,7 +216,7 @@ struct ToolGroupView: View {
                     .overlay(Capsule().strokeBorder(Color.syLine))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 ToolImageStrip(calls: calls)
                 if open {
@@ -273,7 +273,7 @@ struct ThinkingStepRow: View {
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             if open {
                 Text(text.text).font(.syCallout).foregroundStyle(Color.syMuted).textSelection(.enabled)
@@ -332,7 +332,7 @@ struct ToolRowView: View {
                     .font(.syCallout)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 .hoverTip(open ? nil : ToolGrouping.tip(call, folder: folder))
                 if ToolStopButton.shows(call) {

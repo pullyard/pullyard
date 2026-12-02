@@ -209,7 +209,9 @@ struct HelpCommands: View {
         Button("Keyboard Shortcuts") { openWindow(id: "shortcuts") }
             .keyboardShortcut(AppCommand.shortcuts)
         Button("PullYard Website") { openInBrowser("https://pullyard.app") }
-        Button("Report an Issue…") { openInBrowser("https://github.com/pullyard/pullyard/issues") }
+        Divider()
+        Button("Report a Problem…") { FeedbackLinks.open(.problem, provider: app.provider) }
+        Button("Suggest a Feature…") { FeedbackLinks.open(.feature, provider: app.provider) }
     }
 }
 

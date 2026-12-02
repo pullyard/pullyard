@@ -65,11 +65,12 @@ enum PaletteMatch {
 
 struct CommandPaletteOverlay: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack(alignment: .top) {
             if app.showCommandPalette {
-                Color.black.opacity(0.14)
+                Color.black.opacity(scheme == .dark ? 0.42 : 0.2)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { app.showCommandPalette = false }
@@ -82,6 +83,16 @@ struct CommandPaletteOverlay: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(Motion.quick, value: app.showCommandPalette)
+    }
+}
+
+private struct PaletteKeycap: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.syText.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.syLineStrong, lineWidth: 1))
     }
 }
 
@@ -98,6 +109,7 @@ struct CommandPalette: View {
     @State private var found: [SearchItem] = []
     @State private var searching = false
     @State private var hoverPoint: CGPoint?
+    @Namespace private var highlightSpace
     @FocusState private var focused: Bool
     @State private var scrollProxy = PYScrollProxy()
 
@@ -216,7 +228,7 @@ struct CommandPalette: View {
                         .onContinuousHover(coordinateSpace: .global) { phase in
                             guard case .active(let point) = phase, point != hoverPoint else { return }
                             hoverPoint = point
-                            if selection != index { selection = index }
+                            if selection != index { withAnimation(Motion.quick) { selection = index } }
                         }
                         .accessibilityAction { selection = index; run(list) }
                 }
@@ -238,10 +250,10 @@ struct CommandPalette: View {
     private func row(_ command: PaletteCommand, selected: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: command.icon)
-                .font(.syCallout.weight(.semibold))
-                .foregroundStyle(command.tint)
+                .font(.syCallout)
+                .foregroundStyle(selected ? Color.syText : Color.syMuted)
                 .frame(width: 18)
-            Text(command.title).foregroundStyle(Color.syText).lineLimit(1)
+            Text(highlighted(command.title)).foregroundStyle(Color.syText).lineLimit(1)
             if !command.detail.isEmpty {
                 Text(command.detail).font(.syCaption).foregroundStyle(Color.syDim).lineLimit(1).truncationMode(.middle)
             }
@@ -249,16 +261,20 @@ struct CommandPalette: View {
             if let shortcut = command.shortcut {
                 Text(shortcut)
                     .font(.syCaption.monospaced())
-                    .foregroundStyle(Color.syMuted)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.syText.opacity(0.08)))
+                    .foregroundStyle(Color.syText)
+                    .modifier(PaletteKeycap())
             }
         }
         .font(.syBody)
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.syAccent.opacity(0.16) : .clear))
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Color.syAccent.opacity(0.12))
+                    .matchedGeometryEffect(id: "palette.selection", in: highlightSpace)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label(command))
         .accessibilityHint(command.shortcut.map { "Shortcut \($0)" } ?? "")
@@ -267,11 +283,10 @@ struct CommandPalette: View {
 
     private func hint(_ key: String, _ text: String) -> some View {
         HStack(spacing: 4) {
-            Text(key).font(.syCaption.monospaced()).padding(.horizontal, 5).padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Color.syText.opacity(0.08)))
-            Text(text).font(.syCaption)
+            Text(key).font(.syCaption.monospaced()).foregroundStyle(Color.syText)
+                .modifier(PaletteKeycap())
+            Text(text).font(.syCaption).foregroundStyle(Color.syMuted)
         }
-        .foregroundStyle(Color.syMuted)
     }
 
     private func label(_ command: PaletteCommand) -> String {
@@ -285,7 +300,21 @@ struct CommandPalette: View {
 
     private func move(_ delta: Int, _ list: [PaletteCommand]) {
         guard !list.isEmpty else { return }
-        selection = (selection + delta + list.count) % list.count
+        let next = (selection + delta + list.count) % list.count
+        withAnimation(abs(next - selection) == 1 ? Motion.quick : nil) { selection = next }
+    }
+
+    private func highlighted(_ title: String) -> AttributedString {
+        var text = AttributedString(title)
+        let lower = title.lowercased()
+        guard let token = tokens.sorted(by: { $0.count > $1.count }).first(where: { lower.contains($0) }),
+              let r = lower.range(of: token), lower.count == title.count else { return text }
+        let start = lower.distance(from: lower.startIndex, to: r.lowerBound)
+        let length = token.count
+        let from = text.index(text.startIndex, offsetByCharacters: start)
+        let to = text.index(from, offsetByCharacters: length)
+        text[from..<to].inlinePresentationIntent = .stronglyEmphasized
+        return text
     }
 
     private func run(_ list: [PaletteCommand]) {
@@ -515,7 +544,7 @@ struct CommandPalette: View {
         }
         out.append(PaletteCommand(id: "pr-checkout", section: .thisPR, icon: "terminal", tint: .syMuted, title: "Copy Checkout Command", detail: "gh pr checkout \(pr.number)", keywords: "branch gh", run: pr.copyCheckout))
         if !app.reviewRequests.isEmpty {
-            out.append(PaletteCommand(id: "pr-next", section: .thisPR, icon: "arrow.down.circle", tint: .sySky, title: "Next in Queue", detail: "Review requests", shortcut: AppCommand.nextInQueue.glyph, keywords: "next review queue") { app.openQueue(step: 1) })
+            out.append(PaletteCommand(id: "pr-next", section: .thisPR, icon: "arrow.down.circle", tint: .sySky, title: "Next Review Request", detail: "Review requests", shortcut: AppCommand.nextInQueue.glyph, keywords: "next review queue") { app.openQueue(step: 1) })
         }
         return out
     }
@@ -528,6 +557,7 @@ struct CommandPalette: View {
             PaletteCommand(id: "sidebar", section: .actions, icon: "sidebar.left", tint: .syMuted, title: sidebarHidden ? "Show Sidebar" : "Hide Sidebar", keywords: "toggle sidebar") {
                 sidebarHidden.toggle()
             },
+            PaletteCommand(id: "standup", section: .actions, icon: "doc.on.clipboard", tint: .syMuted, title: "Copy My Status for Standup", detail: "Markdown", keywords: "standup status daily copy markdown my pull requests") { app.copyStandup() },
         ]
         if app.forge == nil {
             out.insert(PaletteCommand(id: "open-link", section: .actions, icon: "link", tint: .sySky, title: "Open by Link…", shortcut: AppCommand.openLink.glyph, keywords: "url paste") { app.showOpenLink = true }, at: 1)

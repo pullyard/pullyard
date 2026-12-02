@@ -100,7 +100,7 @@ extension JiraClient {
                 lastError = error
             }
         }
-        throw lastError ?? APIError(message: "Couldn't search Jira people")
+        throw lastError ?? APIError(message: "Couldn’t search Jira people")
     }
 
     func update(_ key: String, fields: [String: Any]) async throws {

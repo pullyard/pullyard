@@ -133,7 +133,7 @@ struct StickyNote: View {
                     Circle().fill(n.kind.color).frame(width: 6, height: 6)
                     Text(n.kind.title).font(.syCaption2.weight(.semibold)).foregroundStyle(n.kind.color)
                     if n.source != nil {
-                        Image(systemName: "terminal").font(.syCaption2).foregroundStyle(Color.syMuted).help("Added by Claude").accessibilityLabel("Added by Claude")
+                        Image(systemName: "terminal").font(.syCaption2).foregroundStyle(Color.syMuted).help("Added by the agent").accessibilityLabel("Added by the agent")
                     }
                     Text(n.text.replacingOccurrences(of: "\n", with: " "))
                         .font(.syCaption)

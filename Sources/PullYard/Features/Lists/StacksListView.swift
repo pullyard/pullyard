@@ -141,7 +141,7 @@ struct StacksListView: View {
 
     var body: some View {
         List(selection: Binding(get: { app.detailRoot }, set: select)) {
-            ForEach(model.entries.filter { RepoFocus.shared.includes($0.ref.repo.full, account: app.cacheAccount) }) { entry in
+            ForEach(visible) { entry in
                 StackRow(entry: entry)
                     .tag(Route.pr(entry.ref))
                     .pyListRow(selected: app.detailRoot == Route.pr(entry.ref))
@@ -149,24 +149,46 @@ struct StacksListView: View {
         }
         .overlay {
             if model.loading && model.entries.isEmpty {
-                PullYardLoader(size: 44)
+                HStack(spacing: 8) {
+                    PYLoader(size: 12, label: "Loading stacks")
+                    Text("Loading stacks…").font(.syCallout).foregroundStyle(Color.syMuted)
+                }
+                .accessibilityElement(children: .combine)
             } else if let e = model.error, model.entries.isEmpty {
                 ListErrorNote(message: e, centered: true) { await model.load(api: app.api, account: app.cacheAccount, force: true) }
             } else if model.entries.isEmpty, !model.loading, loaded {
-                ListEmptyNote(title: "No stacked pull requests", message: "Open a pull request on another pull request’s branch and it shows up here.")
+                ListEmptyNote(title: "No stacked pull requests", message: "A stack is a chain of pull requests, each opened on the branch of the one before it. Yours show up here.")
             }
         }
         .liveRefresh(updated: model.lastUpdated, refreshing: model.refreshing, error: model.entries.isEmpty ? nil : model.error) {
             await model.load(api: app.api, account: app.cacheAccount, force: true)
         }
-        .columnTitle("Stacks", subtitle: model.entries.isEmpty ? "" : "\(model.entries.count)")
+        .columnTitle("Stacks", subtitle: subtitle)
         .task(id: "\(app.cacheAccount ?? "")|\(app.api != nil)|\(RepoFocus.shared.query(app.cacheAccount))") {
             model.restore(account: app.cacheAccount)
             await model.load(api: app.api, account: app.cacheAccount)
             loaded = true
+            openFirstIfNothingSelected()
         }
+        .onChange(of: model.entries) { openFirstIfNothingSelected() }
         .onChange(of: app.refreshTick) { Task { await model.load(api: app.api, account: app.cacheAccount, force: true) } }
         .onLiveTick { await model.load(api: app.api, account: app.cacheAccount) }
+    }
+
+    private var visible: [StackEntry] {
+        model.entries.filter { RepoFocus.shared.includes($0.ref.repo.full, account: app.cacheAccount) }
+    }
+
+    private var subtitle: String {
+        if model.loading && model.entries.isEmpty { return "Loading…" }
+        let count = visible.count
+        return count == 0 ? "No stacks" : plural(count, "stack", "stacks")
+    }
+
+    private func openFirstIfNothingSelected() {
+        guard app.section == .stacks, app.detailRoot == nil, let first = visible.first else { return }
+        app.prModel(first.ref)?.tab = .stack
+        app.detailRoot = .pr(first.ref)
     }
 
     private func select(_ route: Route?) {
@@ -199,7 +221,7 @@ private struct StackRow: View {
                 HStack(spacing: 3) {
                     ForEach(nodes) { n in
                         Capsule()
-                            .fill(n.status.color.opacity(entry.mine.contains(n.number) ? 0.9 : 0.4).gradient)
+                            .fill(n.status.color.opacity(entry.mine.contains(n.number) ? 0.9 : 0.4))
                             .frame(width: 14, height: 6)
                             .help("#\(n.number) \(n.title) — \(n.status.title)")
                     }

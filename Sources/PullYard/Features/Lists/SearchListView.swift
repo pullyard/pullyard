@@ -25,6 +25,7 @@ enum StateFilter: String, CaseIterable, Identifiable {
 enum ListDensity: String, CaseIterable, Identifiable {
     case compact, standard, roomy
     static let key = "list.density"
+    static let defaultValue: ListDensity = .standard
     var id: String { rawValue }
 
     var title: String {
@@ -87,7 +88,7 @@ struct EmptyCopy {
         }
         if state == .closed { return EmptyCopy(title: "No closed \(nouns)", message: message) }
         switch filter {
-        case .reviewRequested: return EmptyCopy(title: "No reviews waiting", message: message)
+        case .reviewRequested: return EmptyCopy(title: "No review requests", message: message)
         case .mine: return EmptyCopy(title: state == .open ? "No open \(nouns)" : "No \(nouns) yet", message: message)
         case .assigned: return EmptyCopy(title: "Nothing assigned to you", message: message)
         case .mentioned: return EmptyCopy(title: "No mentions", message: message)
@@ -233,7 +234,7 @@ final class SearchListModel {
 
     private func apply(_ snap: Snapshot, mode: RowAppearMode) {
         loadMoreError = nil
-        rows.ingest(snap.items.map(\.id), mode: mode)
+        rows.ingest(snap.items.map(\.id), mode: mode, signatures: snap.items.changeSignatures)
         items = snap.items
         total = snap.total
         cursor = snap.cursor
@@ -392,7 +393,7 @@ final class WakeBarView: NSView {
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let wake = NSColor.syWake
-            bar.colors = [wake.withAlphaComponent(0).cgColor, wake.cgColor, NSColor.syViolet.withAlphaComponent(0.6).cgColor, wake.withAlphaComponent(0).cgColor]
+            bar.colors = [wake.withAlphaComponent(0).cgColor, wake.cgColor, wake.withAlphaComponent(0).cgColor]
         }
     }
 }
@@ -411,8 +412,10 @@ struct SearchListView: View {
     @State private var text: String
     @State private var loadedText = ""
     @State private var collapsed: Set<String> = []
-    @AppStorage(ListDensity.key) private var density: ListDensity = .roomy
+    @AppStorage(ListDensity.key) private var density: ListDensity = ListDensity.defaultValue
     @State private var showSnoozed = false
+    @State private var autoOpened = false
+    @State private var showSyntax = false
     private let memoryKey: String
 
     init(title: String, kind: String, baseQuery: String, grouped: Bool = false, ignoresFocus: Bool = false) {
@@ -441,8 +444,7 @@ struct SearchListView: View {
                 Picker("", selection: $stateFilter) {
                     ForEach(StateFilter.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented)
-                .tint(Color.syAccentFill)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 .labelsHidden()
                 .accessibilityLabel("State")
                 Menu {
@@ -455,6 +457,12 @@ struct SearchListView: View {
                         ForEach(ListDensity.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
+                    if canGroupByProject {
+                        Divider()
+                        Toggle("Group by project", isOn: Binding(get: { grouped }, set: { on in
+                            app.section = on ? .myPRsByRepo : .prs(.mine)
+                        }))
+                    }
                 } label: {
                     PYPillMenuLabel(icon: "arrow.up.arrow.down", title: sort.short)
                 }
@@ -462,9 +470,18 @@ struct SearchListView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .pyPill()
-                .help("Sort: \(sort.title) · Density: \(density.title)")
+                .help("Sort: \(sort.title) · Density: \(density.title)\(grouped ? " · Grouped by project" : "")")
                 .accessibilityLabel("Sort")
                 .accessibilityValue(sort.title)
+                Button { showSyntax.toggle() } label: {
+                    Image(systemName: "questionmark.circle")
+                        .font(.syIcon(12, weight: .regular))
+                        .foregroundStyle(Color.syMuted)
+                }
+                .buttonStyle(.borderless)
+                .help("Filter syntax")
+                .accessibilityLabel("Filter syntax")
+                .popover(isPresented: $showSyntax, arrowEdge: .bottom) { FilterSyntaxHelp(kind: kind) }
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -478,17 +495,18 @@ struct SearchListView: View {
                             withAnimation(Motion.quick) { if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) } }
                         }
                         if open {
-                            ForEach(group.items) { row($0) }
+                            ForEach(group.items) { row($0, showRepo: false) }
                         }
                     }
                 } else {
                     let queue = QueueStore.shared
                     let active = model.items.filter { queue.snoozedUntil($0.ref) == nil }
                     let sleeping = model.items.filter { queue.snoozedUntil($0.ref) != nil }
-                    ForEach(active) { row($0) }
+                    let multi = multiRepo
+                    ForEach(active) { row($0, showRepo: multi) }
                     if !sleeping.isEmpty {
                         Section(isExpanded: $showSnoozed) {
-                            ForEach(sleeping) { row($0).opacity(0.7) }
+                            ForEach(sleeping) { row($0, showRepo: multi).opacity(0.7) }
                         } header: {
                             Label("Snoozed · \(sleeping.count)", systemImage: "moon.zzz")
                                 .font(.syCaption.weight(.semibold))
@@ -515,12 +533,13 @@ struct SearchListView: View {
                 step(press.characters == "j" ? 1 : -1)
                 return .handled
             }
+            .readsNarrowList()
             .opacity(model.loading && !model.showingCached && !model.items.isEmpty ? 0.55 : 1)
             .animation(.easeOut(duration: 0.15), value: model.loading)
             .overlay(alignment: .top) { LoadingBar(active: model.loading && !model.showingCached && !model.items.isEmpty) }
             .overlay {
                 if model.loading && !model.checkingCache && model.items.isEmpty {
-                    PullYardLoader(size: 44)
+                    SkeletonRows()
                 } else if let e = model.error, model.items.isEmpty {
                     ListErrorNote(message: e, centered: true) { await reload() }
                 } else if model.items.isEmpty, !model.loading {
@@ -528,12 +547,12 @@ struct SearchListView: View {
                     ListEmptyNote(title: copy.title, message: copy.message, filter: text.trimmingCharacters(in: .whitespaces)) { text = "" }
                 }
             }
-            .liveRefresh(updated: model.lastUpdated, refreshing: model.refreshing, error: model.items.isEmpty ? nil : model.error) {
+            .liveRefresh(updated: model.lastUpdated, refreshing: model.refreshing, error: model.items.isEmpty ? nil : model.error, delta: model.rows.lastDelta) {
                 await reload(silent: true)
             }
         }
-        .toolbarSearch(text: $text, prompt: "Filter: text, repo:org/name, label:bug")
-        .columnTitle(title, subtitle: model.total > 0 ? plural(model.total, "result", "results") : "")
+        .toolbarSearch(text: $text, prompt: kind == "issue" ? "Filter issues" : "Filter pull requests")
+        .columnTitle(title, subtitle: subtitle)
         .task(id: "\(query)|\(app.cacheAccount ?? "")|\(app.api != nil)") {
             if !text.isEmpty { try? await Task.sleep(nanoseconds: 350_000_000) }
             guard !Task.isCancelled else { return }
@@ -546,11 +565,42 @@ struct SearchListView: View {
         .onLiveTick { await reload(silent: true) }
     }
 
-    private func row(_ item: SearchItem) -> some View {
-        ItemRow(item: item, showRepo: !grouped)
+    private var multiRepo: Bool {
+        guard let first = model.items.first?.repository.nameWithOwner else { return false }
+        return model.items.contains { $0.repository.nameWithOwner != first }
+    }
+
+    private var canGroupByProject: Bool {
+        kind == "pr" && baseQuery == PRFilter.mine.query && !ignoresFocus
+    }
+
+    private var subtitle: String {
+        if model.loading && model.items.isEmpty { return "Loading…" }
+        if model.error != nil && model.items.isEmpty { return "" }
+        let count: String
+        switch stateFilter {
+        case .open: count = "\(model.total) open"
+        case .closed: count = "\(model.total) closed"
+        case .all: count = kind == "issue" ? plural(model.total, "issue", "issues") : plural(model.total, "pull request", "pull requests")
+        }
+        if grouped { return "\(count) · \(plural(model.groups.count, "project", "projects"))" }
+        return count
+    }
+
+    private func autoOpenFirst() {
+        guard !autoOpened, app.detailRoot == nil else { return }
+        let queue = QueueStore.shared
+        let items = visibleItems
+        guard let first = items.first(where: { queue.snoozedUntil($0.ref) == nil }) ?? items.first else { return }
+        autoOpened = true
+        app.detailRoot = first.route
+    }
+
+    private func row(_ item: SearchItem, showRepo: Bool) -> some View {
+        ItemRow(item: item, showRepo: showRepo, toFix: app.unresolvedCount(item))
             .rowAppear(item.id, model.rows)
             .tag(item.route)
-            .pyListRow(selected: app.detailRoot == item.route)
+            .pyListRow(selected: app.detailRoot == item.route, rail: Theme.isSignals ? item.signal(toFix: app.unresolvedCount(item)) : nil)
             .onAppear {
                 if !grouped, item.id == model.items.last?.id { Task { await model.loadMore(api: app.api) } }
             }
@@ -573,6 +623,47 @@ struct SearchListView: View {
     private func reload(silent: Bool = false, typing: Bool = false) async {
         await model.load(api: app.api, account: app.cacheAccount, query: query, silent: silent, typing: typing, persist: text.isEmpty)
         if grouped { await model.loadAll(api: app.api) }
+        autoOpenFirst()
+    }
+}
+
+struct FilterSyntaxHelp: View {
+    let kind: String
+
+    private var rows: [(String, String)] {
+        var out: [(String, String)] = [
+            ("text", "Words in the title or body"),
+            ("repo:org/name", "One repository"),
+            ("org:name", "One organization"),
+            ("label:bug", "Has a label"),
+            ("author:login", "Opened by someone"),
+            ("-label:wip", "Excludes a match"),
+        ]
+        if kind == "pr" {
+            out += [("is:draft", "Draft pull requests"), ("review:approved", "Approved"), ("status:failure", "Failing checks")]
+        }
+        return out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Filter syntax")
+                .font(.syCallout.weight(.semibold))
+                .foregroundStyle(Color.syText)
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+                ForEach(rows, id: \.0) { row in
+                    GridRow {
+                        Text(row.0).font(.syCaption.monospaced()).foregroundStyle(Color.syText)
+                        Text(row.1).font(.syCaption).foregroundStyle(Color.syMuted)
+                    }
+                }
+            }
+            Text("Combine terms with spaces.")
+                .font(.syCaption)
+                .foregroundStyle(Color.syDim)
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
     }
 }
 
@@ -622,17 +713,16 @@ struct RepoGroupHeader: View {
     let onToggle: () -> Void
 
     var body: some View {
-        let color = ProjectPalette.color(for: group.id)
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
-                .font(.syCaption2.weight(.bold))
+                .font(.syCaption2.weight(.semibold))
                 .foregroundStyle(Color.syDim)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
                 .frame(width: 10)
-            IconTile(systemImage: "book.closed.fill", color: color, size: 20)
+            if Theme.isFleet { RepoSwatch(repo: group.id) }
             Text(group.name)
-                .font(.syCallout.weight(.semibold))
-                .foregroundStyle(Color.syText)
+                .font(.sySubheadline.weight(.semibold))
+                .foregroundStyle(Theme.isFleet ? RepoHue.color(for: group.id) : Color.syMuted)
                 .lineLimit(1)
                 .layoutPriority(1)
             Text(group.owner)
@@ -641,6 +731,7 @@ struct RepoGroupHeader: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
             Text("\(group.items.count)")
+                .countTransition(group.items.count)
                 .font(.syCaption.monospacedDigit().weight(.semibold))
                 .foregroundStyle(Color.syMuted)
         }
@@ -681,7 +772,7 @@ struct ItemContextMenu: View {
     var body: some View {
         let queue = QueueStore.shared
         if let until = queue.snoozedUntil(item.ref) {
-            Button("Wake Up (snoozed until \(until.formatted(date: .abbreviated, time: .shortened)))") { queue.wake(item.ref) }
+            Button("Wake Up (Snoozed Until \(until.formatted(date: .abbreviated, time: .shortened)))") { queue.wake(item.ref) }
         } else {
             Menu("Snooze") {
                 ForEach(QueueStore.presets(), id: \.title) { preset in
@@ -705,17 +796,30 @@ struct ItemContextMenu: View {
     }
 }
 
+extension SearchItem {
+    func signal(toFix: Int?) -> Color? {
+        guard isPR, visualState == .open || visualState == .draft else { return nil }
+        if ciState == "FAILURE" || ciState == "ERROR" { return .syRed }
+        if reviewDecision == "CHANGES_REQUESTED" || (toFix ?? 0) > 0 { return .syAmber }
+        if reviewDecision == "APPROVED" && ciState == "SUCCESS" { return .syGreen }
+        if ciState == "PENDING" || ciState == "EXPECTED" { return .syAccent }
+        return nil
+    }
+}
+
 struct ItemRow: View {
     let item: SearchItem
     var showRepo = true
     var numberPrefix = "#"
-    @AppStorage(ListDensity.key) private var density: ListDensity = .roomy
+    var toFix: Int?
+    @AppStorage(ListDensity.key) private var density: ListDensity = ListDensity.defaultValue
+    @Environment(\.narrowList) private var narrow
 
     private var news: Bool { QueueStore.shared.hasNews(item) }
 
     private var newsDot: some View {
         Circle()
-            .fill(Color.syCoral)
+            .fill(Color.syAccent)
             .frame(width: 7, height: 7)
             .overlay(Circle().strokeBorder(Color.syList, lineWidth: 1.5))
             .opacity(news ? 1 : 0)
@@ -723,6 +827,8 @@ struct ItemRow: View {
             .accessibilityHidden(!news)
             .accessibilityLabel("New activity")
     }
+
+    private var repoTint: Color { Theme.isFleet ? RepoHue.color(for: item.repository.nameWithOwner) : .syMuted }
 
     private var reference: String {
         showRepo ? "\(item.repository.nameWithOwner)\(numberPrefix)\(item.number)" : "\(numberPrefix)\(item.number)"
@@ -747,6 +853,7 @@ struct ItemRow: View {
             }
         }
         if let comments = item.comments?.totalCount, comments > 0 { parts.append(plural(comments, "comment", "comments")) }
+        if let toFix, toFix > 0 { parts.append("\(toFix) to fix") }
         parts.append("updated \(Fmt.rel(item.updatedAt))")
         return parts.joined(separator: ", ")
     }
@@ -770,7 +877,16 @@ struct ItemRow: View {
     }
 
     @ViewBuilder
+    private var fixChip: some View {
+        if let toFix, toFix > 0 {
+            ChipView(text: "\(toFix) to fix", color: .syAmberInk)
+                .help(plural(toFix, "unresolved review comment", "unresolved review comments"))
+        }
+    }
+
+    @ViewBuilder
     private var trailingChips: some View {
+        fixChip
         if item.isPR {
             ReviewChip(decision: item.reviewDecision)
             CIChip(state: item.ciState)
@@ -794,6 +910,9 @@ struct ItemRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 6)
+            if let toFix, toFix > 0 {
+                Text("\(toFix) to fix").font(.syCaption.weight(.medium)).foregroundStyle(Color.syAmberInk).fixedSize()
+            }
             if item.isPR { CIIcon(state: item.ciState).font(.syCaption) }
             Text(Fmt.rel(item.updatedAt))
                 .font(.syCaption.monospacedDigit())
@@ -813,30 +932,68 @@ struct ItemRow: View {
                     Text(item.title)
                         .font(.syBody.weight(.medium))
                         .foregroundStyle(Color.syText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 6)
+                        .lineLimit(narrow ? 2 : 1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: narrow)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(Fmt.rel(item.updatedAt))
                         .font(.syCaption.monospacedDigit())
                         .foregroundStyle(Color.syMuted)
                         .lineLimit(1)
                         .fixedSize()
+                        .layoutPriority(2)
                 }
-                HStack(spacing: 6) {
-                    Text(reference).font(.syCaption.monospaced()).lineLimit(1).truncationMode(.middle)
-                    if showRepo || item.author != nil {
-                        Text(item.author?.login ?? "").lineLimit(1)
-                    }
-                    if let labels = item.labels?.nodes, let first = labels.first {
-                        LabelChip(label: first)
-                        if labels.count > 1 { Text("+\(labels.count - 1)").foregroundStyle(Color.syDim) }
-                    }
-                    Spacer(minLength: 6)
-                    HStack(spacing: 6) { trailingChips }.fixedSize()
-                }
-                .font(.syCaption)
-                .foregroundStyle(Color.syMuted)
+                metaLine
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
             }
+        }
+    }
+
+    private var metaLine: some View {
+        ViewThatFits(in: .horizontal) {
+            metaVariant(repo: showRepo, author: true, labels: true, fullChips: true)
+            if showRepo { metaVariant(repo: false, author: true, labels: true, fullChips: true) }
+            metaVariant(repo: false, author: true, labels: false, fullChips: true)
+            metaVariant(repo: false, author: false, labels: false, fullChips: true)
+            metaVariant(repo: false, author: false, labels: false, fullChips: false)
+        }
+    }
+
+    private func metaVariant(repo: Bool, author: Bool, labels: Bool, fullChips: Bool) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 0) {
+                if repo {
+                    if Theme.isFleet { RepoSwatch(repo: item.repository.nameWithOwner, size: 7).padding(.trailing, 5) }
+                    Text(item.repo.name).lineLimit(1).fixedSize()
+                }
+                Text(verbatim: "\(numberPrefix)\(item.number)").fixedSize()
+            }
+            .font(.syCaption.monospaced())
+            .foregroundStyle(repoTint)
+            if author, let login = item.author?.login, !login.isEmpty {
+                Text(login).lineLimit(1).fixedSize()
+            }
+            if labels, let nodes = item.labels?.nodes, let first = nodes.first {
+                LabelChip(label: first).fixedSize()
+                if nodes.count > 1 { Text("+\(nodes.count - 1)").foregroundStyle(Color.syDim).fixedSize() }
+            }
+            Spacer(minLength: 6)
+            HStack(spacing: 6) {
+                if fullChips {
+                    trailingChips
+                } else {
+                    fixChip
+                    if item.isPR {
+                        ReviewIcon(decision: item.reviewDecision)
+                        CIIcon(state: item.ciState)
+                    }
+                    if let comments = item.comments?.totalCount, comments > 0 {
+                        Label("\(comments)", systemImage: "bubble.left").labelStyle(.titleAndIcon).monospacedDigit()
+                    }
+                }
+            }
+            .fixedSize()
         }
     }
 
@@ -883,6 +1040,45 @@ struct ItemRow: View {
             }
         }
     }
+}
+
+struct ReviewIcon: View {
+    let decision: String?
+
+    var body: some View {
+        switch decision {
+        case "APPROVED": Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.ghGreen).help("Approved").accessibilityLabel("Approved")
+        case "CHANGES_REQUESTED": Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(Color.ghRed).help("Changes requested").accessibilityLabel("Changes requested")
+        case "REVIEW_REQUIRED": Image(systemName: "eye").foregroundStyle(Color.syMuted).help("Review required").accessibilityLabel("Review required")
+        default: EmptyView()
+        }
+    }
+}
+
+private struct NarrowListKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var narrowList: Bool {
+        get { self[NarrowListKey.self] }
+        set { self[NarrowListKey.self] = newValue }
+    }
+}
+
+private struct NarrowListReader: ViewModifier {
+    var threshold: CGFloat = 360
+    @State private var narrow = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.narrowList, narrow)
+            .onGeometryChange(for: Bool.self) { $0.size.width < threshold } action: { narrow = $0 }
+    }
+}
+
+extension View {
+    func readsNarrowList() -> some View { modifier(NarrowListReader()) }
 }
 
 struct OpenItemInWindowButton: View {

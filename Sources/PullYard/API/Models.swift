@@ -83,6 +83,19 @@ struct Login: Decodable {
 struct Actor: Codable, Hashable {
     let login: String
     let avatarUrl: String?
+    var typename: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case login, avatarUrl
+        case typename = "__typename"
+    }
+
+    static func == (a: Actor, b: Actor) -> Bool { a.login == b.login && a.avatarUrl == b.avatarUrl }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(login)
+        hasher.combine(avatarUrl)
+    }
 }
 
 struct LabelInfo: Codable, Hashable {
@@ -138,9 +151,20 @@ struct SearchItem: Codable, Identifiable {
     let comments: Count?
     let labels: Nodes<LabelInfo>?
     let commits: Nodes<RollupCommitNode>?
+    var nodeID: String? = nil
+    var headRefOid: String? = nil
+    var mergeable: String? = nil
+    var autoMergeRequest: AutoMergeStamp? = nil
+    var lastApproval: Nodes<ApprovalNode>? = nil
+    var threadFlags: Nodes<ThreadFlag>? = nil
 
     enum CodingKeys: String, CodingKey {
         case typename = "__typename", number, title, url, prState, issueState, stateReason, isDraft, createdAt, updatedAt, baseRefName, author, repository, reviewDecision, additions, deletions, comments, labels, commits
+        case nodeID = "id", headRefOid, mergeable, autoMergeRequest, lastApproval, threadFlags
+    }
+
+    var unresolvedThreadCount: Int? {
+        threadFlags.map { $0.nodes.filter { !$0.isResolved && $0.isOutdated != true }.count }
     }
 
     var id: String { url }
@@ -155,6 +179,41 @@ struct SearchItem: Codable, Identifiable {
     }
     var visualState: VisualState {
         isPR ? .pr(state: prState ?? "OPEN", draft: isDraft ?? false) : .issue(state: issueState ?? "OPEN", reason: stateReason)
+    }
+    var changeSignature: String {
+        "\(updatedAt.timeIntervalSince1970)|\(ciState ?? "")|\(reviewDecision ?? "")|\(prState ?? issueState ?? "")|\(isDraft == true)|\(comments?.totalCount ?? 0)"
+    }
+}
+
+struct ThreadFlag: Codable, Hashable {
+    let isResolved: Bool
+    let isOutdated: Bool?
+}
+
+struct AutoMergeStamp: Codable, Hashable {
+    let enabledAt: Date?
+}
+
+struct PRStateNode: Decodable {
+    let id: String?
+    let url: String?
+    let number: Int?
+    let title: String?
+    let state: String?
+    let merged: Bool?
+    let mergedAt: Date?
+    let createdAt: Date?
+    let baseRefName: String?
+    let repository: RepoName?
+}
+
+struct ApprovalNode: Codable {
+    let author: Actor?
+}
+
+extension Sequence where Element == SearchItem {
+    var changeSignatures: [String: String] {
+        Dictionary(map { ($0.id, $0.changeSignature) }, uniquingKeysWith: { a, _ in a })
     }
 }
 

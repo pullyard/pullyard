@@ -90,13 +90,11 @@ enum StackViewMode: String {
 
 struct StackTab: View {
     static let modeKey = "stack.view"
-    static let supportAskedKey = "stack.graphSupportShown"
 
     let model: PRDetailModel
     let tree: StackTree
     @Environment(AppModel.self) private var app
     @AppStorage(StackTab.modeKey) private var mode = StackViewMode.list.rawValue
-    @AppStorage(StackTab.supportAskedKey) private var supportAsked = false
     @State private var loading: Int?
     @State private var view: StackViewport?
     @State private var size: CGSize = .zero
@@ -107,7 +105,6 @@ struct StackTab: View {
     @State private var refreshingStack = false
     @State private var cache = StackGeometryCache()
     @State private var action: StackActionRun?
-    @State private var supportCard = false
     private let notes = StackNotes.shared
 
     private var geometry: StackGeometry {
@@ -157,7 +154,7 @@ struct StackTab: View {
                     }
                 } label: {
                     if refreshingStack {
-                        PullYardLoader(size: 22)
+                        PYLoader(size: 12, label: "Refreshing")
                     } else {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -190,11 +187,6 @@ struct StackTab: View {
                 Group {
                     if let action {
                         StackActionCard(run: action, tree: tree, confirm: { start(action) }, close: { withAnimation(Motion.quick) { self.action = nil } })
-                    } else if supportCard {
-                        StackSupportCard(buy: {
-                            openInBrowser(Support.pizzaURL)
-                            withAnimation(Motion.quick) { supportCard = false }
-                        }, dismiss: { withAnimation(Motion.quick) { supportCard = false } })
                     }
                 }
                 .padding(12)
@@ -208,14 +200,6 @@ struct StackTab: View {
 
     private func switchMode(_ next: StackViewMode) {
         mode = next.rawValue
-        guard next == .graph, !supportAsked else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { askForSupport() }
-    }
-
-    private func askForSupport() {
-        guard !supportAsked, isGraph else { return }
-        supportAsked = true
-        withAnimation(Motion.smooth) { supportCard = true }
     }
 
     private func start(_ run: StackActionRun) {
@@ -819,7 +803,7 @@ private struct StackListRow: View {
             if hasSession {
                 Image(systemName: "terminal").font(.syCaption).foregroundStyle(Color.syMuted).help("Has an agent session").accessibilityLabel("Has an agent session")
             }
-            BranchChip(name: node.headRefName, color: current ? .syViolet : .sySlate)
+            BranchChip(name: node.headRefName, color: current ? .sySky : .sySlate)
             Button(action: onNote) {
                 if noteCount > 0 {
                     Label("\(noteCount)", systemImage: "note.text").labelStyle(.titleAndIcon).foregroundStyle(Color.syAmber)
@@ -827,7 +811,7 @@ private struct StackListRow: View {
                     Image(systemName: "note.text.badge.plus").foregroundStyle(hovered ? Color.syMuted : Color.syDim)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .font(.syCaption.weight(.semibold))
             .help(noteCount > 0 ? plural(noteCount, "note", "notes") + " — click to open" : "Add a note")
             .accessibilityLabel(noteCount > 0 ? plural(noteCount, "note", "notes") : "Add a note")
@@ -850,7 +834,7 @@ private struct StackListRow: View {
             Button("Open #\(node.number)", action: onOpen).disabled(current)
             Button(noteCount > 0 ? "Notes…" : "Add note…", action: onNote)
             Divider()
-            Button("Copy branch name") { copyToPasteboard(node.headRefName) }
+            Button("Copy Branch Name") { copyToPasteboard(node.headRefName) }
         }
     }
 }
@@ -901,7 +885,7 @@ private struct StackCard: View, Equatable {
                         Image(systemName: "note.text.badge.plus").foregroundStyle(Color.syDim)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .font(.syCaption.weight(.semibold))
                 .help(noteCount > 0 ? plural(noteCount, "note", "notes") + " — click to open" : "Add a note")
                 .accessibilityLabel(noteCount > 0 ? plural(noteCount, "note", "notes") : "Add a note")
@@ -925,7 +909,7 @@ private struct StackCard: View, Equatable {
                     } label: {
                         Text(session.title).lineLimit(1).truncationMode(.tail).foregroundStyle(Color.syAccent)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .help("Resume agent session")
                 }
                 .font(.syCaption)
@@ -957,7 +941,7 @@ private struct StackCard: View, Equatable {
             Button("Open #\(node.number)", action: onOpen).disabled(current)
             Button(noteCount > 0 ? "Notes…" : "Add note…", action: onNote)
             Divider()
-            Button("Copy branch name") { copyToPasteboard(node.headRefName) }
+            Button("Copy Branch Name") { copyToPasteboard(node.headRefName) }
         }
         .help(current ? "#\(node.number) \(node.title) · \(node.author.map { "@\($0)" } ?? "") — click to center" : "#\(node.number) \(node.title) · \(node.author.map { "@\($0)" } ?? "") — click to open")
     }
@@ -988,7 +972,7 @@ private struct CompactStackCard: View, Equatable {
             Rectangle().fill(status.color).frame(width: 14)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    Text("#\(node.number)").font(.system(size: 40, weight: .bold))
+                    Text("#\(node.number)").font(.system(size: 40, weight: .semibold))
                     if hasNotes {
                         Image(systemName: "note.text").font(.system(size: 30)).foregroundStyle(Color.syAmber)
                     }

@@ -74,7 +74,7 @@ struct UsageRingButton: View {
             .padding(3)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .help("Context \(pct)% — click for usage and limits")
         .popover(isPresented: $open, arrowEdge: .top) {
             UsageOverlay(chat: chat)
@@ -84,7 +84,7 @@ struct UsageRingButton: View {
     private func ringStyle(_ pct: Int) -> AnyShapeStyle {
         if pct >= 85 { return AnyShapeStyle(BrandMark.hullBottom) }
         if pct >= 65 { return AnyShapeStyle(Color.syAmber) }
-        return AnyShapeStyle(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .top, endPoint: .bottom))
+        return AnyShapeStyle(Color.syAccent)
     }
 }
 
@@ -183,7 +183,7 @@ struct UsageOverlay: View {
             }
             .font(.syCallout)
             if usage.windows.isEmpty {
-                Text("Shows up after Claude's first reply").font(.syCaption).foregroundStyle(Color.syDim)
+                Text("Shows up after Claude’s first reply").font(.syCaption).foregroundStyle(Color.syDim)
             }
             ForEach(usage.windows) { w in
                 VStack(alignment: .leading, spacing: 4) {

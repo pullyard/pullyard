@@ -58,6 +58,19 @@ enum Fmt {
         return f
     }()
 
+    private static let ageFormatter: DateComponentsFormatter = {
+        let f = DateComponentsFormatter()
+        f.unitsStyle = .full
+        f.maximumUnitCount = 1
+        f.allowedUnits = [.day, .hour, .minute]
+        return f
+    }()
+
+    static func age(_ date: Date) -> String {
+        let seconds = max(60, Date().timeIntervalSince(date))
+        return ageFormatter.string(from: seconds) ?? ""
+    }
+
     static func rel(_ date: Date?) -> String {
         guard let date else { return "" }
         if abs(date.timeIntervalSinceNow) < 45 { return "just now" }
@@ -310,19 +323,23 @@ struct StateBadge: View {
             Image(systemName: state.compactIcon)
                 .font(.syIcon(11))
                 .foregroundStyle(state.color)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(state.color.opacity(Tint.tile)))
+                .animation(Motion.settle, value: state.title)
                 .help(state.title)
                 .accessibilityLabel(state.title)
         } else {
             Label(state.title, systemImage: state.icon)
-                .font(.syCallout.weight(.semibold))
-                .foregroundStyle(Color.syOnAccent)
+                .font(.syCallout.weight(.medium))
+                .foregroundStyle(state.color)
+                .contentTransition(.symbolEffect(.replace))
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(state.fill))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(state.color.opacity(0.12)))
+                .animation(Motion.settle, value: state.title)
         }
     }
 }
@@ -349,7 +366,7 @@ struct CIIcon: View {
         switch state {
         case "SUCCESS": Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ghGreen).help("Checks passed").accessibilityLabel("Checks passed")
         case "FAILURE", "ERROR": Image(systemName: "xmark.circle.fill").foregroundStyle(Color.ghRed).help("Checks failed").accessibilityLabel("Checks failed")
-        case "PENDING", "EXPECTED": Image(systemName: "circle.dashed").foregroundStyle(Color.ghYellow).help("Checks running").accessibilityLabel("Checks running")
+        case "PENDING", "EXPECTED": LiveDashedCircle(color: .ghYellow).help("Checks running").accessibilityLabel("Checks running")
         default: EmptyView()
         }
     }
@@ -364,18 +381,18 @@ struct StatusChip: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 3) {
-            if let icon {
-                Image(systemName: icon).font(.syIcon(10)).accessibilityHidden(true)
+        HStack(spacing: 4) {
+            if icon == "circle.dashed" {
+                LiveDashedCircle(color: color).font(.syIcon(10)).accessibilityHidden(true)
+            } else if let icon {
+                Image(systemName: icon).font(.syIcon(10)).foregroundStyle(color).contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
             }
-            Text(text).lineLimit(1).monospacedDigit()
+            Text(text).lineLimit(1).monospacedDigit().contentTransition(.numericText()).foregroundStyle(icon == nil ? color : (hovering || contrast == .increased ? Color.syText : Color.syMuted))
         }
-        .font(.sy(size: 11, weight: .semibold))
-        .foregroundStyle(color)
-        .padding(.horizontal, 6)
+        .font(.sy(size: 11, weight: .medium))
+        .padding(.horizontal, icon == nil ? 6 : 2)
         .frame(height: TextZoom.shared.size(18))
-        .background(Capsule().fill(color.opacity(hovering ? 0.2 : (scheme == .dark ? 0.18 : 0.12))))
-        .overlay { if contrast == .increased { Capsule().strokeBorder(color, lineWidth: 1) } }
+        .background { if icon == nil { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(color.opacity(scheme == .dark ? 0.10 : 0.08)) } }
         .fixedSize()
         .onScrollSafeHover { hovering = $0 }
     }
@@ -414,9 +431,9 @@ struct OutcomeIcon: View {
         switch outcome {
         case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ghGreen).accessibilityLabel("Passed")
         case .failure: Image(systemName: "xmark.circle.fill").foregroundStyle(Color.ghRed).accessibilityLabel("Failed")
-        case .pending: Image(systemName: "clock.fill").foregroundStyle(Color.ghYellow).accessibilityLabel("Pending")
+        case .pending: LiveDashedCircle(color: .ghYellow).accessibilityLabel("Running")
         case .neutral: Image(systemName: "minus.circle.fill").foregroundStyle(Color.syMuted).accessibilityLabel("Neutral")
-        case .skipped: Image(systemName: "arrow.uturn.right.circle").foregroundStyle(Color.syMuted).accessibilityLabel("Skipped")
+        case .skipped: Image(systemName: "minus.circle").foregroundStyle(Color.syDim).accessibilityLabel("Skipped")
         }
     }
 }
@@ -436,17 +453,36 @@ struct DiffStat: View {
 }
 
 struct ErrorStateView: View {
+    var title = "Couldn’t load this"
     let message: String
     var retry: (() -> Void)?
 
     var body: some View {
+        let reason = RefreshFailure(message, rateLimitedUntil: nil).reason
         VStack(spacing: 10) {
             IconTile(systemImage: "exclamationmark.triangle.fill", color: .syAmber, size: 44)
-            Text(message).multilineTextAlignment(.center).textSelection(.enabled).foregroundStyle(Color.syMuted)
-            if let retry { Button("Retry", action: retry) }
+            Text(title)
+                .font(.sy(size: 15, weight: .semibold))
+                .foregroundStyle(Color.syText)
+                .multilineTextAlignment(.center)
+            Text(reason ?? message)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+                .foregroundStyle(Color.syMuted)
+                .frame(maxWidth: 420)
+            if reason != nil {
+                Text(message)
+                    .font(.syCaption)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                    .foregroundStyle(Color.syDim)
+                    .frame(maxWidth: 420)
+            }
+            if let retry { Button("Retry", action: retry).padding(.top, 4) }
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .help(APIError.technicalDetail(for: message) ?? "")
     }
 }
 
@@ -495,20 +531,27 @@ struct DrawnLogoMark: View {
     var key: String
     var size: CGFloat
     var duration: Double
+    var colored: Bool
     private static var drawn: Set<String> = []
     @State private var start = Date()
     @State private var done: Bool
 
-    init(key: String = "", size: CGFloat = 56, duration: Double = 1.4) {
+    init(key: String = "", size: CGFloat = 56, duration: Double = 1.4, colored: Bool = false) {
         self.key = key
         self.size = size
         self.duration = duration
+        self.colored = colored
         _done = State(initialValue: Motion.reduced || Self.drawn.contains(key))
     }
 
     var body: some View {
         TimelineView(.animation(paused: done)) { context in
-            PullYardLogoMark(progress: done ? 1 : Motion.easeInOut(context.date.timeIntervalSince(start) / duration), size: size)
+            let progress = done ? 1 : Motion.easeInOut(context.date.timeIntervalSince(start) / duration)
+            if colored {
+                PullYardLogoMark(progress: progress, size: size)
+            } else {
+                ShipLineMark(progress: progress, size: size)
+            }
         }
         .task {
             guard !done else { return }
@@ -556,7 +599,7 @@ struct ListEmptyNote: View {
             if filtering {
                 IconTile(systemImage: "magnifyingglass", color: .syMuted, size: 44)
             } else {
-                DrawnLogoMark(key: title, size: 64)
+                DrawnLogoMark(key: title, size: 40)
             }
             VStack(spacing: 4) {
                 Text(filtering ? "No matches for “\(filter)”" : title)
@@ -593,9 +636,14 @@ struct ListErrorNote: View {
             VStack(spacing: 12) {
                 IconTile(systemImage: "exclamationmark.triangle.fill", color: .syRed, size: 44)
                 VStack(spacing: 4) {
-                    Text("Couldn’t load").font(.syBody.weight(.semibold)).foregroundStyle(Color.syText)
-                    Text(message).font(.syCallout).foregroundStyle(Color.syMuted).textSelection(.enabled)
+                    let reason = RefreshFailure(message, rateLimitedUntil: nil).reason
+                    Text("Couldn’t load this list").font(.syBody.weight(.semibold)).foregroundStyle(Color.syText)
+                    Text(reason ?? message).font(.syCallout).foregroundStyle(Color.syMuted).textSelection(.enabled)
+                    if reason != nil {
+                        Text(message).font(.syCaption).foregroundStyle(Color.syDim).textSelection(.enabled)
+                    }
                 }
+                .help(APIError.technicalDetail(for: message) ?? "")
                 .multilineTextAlignment(.center)
                 if let retry {
                     Button("Retry") { Task { await retry() } }.buttonStyle(.bordered).controlSize(.small)

@@ -28,7 +28,7 @@ final class WhisperRecorder {
         let inputFormat = input.outputFormat(forBus: 0)
         guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: inputFormat, to: target) else {
-            throw NSError(domain: "PullYard", code: 2, userInfo: [NSLocalizedDescriptionKey: "The microphone format isn't supported."])
+            throw NSError(domain: "PullYard", code: 2, userInfo: [NSLocalizedDescriptionKey: "The microphone format isn’t supported."])
         }
         buffer.reset()
         let sink = buffer

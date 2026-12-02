@@ -11,7 +11,7 @@ struct HTMLView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    static let latestScript = "(function(){var a=document.getElementById(\"py-latest\");if(a){window.scrollTo(0,Math.max(0,a.getBoundingClientRect().top+window.scrollY-16));}else{window.scrollTo(0,document.body.scrollHeight);}})()"
+    static let latestScript = "(function(){var a=document.getElementById(\"py-latest\");if(a){window.scrollTo(0,Math.max(0,a.getBoundingClientRect().top+window.scrollY-16));}else{window.scrollTo(0,document.body.scrollHeight);}var b=a?document.querySelector(\"#py-latest ~ .item .box\"):null;if(!a){var all=document.querySelectorAll(\".item .box\");b=all.length?all[all.length-1]:null;}if(b){b.classList.remove(\"arrived\");void b.offsetWidth;b.classList.add(\"arrived\");}})()"
 
     private static let topScript = """
     (function(){var last=null;function check(){var top=window.scrollY<=0;if(top!==last){last=top;window.webkit.messageHandlers.app.postMessage({type:"atTop",id:top?"1":"0"});}}window.addEventListener("scroll",check,{passive:true});check();})();

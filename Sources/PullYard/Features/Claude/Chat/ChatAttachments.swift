@@ -175,17 +175,16 @@ struct ChatThumb: View {
                     if failed {
                         Image(systemName: "photo").foregroundStyle(Color.syDim)
                     } else {
-                        ProgressView().controlSize(.small)
+                        PYLoader(size: 12)
                     }
                 }
             }
             .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.m, style: .continuous).strokeBorder(hover ? Color.syLineStrong : Color.syLine))
-            .shadow(color: .black.opacity(hover ? 0.12 : 0), radius: 6, y: 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .animation(Motion.quick, value: hover)
         .help("Open preview")
@@ -408,7 +407,7 @@ struct ChatFileChip: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help(url.path)
             .accessibilityLabel("Open \(url.lastPathComponent)")
             if let onRemove {
@@ -418,7 +417,7 @@ struct ChatFileChip: View {
                         .foregroundStyle(hover ? Color.syMuted : Color.syDim)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .help("Remove file")
                 .accessibilityLabel("Remove \(url.lastPathComponent)")
             }
