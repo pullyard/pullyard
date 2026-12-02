@@ -189,11 +189,28 @@ final class AppModel {
     var section: SidebarSection? = AppModel.storedSection {
         didSet {
             guard section != oldValue, let section else { return }
+            if section == .prs(.mine), groupsMinePRsByProject {
+                let previous = lastListSection
+                self.section = .myPRsByRepo
+                lastListSection = oldValue == .myPRsByRepo ? previous : oldValue.flatMap { $0.isFullWidth ? nil : $0 } ?? previous
+                return
+            }
+            if section == .myPRsByRepo { groupsMinePRsByProject = true }
             if let oldValue, !oldValue.isFullWidth { lastListSection = oldValue }
             if !Demo.isOn { UserDefaults.standard.set(section.storageKey, forKey: NavigationMemory.sectionKey) }
         }
     }
     @ObservationIgnored private var lastListSection: SidebarSection?
+    @ObservationIgnored private var groupsMinePRsByProject = UserDefaults.standard.bool(forKey: "list.groupByProject.mine") {
+        didSet {
+            if groupsMinePRsByProject != oldValue, !Demo.isOn { UserDefaults.standard.set(groupsMinePRsByProject, forKey: "list.groupByProject.mine") }
+        }
+    }
+
+    func setGroupsMinePRsByProject(_ on: Bool) {
+        groupsMinePRsByProject = on
+        section = on ? .myPRsByRepo : .prs(.mine)
+    }
     private(set) var detailSection: SidebarSection?
     var detailRoot: Route? {
         didSet {

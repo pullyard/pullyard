@@ -157,7 +157,7 @@ struct ForgeListView: View {
                 if canGroup {
                     Menu {
                         Toggle("Group by project", isOn: Binding(get: { kind.grouped }, set: { on in
-                            app.section = on ? .myPRsByRepo : .prs(.mine)
+                            app.setGroupsMinePRsByProject(on)
                         }))
                     } label: {
                         PYPillMenuLabel(icon: "square.stack", title: kind.grouped ? "Grouped" : "List")

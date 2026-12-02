@@ -460,7 +460,7 @@ struct SearchListView: View {
                     if canGroupByProject {
                         Divider()
                         Toggle("Group by project", isOn: Binding(get: { grouped }, set: { on in
-                            app.section = on ? .myPRsByRepo : .prs(.mine)
+                            app.setGroupsMinePRsByProject(on)
                         }))
                     }
                 } label: {
