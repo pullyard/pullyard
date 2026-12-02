@@ -49,7 +49,7 @@ struct DictationLevels: View {
                 ForEach(Array(levels.enumerated()), id: \.offset) { index, value in
                     let age = Double(index) / Double(count)
                     Capsule()
-                        .fill(LinearGradient(colors: [.syViolet, .sySky, .syCoral], startPoint: .bottom, endPoint: .top))
+                        .fill(Color.syAccent)
                         .frame(width: width, height: max(3, geo.size.height * (active ? value : 0.06)))
                         .opacity(active ? 0.35 + 0.65 * age : 0.4)
                 }

@@ -51,6 +51,14 @@ struct ClaudeProjectsColumn: View {
 
     private var ws: ClaudeWorkspace { app.claude }
 
+    private var agentsSubtitle: String {
+        let attention = ws.attentionCount
+        if attention > 0 { return "\(attention) waiting for you" }
+        let running = ws.tabs.filter(\.running).count
+        if running > 0 { return "\(running) running" }
+        return ws.tabs.isEmpty ? "" : plural(ws.tabs.count, "open session", "open sessions")
+    }
+
     private struct NavTarget {
         let key: String
         let open: () -> Void
@@ -199,10 +207,11 @@ struct ClaudeProjectsColumn: View {
             return shortcut(key) ? .handled : .ignored
         }
         .surface(.list)
-        .overlay { if ws.loadingProjects && ws.projects.isEmpty { PullYardLoader(size: 44) } }
+        .overlay { if ws.loadingProjects && ws.projects.isEmpty { SkeletonRows(avatar: false) } }
         .liveRefresh(updated: ws.projectsUpdated, refreshing: ws.loadingProjects) { await ws.reloadProjects() }
         .toolbarSearch(text: $query, prompt: "Search sessions")
         .navigationTitle("Agents")
+        .navigationSubtitle(agentsSubtitle)
         .panelToolbar {
             ToolbarItemGroup {
                 if FixTour.isAvailable {
@@ -253,7 +262,7 @@ struct ClaudeProjectsColumn: View {
                     AgentAccountSwitcher(info: nil) { pickerFor = $0 }.padding(.horizontal, 4)
                 }
             case .notInstalled:
-                Label("claude CLI not found — see the right side", systemImage: "exclamationmark.triangle")
+                Label("Claude Code isn’t installed. See the right side.", systemImage: "exclamationmark.triangle")
                     .font(.syCallout)
                     .foregroundStyle(Color.syAmber)
                     .padding(8)
@@ -417,7 +426,7 @@ struct ClaudeProjectsColumn: View {
             }
         }
         if ws.projects.isEmpty, !ws.loadingProjects {
-            Text("No agent sessions yet").font(.syBody).foregroundStyle(Color.syMuted).padding(12)
+            Text("No sessions yet. Press ⌘N to start one in a project.").font(.syBody).foregroundStyle(Color.syMuted).padding(12)
         } else {
             Button(showArchived ? "Hide archived sessions" : "Show archived sessions") { withAnimation(Motion.smooth) { showArchived.toggle() } }
                 .buttonStyle(.link)
@@ -433,10 +442,12 @@ struct ClaudeProjectsColumn: View {
         let ws: ClaudeWorkspace
 
         var body: some View {
-            Text(ws.totalMemory > 0 ? ProcessMemory.format(ws.totalMemory) : "0 MB")
-                .font(.syCaption2.monospacedDigit())
-                .foregroundStyle(Color.syDim)
-                .help("Memory used by running Claude processes")
+            if ws.totalMemory > 0 {
+                Text(ProcessMemory.format(ws.totalMemory))
+                    .font(.syCaption2.monospacedDigit())
+                    .foregroundStyle(Color.syDim)
+                    .help("Memory used by running agent sessions")
+            }
             if ws.awakeCount > 0 {
                 Button { ws.sleepAll() } label: { Image(systemName: "moon.zzz") }
                     .buttonStyle(.borderless)
@@ -481,24 +492,24 @@ struct ClaudeProjectsColumn: View {
             ForEach(AgentGrouping.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.menu)
-        Button("Collapse all") { withAnimation(Motion.smooth) { expanded = [] } }
-        Button("Expand all") { withAnimation(Motion.smooth) { expanded = Set(groups.map(\.id)) } }
+        Button("Collapse All") { withAnimation(Motion.smooth) { expanded = [] } }
+        Button("Expand All") { withAnimation(Motion.smooth) { expanded = Set(groups.map(\.id)) } }
     }
 
     @ViewBuilder
     private func projectMenu(_ project: ClaudeProject) -> some View {
-        Button("New session") { ws.newSession(folder: project.path, profileID: ws.accountFilter) }
+        Button("New Session") { ws.newSession(folder: project.path, profileID: ws.accountFilter) }
             .disabled(!project.exists)
-        Button("Save as environment…") { envDraft = AgentEnvironmentDraft(name: project.name, folders: [project.path]) }
+        Button("Save as Environment…") { envDraft = AgentEnvironmentDraft(name: project.name, folders: [project.path]) }
             .disabled(!project.exists)
         if ClaudeProfiles.shared.hasSeveral {
-            Menu("New session as") {
+            Menu("New Session as") {
                 ForEach(ClaudeProfiles.shared.visible) { p in
                     Button(p.label) { ws.newSession(folder: project.path, profileID: p.id) }
                 }
             }
             .disabled(!project.exists)
-            Menu("Move to account") {
+            Menu("Move to Account") {
                 ForEach(ClaudeProfiles.shared.visible) { p in
                     let movable = ws.sessionsToMove(project, to: p).count
                     Button(movable == 0 ? p.label : "\(p.label) (\(movable))") { ws.moveProject(project, to: p) }
@@ -508,9 +519,9 @@ struct ClaudeProjectsColumn: View {
         }
         Divider()
         let order = prefs.ordered(accountScoped).map(\.id)
-        Button("Move up") { withAnimation(Motion.smooth) { prefs.move(project.id, by: -1, in: accountScoped) } }
+        Button("Move Up") { withAnimation(Motion.smooth) { prefs.move(project.id, by: -1, in: accountScoped) } }
             .disabled(order.first == project.id)
-        Button("Move down") { withAnimation(Motion.smooth) { prefs.move(project.id, by: 1, in: accountScoped) } }
+        Button("Move Down") { withAnimation(Motion.smooth) { prefs.move(project.id, by: 1, in: accountScoped) } }
             .disabled(order.last == project.id)
         Button("Sort A to Z") { withAnimation(Motion.smooth) { prefs.sortAlphabetically(accountScoped) } }
         Divider()
@@ -518,14 +529,14 @@ struct ClaudeProjectsColumn: View {
         Divider()
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.path)]) }
             .disabled(!project.exists)
-        Button("Copy path") { copyToPasteboard(project.path) }
+        Button("Copy Path") { copyToPasteboard(project.path) }
         Divider()
         let live = project.sessions.filter { !prefs.isArchived($0) }
-        Button("Archive all (\(live.count))") {
+        Button("Archive All (\(live.count))") {
             withAnimation(Motion.smooth) { for s in live { prefs.setArchived(s.id, true) } }
         }
         .disabled(live.isEmpty)
-        Button("Delete all sessions (\(project.sessions.count))", role: .destructive) { ws.trashAll(project.sessions, in: project.name) }
+        Button("Delete All Sessions (\(project.sessions.count))", role: .destructive) { ws.trashAll(project.sessions, in: project.name) }
     }
 
     private func sessionRow(_ s: ClaudeSessionInfo, children: Int = 0, depth: Int = 0, last: Bool = false, indent: CGFloat = 0) -> some View {
@@ -564,8 +575,8 @@ struct ClaudeProjectsColumn: View {
     private func sessionMenu(_ s: ClaudeSessionInfo, children: Int) -> some View {
         Menu("Open in") {
             Button("Chat") { ws.resume(s, kind: .chat) }
-            Button("Terminal tab") { ws.resume(s, kind: .terminal) }
-            Button("Terminal app") {
+            Button("Terminal Tab") { ws.resume(s, kind: .terminal) }
+            Button("Terminal App") {
                 try? ClaudeLauncher.launch(prompt: "", folder: s.cwd, target: .terminal, mode: .standard, sessionName: prefs.title(s), resumeId: s.id, configDir: ClaudeProfiles.shared.profile(id: s.profileID)?.configDir)
             }
             if let local = s.desktopId, DesktopSessionIndex.isInstalled {
@@ -592,15 +603,15 @@ struct ClaudeProjectsColumn: View {
         }
         if s.parentId != nil {
             Divider()
-            Button(prefs.isDetached(s.id) ? "Nest under parent" : "Detach to top level") {
+            Button(prefs.isDetached(s.id) ? "Nest Under Parent" : "Detach to Top Level") {
                 withAnimation(Motion.smooth) { prefs.setDetached(s.id, !prefs.isDetached(s.id)) }
             }
         }
         Divider()
-        Button("Copy session ID") { copyToPasteboard(s.id) }
-        Button("Copy resume command") { copyToPasteboard("cd \(ClaudeLauncher.shellQuote(s.cwd)) && claude --resume \(s.id)") }
-        Button("Reveal transcript in Finder") { NSWorkspace.shared.activateFileViewerSelecting([s.file]) }
-        if let pr = s.prURL { Button("Open PR") { if let r = GitHubURL.parse(pr) { app.section = .prs(.mine); app.open(r) } } }
+        Button("Copy Session ID") { copyToPasteboard(s.id) }
+        Button("Copy Resume Command") { copyToPasteboard("cd \(ClaudeLauncher.shellQuote(s.cwd)) && claude --resume \(s.id)") }
+        Button("Reveal Transcript in Finder") { NSWorkspace.shared.activateFileViewerSelecting([s.file]) }
+        if let pr = s.prURL { Button("Open Pull Request") { if let r = GitHubURL.parse(pr) { app.section = .prs(.mine); app.open(r) } } }
         Divider()
         Button(prefs.isArchived(s) ? "Unarchive" : "Archive") { withAnimation(Motion.smooth) { prefs.setArchived(s.id, !prefs.isArchived(s)) } }
             .keyboardShortcut("a", modifiers: [])
@@ -645,24 +656,24 @@ struct AgentTabMenu: View {
         Button(prefs.isPinned(tab.sessionId) ? "Unpin" : "Pin") { withAnimation(Motion.smooth) { prefs.togglePin(tab.sessionId) } }
             .disabled(tab.sessionId.isEmpty)
         Button("Rename") { AgentTabMenu.rename(tab, ws: ws) }
-        Button("Mark as unread") { ws.markUnread(tab) }
+        Button("Mark as Unread") { ws.markUnread(tab) }
             .disabled(tab.sessionId.isEmpty)
         if let s = ws.sessionsByID[tab.sessionId] {
             Button("Fork") { ws.resume(s, fork: true) }
         }
         Divider()
         if tab.running {
-            Button("Free memory (sleep)") { tab.sleepNow() }
+            Button("Free Memory (Sleep)") { tab.sleepNow() }
                 .disabled(tab.state == .working || tab.state == .waiting)
         } else {
-            Button("Wake up") { ws.restart(tab) }
+            Button("Wake Up") { ws.restart(tab) }
         }
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tab.folder)]) }
-        Button("Copy session ID") { copyToPasteboard(tab.sessionId) }
+        Button("Copy Session ID") { copyToPasteboard(tab.sessionId) }
             .disabled(tab.sessionId.isEmpty)
         Divider()
         Button("Close") { ws.requestClose(tab) }
-        Button("Close other tabs") {
+        Button("Close Other Tabs") {
             for other in ws.tabs where other.id != tab.id && !AgentSessionPrefs.shared.isPinned(other.sessionId) { ws.requestClose(other) }
         }
         .disabled(ws.tabs.count < 2)
@@ -685,7 +696,7 @@ struct AgentAccountGroupHeader: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
-                .font(.syCaption2.weight(.bold))
+                .font(.syCaption2.weight(.semibold))
                 .foregroundStyle(Color.syDim)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
                 .frame(width: 10)
@@ -914,7 +925,7 @@ struct AgentProjectPicker: View {
         .onTapGesture(count: 2) { start(env) }
         .simultaneousGesture(TapGesture().onEnded { selection = key })
         .contextMenu {
-            Button("Start session") { start(env) }
+            Button("Start Session") { start(env) }
             Button("Edit…") { envDraft = AgentEnvironmentDraft(editing: env) }
             Divider()
             Button("Delete", role: .destructive) { AgentEnvironments.shared.remove(env.id) }
@@ -936,13 +947,7 @@ struct AgentProjectPicker: View {
 
     private func row(_ p: ClaudeProject) -> some View {
         let selected = selection == p.path
-        let tint = ProjectPalette.color(for: p.path)
         return HStack(spacing: 10) {
-            Image(systemName: "folder.fill")
-                .font(.syIcon(11))
-                .foregroundStyle(tint)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).fill(tint.opacity(0.14)))
             VStack(alignment: .leading, spacing: 1) {
                 Text(p.name).font(.syCallout.weight(.semibold)).foregroundStyle(Color.syText).lineLimit(1)
                 Text(p.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
@@ -986,20 +991,16 @@ struct ProjectHeader: View {
     @State private var hover = false
 
     var body: some View {
-        let tint = project.exists ? ProjectPalette.color(for: project.path) : Color.syDim
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
-                .font(.syCaption2.weight(.bold))
+                .font(.syCaption2.weight(.semibold))
                 .foregroundStyle(Color.syDim)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
                 .frame(width: 10)
-            Image(systemName: expanded ? "folder.fill" : "folder")
-                .font(.syCallout)
-                .foregroundStyle(tint)
-                .frame(width: 16)
+            if Theme.isFleet { RepoSwatch(repo: project.name) }
             Text(project.name)
-                .font(.syBody.weight(.semibold))
-                .foregroundStyle(project.exists ? Color.syText : Color.syMuted)
+                .font(.sySubheadline.weight(.semibold))
+                .foregroundStyle(!project.exists ? Color.syDim : Theme.isFleet ? RepoHue.color(for: project.name) : Color.syMuted)
                 .lineLimit(1)
             Text(verbatim: "\(project.sessions.count)")
                 .font(.syCaption2.monospacedDigit())
@@ -1120,22 +1121,15 @@ struct SessionRow: View {
                     .padding(.horizontal, 3)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .help(collapsed ? "Show nested sessions" : "Hide nested sessions")
                 .accessibilityLabel(collapsed ? "Show nested sessions" : "Hide nested sessions")
             }
             Spacer(minLength: 6)
-            if let worktree = session.worktreeName {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.syCaption2)
-                    .foregroundStyle(Color.syDim)
-                    .help("Worktree " + worktree)
-                    .accessibilityLabel("Worktree " + worktree)
-            }
             if let n = session.prNumber {
                 Text(verbatim: "#\(n)")
-                    .font(.syCaption2.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(Color.syViolet)
+                    .font(.syCaption2.monospaced())
+                    .foregroundStyle(Color.syDim)
                     .accessibilityLabel("Pull request \(n)")
             }
             if showAccount, let profile = ClaudeProfiles.shared.profile(id: session.profileID) {
@@ -1183,11 +1177,7 @@ struct OpenTabRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if tab.unread && tab.state != .working && tab.state != .waiting {
-                SessionIndicatorDot(indicator: .done)
-            } else {
-                SessionStateGlyph(state: tab.state).frame(width: 14, height: 14)
-            }
+            AgentTabGlyph(state: tab.state, unread: tab.unread)
             Text(tab.title)
                 .font(.syBody)
                 .fontWeight(selected ? .semibold : .regular)
@@ -1197,11 +1187,20 @@ struct OpenTabRow: View {
             if pinned {
                 Image(systemName: "pin.fill").font(.syCaption2).foregroundStyle(Color.syDim)
             }
-            Text(tab.projectName)
-                .font(.syCaption)
-                .foregroundStyle(Color.syDim)
-                .lineLimit(1)
-                .frame(maxWidth: 110, alignment: .trailing)
+            if let live = liveTool {
+                DwellText(text: live)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 130, alignment: .trailing)
+            } else {
+                Text(tab.projectName)
+                    .font(.syCaption)
+                    .foregroundStyle(Theme.isFleet ? RepoHue.color(for: tab.projectName) : Color.syDim)
+                    .lineLimit(1)
+                    .frame(maxWidth: 110, alignment: .trailing)
+            }
         }
         .padding(.vertical, 5)
         .padding(.leading, 2)
@@ -1210,6 +1209,23 @@ struct OpenTabRow: View {
     }
 
     /// The session's state and what the agent is doing right now (or did last).
+    private var liveTool: String? {
+        guard tab.state == .working, let chat = tab.chat,
+              let last = chat.items.last(where: { if case .tool = $0 { return true }; return false }),
+              case .tool(let call) = last, call.status == .running else { return nil }
+        let file = { (key: String) in ((call.input[key] as? String ?? "") as NSString).lastPathComponent }
+        switch call.name {
+        case "Read": return "Reading " + file("file_path")
+        case "Edit", "MultiEdit", "Write": return "Editing " + file("file_path")
+        case "NotebookEdit": return "Editing " + file("notebook_path")
+        case "Grep", "Glob": return "Searching"
+        case "WebFetch", "WebSearch": return "Browsing"
+        case "Task", "Agent": return "Delegating"
+        case "Bash": return (call.input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Running a command"
+        default: return ToolGrouping.title(call, folder: tab.folder)
+        }
+    }
+
     private var activityTip: String {
         var lines = [tab.title, tab.state.title]
         if let chat = tab.chat, let last = chat.items.last(where: { if case .tool = $0 { return true }; return false }),
@@ -1287,6 +1303,13 @@ struct ClaudeWorkspaceView: View {
     private static let inspectorMin: Double = 280
     private static let inspectorDefault: Double = 380
 
+    static func breadcrumb(_ folder: String) -> String {
+        let root = ProjectRoot.of(folder)
+        let project = (root as NSString).lastPathComponent
+        let leaf = (folder as NSString).lastPathComponent
+        return root == folder || leaf == project ? project : "\(project) › \(leaf)"
+    }
+
     var body: some View {
         let ws = app.claude
         let account = ClaudeAccountStore.shared
@@ -1314,7 +1337,7 @@ struct ClaudeWorkspaceView: View {
                                         if !tab.running {
                                             VStack(spacing: 10) {
                                                 if tab.terminalSleeping {
-                                                    Label("Session is sleeping — memory freed", systemImage: "moon.zzz").foregroundStyle(Color.syMuted)
+                                                    Label("Sleeping to save memory", systemImage: "moon.zzz").foregroundStyle(Color.syMuted)
                                                 } else {
                                                     Text("Session ended" + (tab.exitCode.map { " (\($0))" } ?? "")).foregroundStyle(Color.syMuted)
                                                 }
@@ -1328,7 +1351,7 @@ struct ClaudeWorkspaceView: View {
                                             .transition(.pop)
                                         }
                                     }
-                                    .animation(Motion.spring, value: tab.running)
+                                    .animation(Motion.smooth, value: tab.running)
                                 }
                             }
                             .id(tab.id)
@@ -1376,7 +1399,7 @@ struct ClaudeWorkspaceView: View {
             }
         }
         .navigationTitle(ws.selectedTab?.title ?? "Agents")
-        .navigationSubtitle(ws.selectedTab?.folder.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~") ?? "")
+        .navigationSubtitle(ws.selectedTab.map { Self.breadcrumb($0.folder) } ?? "")
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if ws.selectedTab != nil {
@@ -1412,7 +1435,7 @@ struct ClaudeEmptyState: View {
                 }
                 .padding(.bottom, 10)
                 Text("Agents on deck")
-                    .font(.system(size: TextZoom.shared.size(26), weight: .semibold, design: .serif))
+                    .font(.sy(size: 26, weight: .semibold))
                     .foregroundStyle(Color.syText)
                 Text("Runs Claude Code, installed on this Mac. Start a new session in a project or resume one from the history on the left.")
                     .foregroundStyle(Color.syMuted)
@@ -1467,7 +1490,6 @@ private struct AgentProjectCard: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.syRaised))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(hovering ? Color.syCoral.opacity(0.45) : Color.syLine))
-            .shadow(color: .black.opacity(hovering ? 0.07 : 0.03), radius: hovering ? 10 : 4, y: 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
@@ -1603,25 +1625,25 @@ struct ClaudeControlBar: View {
                 Image(systemName: "bubble.left.and.text.bubble.right").accessibilityLabel("Chat").tag(ClaudeTabKind.chat)
                 Image(systemName: "terminal").accessibilityLabel("Terminal").tag(ClaudeTabKind.terminal)
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(Color.sySlateFill)
             .labelsHidden()
             .fixedSize()
             .disabled(tab.sessionId.isEmpty)
             .help("Chat or terminal (same session)")
             .accessibilityLabel("Chat or terminal")
             Menu {
-                Button("Restart with new settings") {
+                Button("Restart with New Settings") {
                     if tab.kind == .chat { tab.chat?.stop() } else if tab.running { tab.terminal.terminate() }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ws.restart(tab) }
                 }
-                Button("Free memory now") { tab.sleepNow() }
+                Button("Free Memory Now") { tab.sleepNow() }
                     .disabled(!tab.running || tab.state == .working || tab.state == .waiting)
-                Menu("Sleep after idle") {
+                Menu("Sleep After Idle") {
                     ForEach([0, 5, 15, 30, 60], id: \.self) { m in
                         Button { ws.idleMinutes = m } label: { checkLabel(m == 0 ? "Never" : "\(m) min", ws.idleMinutes == m) }
                     }
                 }
-                Menu("Open new sessions as") {
+                Menu("Open New Sessions as") {
                     Button { ws.preferredKind = .chat } label: { checkLabel("Chat", ws.preferredKind == .chat) }
                     Button { ws.preferredKind = .terminal } label: { checkLabel("Terminal", ws.preferredKind == .terminal) }
                 }
@@ -1633,12 +1655,12 @@ struct ClaudeControlBar: View {
                     Button("Open in Claude Desktop") { DesktopSessionIndex.open(localID: local) }
                 }
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tab.folder)]) }
-                Button("Copy session ID") { copyToPasteboard(tab.sessionId) }
+                Button("Copy Session ID") { copyToPasteboard(tab.sessionId) }
                 if let chat = tab.chat {
                     Divider()
-                    Button("Copy conversation as Markdown") { copyToPasteboard(chat.markdownTranscript(title: tab.title)) }
+                    Button("Copy Conversation as Markdown") { copyToPasteboard(chat.markdownTranscript(title: tab.title)) }
                         .disabled(chat.items.isEmpty)
-                    Button("Export conversation…") { ws.exportTranscript(tab) }
+                    Button("Export Conversation…") { ws.exportTranscript(tab) }
                         .disabled(chat.items.isEmpty)
                 }
             } label: {
@@ -1829,8 +1851,6 @@ struct ChangesPanel: View {
                         Image(systemName: "arrow.up.circle.fill").foregroundStyle(Color.syCoral)
                         Text(plural(git.unpushed.count, "unpushed commit", "unpushed commits"))
                             .font(.sy(size: 10, weight: .semibold))
-                            .textCase(.uppercase)
-                            .tracking(0.5)
                             .foregroundStyle(Color.syCoralInk)
                     }
                     ForEach(git.unpushed.prefix(6)) { c in
@@ -1976,7 +1996,7 @@ struct BranchPRPanel: View {
             } else if repo == nil {
                 VStack(spacing: 8) {
                     Image(systemName: "link.badge.plus").font(.syTitle2).foregroundStyle(Color.syDim)
-                    Text("Folder isn't linked to a remote repository").foregroundStyle(Color.syMuted)
+                    Text("Folder isn’t linked to a remote repository").foregroundStyle(Color.syMuted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if app.api == nil {
@@ -1985,7 +2005,7 @@ struct BranchPRPanel: View {
                     Text("Switch to a GitHub account to see pull requests for \(repo?.full ?? "this repository")")
                         .foregroundStyle(Color.syMuted)
                         .multilineTextAlignment(.center)
-                    if let remote = tab.git.remote { Button("Open in Browser") { openInBrowser(remote.webURL + "/pulls") }.controlSize(.small) }
+                    if let remote = tab.git.remote { Button("Open in browser") { openInBrowser(remote.webURL + "/pulls") }.controlSize(.small) }
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2008,17 +2028,17 @@ struct BranchPRPanel: View {
                     Text(branchError).font(.syCaption).foregroundStyle(Color.syRed)
                 } else if branchPRs.isEmpty && linked == nil && !branchLoading {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("No PR for branch \(tab.git.branch ?? "?")")
+                        Text(tab.git.branch.map { "No pull request for \($0) yet" } ?? "No pull request for this branch yet")
                             .font(.syCallout).foregroundStyle(Color.syMuted)
                         if let repo, let b = tab.git.branch, b != "HEAD" {
                             HStack(spacing: 8) {
-                                Button("Open PR with Agent") {
+                                Button("Open a pull request with the agent") {
                                     app.claude.send(AgentShip.openPRPrompt(branch: b, defaultBranch: nil, hasChanges: !tab.git.changes.isEmpty, ahead: tab.git.ahead, remote: tab.git.remote), to: tab)
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(.syAgentFill)
                                 .disabled(tab.busy)
-                                Button("Create in Browser") { openInBrowser("https://github.com/\(repo.full)/pull/new/\(b)") }
+                                Button("Create in browser") { openInBrowser("https://github.com/\(repo.full)/pull/new/\(b)") }
                             }
                             .controlSize(.small)
                         }
@@ -2040,7 +2060,7 @@ struct BranchPRPanel: View {
                 Picker("", selection: $scope) {
                     ForEach(PRListScope.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 .labelsHidden()
                 .listRowSeparator(.hidden)
                 if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
@@ -2086,10 +2106,10 @@ struct BranchPRPanel: View {
         .contentShape(Rectangle())
         .onTapGesture { selected = item.ref }
         .contextMenu {
-            Button("Open in PR section") { app.section = .prs(.mine); app.open(item.route) }
-            Button("Open in browser") { openInBrowser(item.url) }
-            Button("Copy link") { copyToPasteboard(item.url) }
-            Button("Copy short link") { app.copyShortLink(item.ref) }
+            Button("Show in Pull Requests") { app.section = .prs(.mine); app.open(item.route) }
+            Button("Open in Browser") { openInBrowser(item.url) }
+            Button("Copy Link") { copyToPasteboard(item.url) }
+            Button("Copy Short Link") { app.copyShortLink(item.ref) }
         }
     }
 
@@ -2180,7 +2200,7 @@ struct ForgeBranchPanel: View {
                             .buttonStyle(.borderedProminent)
                             .tint(.syAgentFill)
                             .disabled(tab.busy)
-                            Button("Create in Browser") { openInBrowser(remote.newRequestURL(branch: b, kind: kind)) }
+                            Button("Create in browser") { openInBrowser(remote.newRequestURL(branch: b, kind: kind)) }
                         }
                         .controlSize(.small)
                     }
@@ -2224,8 +2244,8 @@ struct ForgeBranchPanel: View {
                     .contentShape(Rectangle())
                     .onTapGesture { openInBrowser(item.url) }
                     .contextMenu {
-                        Button("Open in browser") { openInBrowser(item.url) }
-                        Button("Copy link") { copyToPasteboard(item.url) }
+                        Button("Open in Browser") { openInBrowser(item.url) }
+                        Button("Copy Link") { copyToPasteboard(item.url) }
                     }
                 }
             } header: {
@@ -2302,7 +2322,7 @@ struct InspectorPRDetail: View {
                 PYScrollView { content(pr).padding(12) }
                     .liveRefresh(updated: model?.lastUpdated, refreshing: model?.loading ?? false, footer: false, button: false) { await model?.load(full: true) }
             } else if let e = model?.error {
-                ErrorStateView(message: e) { Task { await model?.load() } }
+                ErrorStateView(title: "Couldn’t open #\(ref.number)", message: e) { Task { await model?.load() } }
             } else {
                 LoadingView()
             }
@@ -2317,7 +2337,7 @@ struct InspectorPRDetail: View {
         .onLiveTick { await model?.load(live: true) }
         .onChange(of: app.refreshTick) { Task { await model?.load(full: true) } }
         .onChange(of: tab.busy) { _, busy in if !busy { Task { await model?.load(live: true) } } }
-        .alert("Error", isPresented: Binding(get: { model?.actionError != nil }, set: { if !$0 { model?.actionError = nil } })) {
+        .alert(model?.actionErrorTitle ?? "Couldn’t finish that", isPresented: Binding(get: { model?.actionError != nil }, set: { if !$0 { model?.actionError = nil } })) {
             Button("OK") {}
         } message: {
             Text(model?.actionError ?? "")
@@ -2383,7 +2403,7 @@ struct InspectorPRDetail: View {
                     Button {
                         app.claude.send("Review PR #\(pr.number) (\(pr.url)) and briefly summarize what it does and any problems.", to: tab)
                     } label: {
-                        Label("Ask Claude to review this PR", systemImage: "text.magnifyingglass")
+                        Label("Ask the agent to review this pull request", systemImage: "text.magnifyingglass")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .tint(.syAgentFill)
@@ -2415,7 +2435,7 @@ struct InspectorPRDetail: View {
                     if let m = model, m.filesLoaded {
                         ForEach(m.files) { f in
                             HStack(spacing: 6) {
-                                Text(f.statusLetter).font(.syCaption2.weight(.bold).monospaced()).foregroundStyle(Color.syMuted)
+                                Text(f.statusLetter).font(.syCaption2.weight(.semibold).monospaced()).foregroundStyle(Color.syMuted)
                                 Text(f.id).font(.syCaption.monospaced()).lineLimit(1).truncationMode(.head)
                                 Spacer()
                                 DiffStat(additions: f.additions, deletions: f.deletions)
@@ -2467,7 +2487,7 @@ struct AgentBranchMenu: View {
             Button { open.toggle() } label: {
                 label(branch: branch, git: git)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .fixedSize()
             .onScrollSafeHover { hover = $0 }
             .help(helpText(branch: branch, git: git))
@@ -2520,9 +2540,8 @@ struct AgentBranchMenu: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let shown = q.isEmpty ? others : others.filter { $0.lowercased().contains(q) }
         return VStack(alignment: .leading, spacing: 2) {
-            Text("BRANCH")
-                .font(.syCaption2.weight(.semibold))
-                .tracking(0.6)
+            Text("Branch")
+                .font(.sySubheadline.weight(.medium))
                 .foregroundStyle(Color.syDim)
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
@@ -2531,9 +2550,8 @@ struct AgentBranchMenu: View {
             if worktrees.count > 1 {
                 Divider().padding(.vertical, 4)
                 HStack {
-                    Text("WORKTREE")
-                        .font(.syCaption2.weight(.semibold))
-                        .tracking(0.6)
+                    Text("Worktree")
+                        .font(.sySubheadline.weight(.medium))
                         .foregroundStyle(Color.syDim)
                     Spacer()
                     Text(working ? "agent is working" : "the agent works where you pick").font(.syCaption2).foregroundStyle(Color.syDim)
@@ -2559,9 +2577,8 @@ struct AgentBranchMenu: View {
             if others.count > 0 {
                 Divider().padding(.vertical, 4)
                 HStack {
-                    Text("SWITCH BRANCH")
-                        .font(.syCaption2.weight(.semibold))
-                        .tracking(0.6)
+                    Text("Switch branch")
+                        .font(.sySubheadline.weight(.medium))
                         .foregroundStyle(Color.syDim)
                     Spacer()
                     if working { Text("agent is working").font(.syCaption2).foregroundStyle(Color.syDim) }
@@ -2638,7 +2655,7 @@ struct AgentBranchMenu: View {
         Task {
             if let error = await tab.git.switchBranch(branch, create: create) {
                 let alert = NSAlert()
-                alert.messageText = "Couldn't switch to \(branch)"
+                alert.messageText = "Couldn’t switch to \(branch)"
                 alert.informativeText = error
                 alert.runModal()
             }
@@ -2691,7 +2708,7 @@ private struct BranchPanelRow: View {
                 }
                 Spacer(minLength: 6)
                 if current {
-                    Image(systemName: "checkmark").font(.syCaption.weight(.bold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
+                    Image(systemName: "checkmark").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
                 }
             }
             .padding(.horizontal, 8)
@@ -2700,7 +2717,7 @@ private struct BranchPanelRow: View {
             .contentShape(Rectangle())
             .opacity(disabled ? 0.45 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .disabled(disabled)
         .allowsHitTesting(!current)
         .onScrollSafeHover { hover = $0 }
@@ -2773,7 +2790,7 @@ private struct ClaudeTabChip: View {
             } else {
                 Text(tab.projectName).font(.syCaption).foregroundStyle(Color.syDim).lineLimit(1)
             }
-            Button { ws.requestClose(tab) } label: { Image(systemName: "xmark").font(.syCaption2.weight(.bold)).frame(width: 16, height: 16).contentShape(Rectangle()) }
+            Button { ws.requestClose(tab) } label: { Image(systemName: "xmark").font(.syCaption2.weight(.semibold)).frame(width: 16, height: 16).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.syMuted)
                 .opacity(selected || hovering ? 1 : 0)
@@ -2823,7 +2840,7 @@ struct InspectorEmptyState: View {
                 .background(Circle().fill(Color.syAgentAccent.opacity(0.1)))
                 .overlay(Circle().strokeBorder(Color.syAgentAccent.opacity(0.2)))
             Text(title)
-                .font(.system(size: TextZoom.shared.size(15), weight: .semibold, design: .serif))
+                .font(.sy(size: 15, weight: .semibold))
                 .foregroundStyle(Color.syText)
             Text(message)
                 .font(.syCaption)
@@ -2875,11 +2892,11 @@ struct AgentAccountFilter: View {
                 filterButton(title: AgentAccountFilter.name(p), id: p.id, tint: AgentAccountChip.color(for: p.id), selected: ws.accountFilter == p.id)
                     .simultaneousGesture(TapGesture(count: 2).onEnded { onOpenProject(p) })
                     .contextMenu {
-                        Button("Open project as \(p.label)…") { onOpenProject(p) }
+                        Button("Open Project as \(p.label)…") { onOpenProject(p) }
                         Button("Rename “\(p.label)”…") { AgentRename.account(p) }
                         if p.id != ClaudeProfiles.shared.activeID {
                             Divider()
-                            Button("Make default for new sessions") { app.switchClaudeProfile(to: p.id) }
+                            Button("Make Default for New Sessions") { app.switchClaudeProfile(to: p.id) }
                         }
                     }
             }
@@ -2910,7 +2927,7 @@ struct AgentAccountFilter: View {
             .overlay(Capsule().strokeBorder(selected ? Color.syLineStrong : Color.syLine))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .help(id == nil ? "Sessions from all accounts" : "Only sessions from \(title). Double-click to open a project as \(title).")
     }
 }

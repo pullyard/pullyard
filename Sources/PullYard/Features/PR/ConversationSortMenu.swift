@@ -22,7 +22,7 @@ struct ConversationSortMenu: View {
         let selected = newestFirst == newest
         return Button { newestFirst = newest } label: {
             HStack(spacing: 4) {
-                Image(systemName: icon).font(.syCaption2.weight(.bold))
+                Image(systemName: icon).font(.syCaption2.weight(.semibold))
                 Text(title)
             }
             .font(.syCaption.weight(selected ? .semibold : .regular))
@@ -32,13 +32,13 @@ struct ConversationSortMenu: View {
             .background {
                 if selected {
                     Capsule()
-                        .fill(Color.syAccent.opacity(0.18))
+                        .fill(Color.syAccent.opacity(0.12))
                         .matchedGeometryEffect(id: "sort", in: ns)
                 }
             }
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .accessibilityLabel("\(title) first")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

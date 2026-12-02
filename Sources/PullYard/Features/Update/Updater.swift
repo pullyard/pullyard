@@ -41,17 +41,17 @@ enum UpdateError: LocalizedError {
             return code == 403 || code == 429
                 ? "GitHub rate limit reached. Try again later."
                 : "GitHub responded with error \(code)."
-        case .noReleases: return "No releases found."
+        case .noReleases: return "No releases found"
         case .noAsset: return "The release has no PullYard.dmg file."
-        case .unsigned: return "The release has no signature, so PullYard won't install it. Download it from the release page instead."
-        case .badSignature: return "The update's signature doesn't match. It may have been tampered with, so PullYard didn't install it."
-        case .download(let s): return "Couldn't download the update: \(s)"
-        case .mount(let s): return "Couldn't mount the disk image: \(s)"
-        case .noApp: return "PullYard.app wasn't found in the disk image."
-        case .copy: return "Couldn't copy the new version."
+        case .unsigned: return "The release has no signature, so PullYard won’t install it. Download it from the release page instead."
+        case .badSignature: return "The update’s signature doesn’t match. It may have been tampered with, so PullYard didn’t install it."
+        case .download(let s): return "Couldn’t download the update: \(s)"
+        case .mount(let s): return "Couldn’t mount the disk image: \(s)"
+        case .noApp: return "PullYard.app wasn’t found in the disk image."
+        case .copy: return "Couldn’t copy the new version."
         case .bundleMismatch: return "The app in the disk image has a different bundle identifier."
         case .versionMismatch(let expected, let found): return "Expected version \(expected), found \(found)."
-        case .install(let s): return "Couldn't install the update: \(s)"
+        case .install(let s): return "Couldn’t install the update: \(s)"
         case .cancelled: return "Installation was cancelled. PullYard needs an administrator password to replace itself in this folder."
         }
     }
@@ -235,6 +235,7 @@ final class Updater {
             let bundleID = Bundle.main.bundleIdentifier
             let version = release.version
             stagedApp = try await Task.detached { try Self.stage(dmg: dmg, version: version, bundleID: bundleID) }.value
+            WhatsNew.stash(release)
             state = .readyToRelaunch
         } catch {
             state = .failed(error.localizedDescription)
@@ -587,6 +588,7 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard !installed else { return }
         installed = true
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(SystemNotifications.categories())
     }
 
     func postReady(_ release: Release) {
@@ -607,7 +609,7 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = "PullYard \(version) is available"
-            content.body = "Click to see what's new and update."
+            content.body = "Click to see what’s new and update."
             content.sound = .default
             center.add(UNNotificationRequest(identifier: "update-\(version)", content: content, trigger: nil))
         }
@@ -615,7 +617,12 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let identifier = response.notification.request.identifier
-        let target = ActivityTarget(userInfo: response.notification.request.content.userInfo)
+        var target = ActivityTarget(userInfo: response.notification.request.content.userInfo)
+        switch response.actionIdentifier {
+        case NotifyCategory.merge: target?.intent = .merge
+        case NotifyCategory.fix: target?.intent = .fixChecks
+        default: break
+        }
         Task { @MainActor in
             NSApp.activate(ignoringOtherApps: true)
             if let tab = AgentNotifier.tabID(from: identifier) {
@@ -630,6 +637,17 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+        let info = notification.request.content.userInfo
+        Task { @MainActor in
+            switch NotificationRouter.decide(info) {
+            case .banner:
+                completionHandler([.banner, .sound, .list])
+            case .suppress:
+                completionHandler([.list])
+            case .toast(let text, let action):
+                NotificationRouter.toast(text, action: action)
+                completionHandler([.list])
+            }
+        }
     }
 }

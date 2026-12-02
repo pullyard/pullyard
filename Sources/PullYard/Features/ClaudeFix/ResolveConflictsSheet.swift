@@ -28,7 +28,7 @@ struct ResolveConflictsSheet: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Resolve conflicts with agent").font(.syHeadline).foregroundStyle(Color.syText)
                     HStack(spacing: 6) {
-                        Text("#\(pr.number)").foregroundStyle(Color.syViolet).fontWeight(.semibold)
+                        Text("#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
                         Text(pr.title).foregroundStyle(Color.syMuted).lineLimit(1)
                     }
                     .font(.syCallout)
@@ -37,13 +37,13 @@ struct ResolveConflictsSheet: View {
                 HStack(spacing: 6) {
                     BranchChip(name: pr.baseRefName)
                     Image(systemName: "arrow.left").font(.syCaption).foregroundStyle(Color.syDim)
-                    BranchChip(name: pr.headRefName, color: .syViolet)
+                    BranchChip(name: pr.headRefName)
                 }
             }
             fileList
             Toggle("Push when done", isOn: $push).toggleStyle(.checkbox)
             promptEditor
-            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting)
+            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting, clone: CloneRoot.remote(fromPR: pr.url).map { CloneSource(remote: $0, isGitHub: model.provider.isGitHub) })
             ClaudeWorktreeRow(folder: folder, number: pr.number, target: target, isolate: $isolate, worktreePath: $worktreePath)
             if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
             ClaudeLaunchRow(target: $target, mode: $mode, profileID: Binding(get: { ClaudeProfiles.shared.profile(id: profileID).map { p in ClaudeProfiles.shared.visible.contains(p) ? p.id : ClaudeProfiles.shared.activeID } ?? ClaudeProfiles.shared.activeID }, set: { profileID = $0 }), canLaunch: !launching && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (target == .copy || folder != nil), onLaunch: launch)
@@ -71,7 +71,7 @@ struct ResolveConflictsSheet: View {
             PYScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     if files.isEmpty {
-                        Text(model.conflicts == .checking ? "Checking which files conflict…" : "File list unavailable — Claude will find the conflicts while merging")
+                        Text(model.conflicts == .checking ? "Checking which files conflict…" : "File list unavailable. The agent finds the conflicts while merging.")
                             .font(.syCallout)
                             .foregroundStyle(Color.syDim)
                     }

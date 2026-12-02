@@ -173,6 +173,69 @@ struct PullYardLogoMark: View {
     }
 }
 
+private enum ShipLinePaths {
+    static let hull = LogoPart.make { p in
+        p.move(to: CGPoint(x: 470, y: 566))
+        p.addLine(to: CGPoint(x: 866, y: 566))
+        p.addLine(to: CGPoint(x: 800, y: 728))
+        p.addLine(to: CGPoint(x: 540, y: 728))
+        p.closeSubpath()
+    }
+
+    static let cabin = LogoPart.make { p in
+        p.move(to: CGPoint(x: 584, y: 566))
+        p.addLine(to: CGPoint(x: 584, y: 482))
+        p.addQuadCurve(to: CGPoint(x: 604, y: 462), control: CGPoint(x: 584, y: 462))
+        p.addLine(to: CGPoint(x: 702, y: 462))
+        p.move(to: CGPoint(x: 742, y: 462))
+        p.addQuadCurve(to: CGPoint(x: 760, y: 482), control: CGPoint(x: 760, y: 462))
+        p.addLine(to: CGPoint(x: 760, y: 566))
+    }
+
+    static let chimney = LogoPart.make { p in
+        p.move(to: CGPoint(x: 702, y: 462))
+        p.addLine(to: CGPoint(x: 702, y: 404))
+        p.addQuadCurve(to: CGPoint(x: 714, y: 392), control: CGPoint(x: 702, y: 392))
+        p.addLine(to: CGPoint(x: 730, y: 392))
+        p.addQuadCurve(to: CGPoint(x: 742, y: 404), control: CGPoint(x: 742, y: 392))
+        p.addLine(to: CGPoint(x: 742, y: 462))
+    }
+}
+
+struct ShipLineMark: View {
+    var progress: Double = 1
+    var erase: Double = 0
+    var size: CGFloat = 32
+    var color: Color = .syDim
+    var lineWidth: CGFloat = 1.5
+
+    private func stage(_ from: Double, _ to: Double) -> Double {
+        Motion.easeInOut((progress - from) / (to - from))
+    }
+
+    var body: some View {
+        let tail = min(1, max(0, erase))
+        let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+        let nodes = stage(0.00, 0.24)
+        let curves = stage(0.14, 0.50)
+        let hull = stage(0.40, 0.74)
+        let cabin = stage(0.60, 0.90)
+        let wave = stage(0.74, 1.00)
+        ZStack {
+            LogoPart(LogoPaths.nodeA).trim(from: tail, to: nodes).stroke(color, style: style)
+            LogoPart(LogoPaths.nodeB).trim(from: tail, to: nodes).stroke(color, style: style)
+            LogoPart(LogoPaths.curveA).trim(from: tail, to: curves).stroke(color, style: style)
+            LogoPart(LogoPaths.curveB).trim(from: tail, to: curves).stroke(color, style: style)
+            LogoPart(ShipLinePaths.hull).trim(from: tail, to: hull).stroke(color, style: style)
+            LogoPart(ShipLinePaths.cabin).trim(from: tail, to: cabin).stroke(color, style: style)
+            LogoPart(ShipLinePaths.chimney).trim(from: tail, to: cabin).stroke(color, style: style)
+            LogoPart(LogoPaths.wave1).trim(from: tail, to: wave).stroke(color, style: style)
+        }
+        .frame(width: size, height: size * LogoGeometry.box.height / LogoGeometry.box.width)
+        .accessibilityHidden(true)
+    }
+}
+
 struct LogoDrawOn: View {
     var size: CGFloat
     var duration: Double
@@ -205,8 +268,7 @@ struct PullYardLoader: View {
 
     var body: some View {
         if reduceMotion {
-            PullYardLogoMark(progress: 1, size: size)
-                .opacity(0.8)
+            ShipLineMark(size: size)
                 .accessibilityLabel("Loading")
         } else {
             TimelineView(.animation(minimumInterval: 1 / 30)) { context in
@@ -214,7 +276,7 @@ struct PullYardLoader: View {
                 let t = context.date.timeIntervalSince(start).truncatingRemainder(dividingBy: cycle)
                 let progress = min(1, t / Self.draw)
                 let erase = t > Self.draw + Self.hold ? (t - Self.draw - Self.hold) / Self.fade : 0
-                PullYardLogoMark(progress: progress, erase: Motion.easeInOut(erase), size: size)
+                ShipLineMark(progress: progress, erase: Motion.easeInOut(erase), size: size)
             }
             .accessibilityLabel("Loading")
         }
@@ -359,13 +421,13 @@ struct PYLoader: View {
     private func block(_ side: CGFloat) -> some View {
         Group {
             if reduceMotion {
-                PullYardLogoMark(progress: 1, size: side).opacity(0.8)
+                ShipLineMark(size: side)
             } else {
                 TimelineView(.animation(minimumInterval: 1 / 30)) { context in
                     let draw = 1.1, hold = 0.3, fade = 0.4
                     let t = (context.date.timeIntervalSince(start) + draw * 0.3).truncatingRemainder(dividingBy: draw + hold + fade)
                     let erase = t > draw + hold ? Motion.easeInOut((t - draw - hold) / fade) : 0
-                    PullYardLogoMark(progress: min(1, t / draw), erase: erase, size: side)
+                    ShipLineMark(progress: min(1, t / draw), erase: erase, size: side)
                 }
             }
         }
@@ -439,7 +501,7 @@ final class LogoBranchesView: NSView {
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for item in layers {
-                item.shape.strokeColor = (item.violet ? NSColor.syViolet : NSColor.syAccent).cgColor
+                item.shape.strokeColor = NSColor.syMuted.cgColor
             }
         }
     }

@@ -14,6 +14,7 @@ final class IssueDetailModel {
     var refreshError: String?
     var error: String?
     var actionError: String?
+    var actionErrorTitle: String?
     var scrollToLatestToken = 0
 
     init(ref: ItemRef, api: GitHubAPI) {
@@ -27,7 +28,7 @@ final class IssueDetailModel {
         do {
             let r = try await api.issue(ref)
             guard let node = r.repository?.issueOrPullRequest else {
-                error = "Issue \(ref.title) not found"
+                error = "This issue doesn’t exist anymore, or this account can’t see it."
                 return
             }
             if node.typename == "PullRequest" {
@@ -52,7 +53,7 @@ final class IssueDetailModel {
         if h != html { html = h }
     }
 
-    private func run(_ op: () async throws -> Void) async -> Bool {
+    private func run(_ failure: String, _ op: () async throws -> Void) async -> Bool {
         busy = true
         defer { busy = false }
         do {
@@ -60,6 +61,7 @@ final class IssueDetailModel {
             await load()
             return true
         } catch {
+            actionErrorTitle = failure
             actionError = error.localizedDescription
             return false
         }
@@ -67,14 +69,14 @@ final class IssueDetailModel {
 
     func comment(_ body: String) async -> Bool {
         guard let issue else { return false }
-        let ok = await run { try await api.addComment(subject: issue.id, body: body) }
+        let ok = await run("Couldn’t post your comment") { try await api.addComment(subject: issue.id, body: body) }
         if ok { scrollToLatestToken += 1 }
         return ok
     }
 
     func setOpen(_ open: Bool) async {
         guard let issue else { return }
-        _ = await run { try await api.mutate(open ? Q.reopenIssue : Q.closeIssue, ["id": issue.id]) }
+        _ = await run(open ? "Couldn’t reopen #\(ref.number)" : "Couldn’t close #\(ref.number)") { try await api.mutate(open ? Q.reopenIssue : Q.closeIssue, ["id": issue.id]) }
     }
 }
 
@@ -84,6 +86,7 @@ struct IssueDetailView: View {
     @State private var model: IssueDetailModel?
     @State private var text = ""
     @State private var confirmClose = false
+    @State private var feedback = CopyFeedback()
     @AppStorage(ConversationOrder.key) private var newestFirst = true
 
     private var draftKey: String {
@@ -98,7 +101,7 @@ struct IssueDetailView: View {
                 } else if let issue = model.issue {
                     content(model, issue)
                 } else if let e = model.error {
-                    ErrorStateView(message: e) { Task { await model.load() } }
+                    ErrorStateView(title: "Couldn’t open #\(ref.number)", message: e) { Task { await model.load() } }
                 } else {
                     LoadingView()
                 }
@@ -122,7 +125,7 @@ struct IssueDetailView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(issue.title).font(.syTitle2.weight(.bold)).foregroundStyle(Color.syText).textSelection(.enabled)
+                    Text(issue.title).font(.syTitle2.weight(.semibold)).foregroundStyle(Color.syText).textSelection(.enabled)
                     Text("#\(issue.number)").font(.syTitle2).foregroundStyle(Color.syDim)
                     ShortLinkButton(ref: ShortLink.ref(url: issue.url) ?? ref)
                 }
@@ -168,7 +171,7 @@ struct IssueDetailView: View {
             .padding(10)
             .background(Theme.isBrand ? Color.syBar : Color.clear)
         }
-        .detailTitle(issue.title, subtitle: "\(ref.repo.full) #\(issue.number)")
+        .detailTitle("\(ref.repo.name) #\(issue.number)", subtitle: issue.issueState == "OPEN" ? "Open issue · \(ref.repo.owner)" : "Closed issue · \(ref.repo.owner)")
         .task(id: issue.url) { app.noteCanonical(ref, url: issue.url) }
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -188,9 +191,8 @@ struct IssueDetailView: View {
                 }
                 ControlGroup {
                     Button {
-                        copyToPasteboard(issue.url, announce: false)
-                        app.showToast("Copied link")
-                    } label: { Label("Copy Link", systemImage: "link") }
+                        feedback.copy(issue.url)
+                    } label: { Label("Copy Link", systemImage: feedback.copied ? "checkmark" : "link").contentTransition(.symbolEffect(.replace)) }
                         .help("Copy link")
                     Button { openInBrowser(issue.url) } label: { Label("Open in Browser", systemImage: "safari") }
                         .help("Open in browser")
@@ -205,7 +207,7 @@ struct IssueDetailView: View {
         } message: {
             Text("You can reopen it later.")
         }
-        .alert("Couldn’t complete the action", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+        .alert(model.actionErrorTitle ?? "Couldn’t finish that", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK") {}
         } message: {
             Text(model.actionError ?? "")

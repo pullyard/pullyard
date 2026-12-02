@@ -254,7 +254,7 @@ enum WebChatTools: WebChatModule {
     }
 
     private static func stopTip(_ call: ChatToolCall) -> String {
-        call.taskId == nil ? "Stop — interrupts Claude's current turn" : "Stop this task"
+        call.taskId == nil ? "Stop — interrupts Claude’s current turn" : "Stop this task"
     }
 
     private static func clip(_ text: String) -> String {
@@ -352,7 +352,7 @@ enum WebChatTools: WebChatModule {
     .tl-mid > .a { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
     .tl-mid > .b { flex: none; }
     .tl-chev { flex: none; display: inline-flex; color: var(--sy-dim); font-size: var(--fs-caption2);
-      transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+      transition: transform .3s var(--py-ease); }
     .tl-st { flex: none; display: inline-flex; }
     .tl-st.err { color: var(--sy-red); }
     .tl-st.denied, .tl-st.pwait { color: var(--sy-amber); }
@@ -376,15 +376,15 @@ enum WebChatTools: WebChatModule {
     .tl-stop .tl-i { vertical-align: 0; }
 
     /* Expand / collapse (ChatExpand + .reveal) */
-    .tl-col { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s cubic-bezier(.2,.8,.2,1); }
+    .tl-col { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s var(--py-ease); }
     .tl-col.open { grid-template-rows: 1fr; }
     .tl-col-in { min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-6px);
-      transition: opacity .3s cubic-bezier(.2,.8,.2,1), transform .3s cubic-bezier(.2,.8,.2,1); }
+      transition: opacity .3s var(--py-ease), transform .3s var(--py-ease); }
     .tl-col:not(.open) > .tl-col-in { transform: translateY(-4px); }
     .tl-col.open > .tl-col-in { opacity: 1; transform: none; }
     .reduced .tl-col, .reduced .tl-col-in, .reduced .tl-chev { transition: none; }
     .reduced .tl-col-in { transform: none !important; }
-    .tl-pop { animation: tl-pop .32s cubic-bezier(.2,.9,.3,1); }
+    .tl-pop { animation: tl-pop .32s var(--py-ease); }
     @keyframes tl-pop { from { opacity: 0; transform: translateY(4px); } }
     .tl-fade { animation: tl-fade .2s ease-out; }
     @keyframes tl-fade { from { opacity: 0; } }
@@ -392,7 +392,7 @@ enum WebChatTools: WebChatModule {
     /* ToolCallView */
     .tl-card { position: relative; border-radius: 10px; background: var(--sy-raised); overflow: hidden; font-size: var(--fs-callout); }
     .tl-card::after { content: ''; position: absolute; inset: 0; border-radius: 10px; border: 1px solid transparent; pointer-events: none;
-      transition: border-color .32s cubic-bezier(.2,.9,.3,1); }
+      transition: border-color .32s var(--py-ease); }
     .tl-card.err::after { border-color: color-mix(in srgb, var(--sy-red) 50%, transparent); }
     .tl-card.denied::after { border-color: color-mix(in srgb, var(--sy-amber) 50%, transparent); }
     .tl-card.pending::after { border-width: 1.5px; border-color: transparent; }
@@ -457,9 +457,9 @@ enum WebChatTools: WebChatModule {
     .tl-thumb { position: relative; flex: none; height: 80px; width: 80px; border-radius: 8px; overflow: hidden;
       display: inline-flex; align-items: center; justify-content: center;
       background: color-mix(in srgb, var(--sy-text) 6%, transparent); color: var(--sy-dim);
-      transition: box-shadow .22s cubic-bezier(.2,.8,.2,1); }
+      transition: box-shadow .22s var(--py-ease); }
     .tl-thumb::after { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--sy-line); pointer-events: none;
-      transition: border-color .22s cubic-bezier(.2,.8,.2,1); }
+      transition: border-color .22s var(--py-ease); }
     .tl-thumb:hover { box-shadow: 0 2px 6px rgba(0,0,0,.12); }
     .tl-thumb:hover::after { border-color: var(--sy-line-strong); }
     .tl-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }

@@ -86,7 +86,7 @@ struct JiraIssueFields: View {
         return Button { open = f } label: {
             HStack(spacing: 5) {
                 if saving == f { WakeLoader() } else { content() }
-                if can { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.syDim) }
+                if can { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Color.syDim) }
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(Capsule().fill(Color.syText.opacity(open == f ? 0.12 : 0.05)))
@@ -188,7 +188,7 @@ struct JiraPanelTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+        Text(text).font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
             .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
     }
 }
@@ -211,14 +211,14 @@ struct JiraPickRow<Icon: View>: View {
                 }
                 Spacer(minLength: 6)
                 if selected {
-                    Image(systemName: "checkmark").font(.syCaption.weight(.bold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
+                    Image(systemName: "checkmark").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .allowsHitTesting(!selected)
         .onScrollSafeHover { hover = $0 }
     }
@@ -354,7 +354,7 @@ struct JiraDescriptionEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("DESCRIPTION").font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+                Text("Description").font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                 Text("Jira formatting: *bold*, # numbered, * bullet, h3. heading").font(.syCaption2).foregroundStyle(Color.syDim)
                 Spacer()
             }

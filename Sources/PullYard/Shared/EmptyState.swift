@@ -38,19 +38,10 @@ struct HarborWaves: View {
 
 struct BrandAurora: View {
     var body: some View {
-        ZStack {
-            blob(Color.syViolet.opacity(0.08), radius: 230).offset(x: -160, y: -90)
-            blob(Color.syAccent.opacity(0.08), radius: 220).offset(x: 170, y: -40)
-            blob(Color.syCoral.opacity(0.06), radius: 200).offset(x: 20, y: 140)
-        }
+        Color.clear
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private func blob(_ color: Color, radius: CGFloat) -> some View {
-        RadialGradient(colors: [color, color.opacity(0)], center: .center, startRadius: 0, endRadius: radius)
-            .frame(width: radius * 2, height: radius * 2)
     }
 }
 
@@ -61,66 +52,72 @@ struct PYEmptyState: View {
     var shortcuts: [(key: String, label: String)] = []
     var aurora = true
     var nextUp = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lifted = false
 
     var body: some View {
-        ZStack {
-            if aurora && Theme.isBrand { BrandAurora() }
-            VStack(spacing: 14) {
-                ZStack(alignment: .bottom) {
-                    HarborWaves()
-                        .frame(width: 200, height: 22)
-                        .offset(y: 16)
-                    DrawnLogoMark(key: key, size: 96)
-                        .offset(y: lifted ? -4 : 0)
-                }
-                .padding(.bottom, 14)
-                Text(title)
-                    .font(.system(size: TextZoom.shared.size(28), weight: .semibold, design: .serif))
-                    .foregroundStyle(Color.syText)
-                    .multilineTextAlignment(.center)
-                Text(message)
-                    .font(.syCallout)
-                    .foregroundStyle(Color.syMuted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
-                if !shortcuts.isEmpty {
-                    HStack(spacing: 16) {
-                        ForEach(shortcuts, id: \.key) { item in
-                            HStack(spacing: 6) {
-                                Keycap(key: item.key)
-                                Text(item.label).font(.syCaption).foregroundStyle(Color.syMuted)
-                            }
-                        }
-                    }
+        VStack(spacing: 10) {
+            DrawnLogoMark(key: key, size: 40)
+                .padding(.bottom, 4)
+            Text(title)
+                .font(.sy(size: 17, weight: .semibold))
+                .foregroundStyle(Color.syText)
+                .multilineTextAlignment(.center)
+            Text(message)
+                .font(.syCallout)
+                .foregroundStyle(Color.syMuted)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            if !shortcuts.isEmpty {
+                ShortcutHints(shortcuts: shortcuts)
                     .padding(.top, 6)
-                }
-                if nextUp {
-                    VStack(spacing: 14) {
-                        NextUpPanel()
-                        FirstRunChecklist()
-                    }
-                    .padding(.top, 18)
-                }
             }
-            .padding(32)
+            if nextUp {
+                VStack(spacing: 14) {
+                    NextUpPanel()
+                    FirstRunChecklist()
+                }
+                .padding(.top, 18)
+            }
         }
+        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .accessibilityElement(children: .contain)
-        .task { await bob() }
     }
+}
 
-    private func bob() async {
-        guard !reduceMotion else { return }
-        try? await Task.sleep(nanoseconds: 1_400_000_000)
-        for _ in 0..<2 {
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 2.3)) { lifted = true }
-            try? await Task.sleep(nanoseconds: 2_300_000_000)
-            withAnimation(.easeInOut(duration: 2.3)) { lifted = false }
-            try? await Task.sleep(nanoseconds: 2_300_000_000)
+struct ShortcutHints: View {
+    let shortcuts: [(key: String, label: String)]
+
+    var body: some View {
+        HStack(spacing: 16) {
+            ForEach(shortcuts, id: \.key) { item in
+                HStack(spacing: 6) {
+                    Keycap(key: item.key)
+                    Text(item.label).font(.syCaption).foregroundStyle(Color.syMuted)
+                }
+            }
         }
+    }
+}
+
+struct QuietDetailPlaceholder: View {
+    var line: String
+    var shortcuts: [(key: String, label: String)] = [("⌘L", "Open by link"), ("⌘K", "Command palette"), ("⌘/", "Shortcuts")]
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ShipLineMark(size: 32)
+            Text(line)
+                .font(.syCallout)
+                .foregroundStyle(Color.syMuted)
+                .multilineTextAlignment(.center)
+            if !shortcuts.isEmpty {
+                ShortcutHints(shortcuts: shortcuts)
+                    .padding(.top, 4)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
     }
 }

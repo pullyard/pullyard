@@ -62,10 +62,10 @@ struct PullRequestCommands: View {
         Button("Copy Checkout Command") { pr?.copyCheckout() }
             .disabled(pr == nil)
         Divider()
-        Button("Next in Queue") { app.openQueue(step: 1) }
+        Button("Next Review Request") { app.openQueue(step: 1) }
             .keyboardShortcut(AppCommand.nextInQueue)
             .disabled(app.reviewRequests.isEmpty || app.phase != .loggedIn)
-        Button("Previous in Queue") { app.openQueue(step: -1) }
+        Button("Previous Review Request") { app.openQueue(step: -1) }
             .keyboardShortcut(AppCommand.previousInQueue)
             .disabled(app.reviewRequests.isEmpty || app.phase != .loggedIn)
     }

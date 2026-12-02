@@ -13,6 +13,41 @@ enum ThemeStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum ColorMode: String, CaseIterable, Identifiable {
+    case graphite, classic, tide, signals, fleet
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .graphite: return "Graphite"
+        case .classic: return "Classic"
+        case .tide: return "Tide"
+        case .signals: return "Signals"
+        case .fleet: return "Fleet"
+        }
+    }
+
+    func preview(dark: Bool) -> [UInt32] {
+        switch self {
+        case .graphite: return dark ? [0x0B0C10, 0x0F1116, 0x5BB8EC, 0xEE6F5F, 0x5DBE8A] : [0xEEF0F3, 0xFAFBFC, 0x1F74AD, 0xD8513F, 0x2E8A57]
+        case .classic: return dark ? [0x0A0F1B, 0x0E1526, 0x5BB8EC, 0x9D8CF0, 0x56C2B0] : [0xEFECE5, 0xF7F5F0, 0x2A8BC8, 0x6B55D6, 0x23877A]
+        case .tide: return dark ? [0x08101A, 0x0B141D, 0x5BB8EC, 0x7DD3FC, 0x5DBE8A] : [0xE2ECF4, 0xF5F9FC, 0x1F74AD, 0x1F7FB8, 0x2E8A57]
+        case .signals: return dark ? [0x0B0C10, 0x0F1116, 0xE8B44C, 0xEE6F5F, 0x9C8FE0] : [0xEEF0F3, 0xFAFBFC, 0xB7791F, 0xD8513F, 0x6A57C8]
+        case .fleet: return dark ? [0x0B0C10, 0x0F1116, 0x56C2B0, 0xD08BC6, 0x8C97E8] : [0xEEF0F3, 0xFAFBFC, 0x23877A, 0x9A4A8E, 0x4E5BC4]
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .graphite: return "Neutral surfaces, colour only for status."
+        case .classic: return "The original navy look with colour-coded sections."
+        case .tide: return "A sea tint runs through surfaces, selection and the sidebar."
+        case .signals: return "Each section and pull request state keeps its own colour."
+        case .fleet: return "Every repository gets its own colour wherever it appears."
+        }
+    }
+}
+
 enum AppearanceMode: String, CaseIterable, Identifiable {
     case auto, light, dark
     var id: String { rawValue }
@@ -43,9 +78,15 @@ extension NSColor {
 enum Theme {
     static let styleKey = "theme.style"
     static let appearanceKey = "theme.appearance"
+    static let colorModeKey = "theme.colorMode"
 
     nonisolated(unsafe) static var style: ThemeStyle = ThemeStyle(rawValue: UserDefaults.standard.string(forKey: styleKey) ?? "") ?? .pullyard
     static var isBrand: Bool { style == .pullyard }
+    nonisolated(unsafe) static var colorMode: ColorMode = ColorMode(rawValue: UserDefaults.standard.string(forKey: colorModeKey) ?? "") ?? .graphite
+    static var isTide: Bool { isBrand && colorMode == .tide }
+    static var isClassic: Bool { isBrand && colorMode == .classic }
+    static var isSignals: Bool { isBrand && colorMode == .signals }
+    static var isFleet: Bool { isBrand && colorMode == .fleet }
 
     static var appearance: AppearanceMode {
         AppearanceMode(rawValue: UserDefaults.standard.string(forKey: appearanceKey) ?? "") ?? .auto
@@ -59,27 +100,43 @@ enum Theme {
         }
     }
 
-    fileprivate static func color(_ name: String, light: NSColor, dark: NSColor, system: NSColor, contrastLight: NSColor? = nil, contrastDark: NSColor? = nil) -> NSColor {
+    fileprivate static func color(_ name: String, light: NSColor, dark: NSColor, system: NSColor, contrastLight: NSColor? = nil, contrastDark: NSColor? = nil, alts: [ColorMode: (light: NSColor, dark: NSColor)] = [:]) -> NSColor {
         NSColor(name: NSColor.Name("sy." + name)) { appearance in
             guard isBrand else { return system }
+            let alt = alts[colorMode]
             switch appearance.bestMatch(from: [.accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua, .darkAqua, .aqua]) {
-            case .accessibilityHighContrastDarkAqua?: return contrastDark ?? dark
-            case .accessibilityHighContrastAqua?: return contrastLight ?? light
-            case .darkAqua?: return dark
-            default: return light
+            case .accessibilityHighContrastDarkAqua?: return contrastDark ?? alt?.dark ?? dark
+            case .accessibilityHighContrastAqua?: return contrastLight ?? alt?.light ?? light
+            case .darkAqua?: return alt?.dark ?? dark
+            default: return alt?.light ?? light
             }
         }
     }
 
-    fileprivate static func color(_ name: String, light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1, system: NSColor, contrast: Contrast = .same) -> NSColor {
+    fileprivate static func color(_ name: String, light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1, system: NSColor, contrast: Contrast = .same, alts: [ColorMode: Alt] = [:]) -> NSColor {
         let l = NSColor(hex: light, alpha: lightAlpha), d = NSColor(hex: dark, alpha: darkAlpha)
+        let resolved = alts.mapValues { (light: NSColor(hex: $0.light, alpha: $0.lightAlpha ?? lightAlpha), dark: NSColor(hex: $0.dark, alpha: $0.darkAlpha ?? darkAlpha)) }
         switch contrast {
         case .same:
-            return color(name, light: l, dark: d, system: system)
+            return color(name, light: l, dark: d, system: system, alts: resolved)
         case .strongerLine:
-            return color(name, light: l, dark: d, system: system, contrastLight: NSColor(hex: light, alpha: min(1, lightAlpha * 2)), contrastDark: NSColor(hex: dark, alpha: min(1, darkAlpha * 2)))
+            return color(name, light: l, dark: d, system: system, contrastLight: NSColor(hex: light, alpha: min(1, lightAlpha * 2)), contrastDark: NSColor(hex: dark, alpha: min(1, darkAlpha * 2)), alts: resolved)
         case .hex(let hl, let hd):
-            return color(name, light: l, dark: d, system: system, contrastLight: NSColor(hex: hl), contrastDark: NSColor(hex: hd))
+            return color(name, light: l, dark: d, system: system, contrastLight: NSColor(hex: hl), contrastDark: NSColor(hex: hd), alts: resolved)
+        }
+    }
+
+    struct Alt {
+        let light: UInt32
+        let dark: UInt32
+        var lightAlpha: CGFloat?
+        var darkAlpha: CGFloat?
+
+        init(_ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat? = nil, darkAlpha: CGFloat? = nil) {
+            self.light = light
+            self.dark = dark
+            self.lightAlpha = lightAlpha
+            self.darkAlpha = darkAlpha
         }
     }
 
@@ -89,24 +146,24 @@ enum Theme {
 }
 
 extension NSColor {
-    static let syWindow = Theme.color("window", light: 0xF7F5F0, dark: 0x0C1220, system: .windowBackgroundColor)
-    static let sySidebar = Theme.color("sidebar", light: 0xEFECE5, dark: 0x0A0F1B, system: .clear)
-    static let syList = Theme.color("list", light: 0xF3F1EC, dark: 0x0E1526, system: .clear)
-    static let syPanel = Theme.color("panel", light: 0xFDFCFA, dark: 0x101828, system: .clear)
-    static let syRaised = Theme.color("raised", light: 0xFFFFFF, dark: 0x152036, system: .controlBackgroundColor)
-    static let sySunken = Theme.color("sunken", light: 0xF1EEE8, dark: 0x0A101C, system: .textBackgroundColor)
-    static let syBar = Theme.color("bar", light: 0xF5F3EE, dark: 0x111A2C, system: .windowBackgroundColor)
-    static let syLine = Theme.color("line", light: 0x1A2333, dark: 0xA0AEC4, lightAlpha: 0.12, darkAlpha: 0.14, system: .separatorColor, contrast: .strongerLine)
-    static let syLineStrong = Theme.color("lineStrong", light: 0x1A2333, dark: 0xA0AEC4, lightAlpha: 0.20, darkAlpha: 0.22, system: .separatorColor, contrast: .strongerLine)
+    static let syWindow = Theme.color("window", light: 0xF5F6F8, dark: 0x0F1116, system: .windowBackgroundColor, alts: [.classic: Theme.Alt(0xF7F5F0, 0x0C1220), .tide: Theme.Alt(0xEDF3F8, 0x0B141D)])
+    static let sySidebar = Theme.color("sidebar", light: 0xEEF0F3, dark: 0x0B0C10, system: .clear, alts: [.classic: Theme.Alt(0xEFECE5, 0x0A0F1B), .tide: Theme.Alt(0xE2ECF4, 0x08101A)])
+    static let syList = Theme.color("list", light: 0xFAFBFC, dark: 0x0F1116, system: .clear, alts: [.classic: Theme.Alt(0xF3F1EC, 0x0E1526), .tide: Theme.Alt(0xF5F9FC, 0x0B141D)])
+    static let syPanel = Theme.color("panel", light: 0xFFFFFF, dark: 0x121419, system: .clear, alts: [.classic: Theme.Alt(0xFDFCFA, 0x101828), .tide: Theme.Alt(0xFFFFFF, 0x0E1822)])
+    static let syRaised = Theme.color("raised", light: 0xFFFFFF, dark: 0x191C22, system: .controlBackgroundColor, alts: [.classic: Theme.Alt(0xFFFFFF, 0x152036), .tide: Theme.Alt(0xFFFFFF, 0x15212D)])
+    static let sySunken = Theme.color("sunken", light: 0xF0F2F5, dark: 0x0B0C10, system: .textBackgroundColor, alts: [.classic: Theme.Alt(0xF1EEE8, 0x0A101C), .tide: Theme.Alt(0xE8F0F6, 0x08101A)])
+    static let syBar = Theme.color("bar", light: 0xF3F4F7, dark: 0x121419, system: .windowBackgroundColor, alts: [.classic: Theme.Alt(0xF5F3EE, 0x111A2C), .tide: Theme.Alt(0xEAF1F7, 0x0E1822)])
+    static let syLine = Theme.color("line", light: 0x14171F, dark: 0xE8EAF0, lightAlpha: 0.09, darkAlpha: 0.08, system: .separatorColor, contrast: .strongerLine, alts: [.classic: Theme.Alt(0x1A2333, 0xA0AEC4, lightAlpha: 0.12, darkAlpha: 0.14), .tide: Theme.Alt(0x1F4A6E, 0x9CC8EC, lightAlpha: 0.11, darkAlpha: 0.09)])
+    static let syLineStrong = Theme.color("lineStrong", light: 0x14171F, dark: 0xE8EAF0, lightAlpha: 0.16, darkAlpha: 0.15, system: .separatorColor, contrast: .strongerLine, alts: [.classic: Theme.Alt(0x1A2333, 0xA0AEC4, lightAlpha: 0.20, darkAlpha: 0.22), .tide: Theme.Alt(0x1F4A6E, 0x9CC8EC, lightAlpha: 0.19, darkAlpha: 0.16)])
 
-    static let syText = Theme.color("text", light: 0x1A2333, dark: 0xE6EBF2, system: .labelColor)
-    static let syMuted = Theme.color("muted", light: 0x5F6B7E, dark: 0x8693A8, system: .secondaryLabelColor, contrast: .hex(0x4A5366, 0xA6B1C4))
-    static let syDim = Theme.color("dim", light: 0x646C80, dark: 0x7D899F, system: .tertiaryLabelColor, contrast: .hex(0x4A5366, 0xA6B1C4))
+    static let syText = Theme.color("text", light: 0x14171F, dark: 0xECEEF2, system: .labelColor, alts: [.classic: Theme.Alt(0x1A2333, 0xE6EBF2), .tide: Theme.Alt(0x121A24, 0xE9EEF4)])
+    static let syMuted = Theme.color("muted", light: 0x4E5563, dark: 0xA3A8B4, system: .secondaryLabelColor, contrast: .hex(0x3A404C, 0xC2C6CF), alts: [.classic: Theme.Alt(0x5F6B7E, 0x8693A8), .tide: Theme.Alt(0x4A5568, 0xA0ABBB)])
+    static let syDim = Theme.color("dim", light: 0x5D6577, dark: 0x80869A, system: .tertiaryLabelColor, contrast: .hex(0x3A404C, 0xC2C6CF), alts: [.classic: Theme.Alt(0x646C80, 0x7D899F), .tide: Theme.Alt(0x5A6679, 0x7D899B)])
 
-    static let syAccent = Theme.color("accent", light: 0x2A8BC8, dark: 0x5BB8EC, system: .controlAccentColor)
+    static let syAccent = Theme.color("accent", light: 0x1F74AD, dark: 0x5BB8EC, system: .controlAccentColor, alts: [.classic: Theme.Alt(0x2A8BC8, 0x5BB8EC)])
     static let syLink = Theme.color("link", light: 0x1F6FA3, dark: 0x5BB8EC, system: .linkColor)
     static let sySky = Theme.color("sky", light: 0x1F7FB8, dark: 0x5BB8EC, system: .systemBlue)
-    static let syViolet = Theme.color("violet", light: 0x6B55D6, dark: 0x9D8CF0, system: NSColor(srgbRed: 0.55, green: 0.36, blue: 0.9, alpha: 1))
+    static let syViolet = Theme.color("violet", light: 0x6A57C8, dark: 0x9C8FE0, system: NSColor(srgbRed: 0.55, green: 0.36, blue: 0.9, alpha: 1), alts: [.classic: Theme.Alt(0x6B55D6, 0x9D8CF0)])
     static let syCoral = Theme.color("coral", light: 0xD8513F, dark: 0xEE6F5F, system: .systemPink)
     static let syCoralInk = Theme.color("coralInk", light: 0xB8412F, dark: 0xEE6F5F, system: .systemPink)
     static let syCoralFill = Theme.color("coralFill", light: 0xC24533, dark: 0xC24533, system: .systemPink)
@@ -119,7 +176,9 @@ extension NSColor {
     static let syWake = Theme.color("wake", light: 0x1F6FA3, dark: 0x7DD3FC, lightAlpha: 0.55, darkAlpha: 0.75, system: NSColor.controlAccentColor.withAlphaComponent(0.6))
     static let syTeal = Theme.color("teal", light: 0x23877A, dark: 0x56C2B0, system: .systemTeal)
     static let syIndigo = Theme.color("indigo", light: 0x4E5BC4, dark: 0x8C97E8, system: .systemIndigo)
-    static let sySlate = Theme.color("slate", light: 0x6B7486, dark: 0x939CB0, system: .systemGray)
+    static let syPlum = Theme.color("plum", light: 0x9A4A8E, dark: 0xD08BC6, system: .systemPink)
+    static let sySand = Theme.color("sand", light: 0x806A47, dark: 0xC8B08A, system: .systemBrown)
+    static let sySlate = Theme.color("slate", light: 0x6B7280, dark: 0x959AA8, system: .systemGray, alts: [.classic: Theme.Alt(0x6B7486, 0x939CB0)])
 
     static let syAddBG = Theme.color("addBG", light: 0x2E8A57, dark: 0x5DBE8A, lightAlpha: 0.11, darkAlpha: 0.10, system: NSColor.systemGreen.withAlphaComponent(0.14))
     static let syDelBG = Theme.color("delBG", light: 0xC2412F, dark: 0xE8746A, lightAlpha: 0.10, darkAlpha: 0.11, system: NSColor.systemRed.withAlphaComponent(0.14))
@@ -129,7 +188,7 @@ extension NSColor {
     static let syAddText = Theme.color("addText", light: 0x1E5A3A, dark: 0xC2E9D2, system: .textColor)
     static let syDelText = Theme.color("delText", light: 0x7A2A20, dark: 0xF3C4BE, system: .textColor)
     static let syHunkText = Theme.color("hunkText", light: 0x1F6E9E, dark: 0x8CCBEE, system: .secondaryLabelColor)
-    static let syGutter = Theme.color("gutter", light: 0x687084, dark: 0x7D899F, system: .tertiaryLabelColor, contrast: .hex(0x4A5366, 0xA6B1C4))
+    static let syGutter = Theme.color("gutter", light: 0x6B7280, dark: 0x7A8093, system: .tertiaryLabelColor, contrast: .hex(0x3A404C, 0xC2C6CF), alts: [.classic: Theme.Alt(0x687084, 0x7D899F)])
 
     static let syAccentFill = Theme.color("accentFill", light: 0x1D70A6, dark: 0x1D70A6, system: .controlAccentColor)
     static let syGreenFill = Theme.color("greenFill", light: 0x2B7F50, dark: 0x2B7F50, system: .systemGreen)
@@ -137,8 +196,8 @@ extension NSColor {
     static let syRedFill = Theme.color("redFill", light: 0xB23A2A, dark: 0xB23A2A, system: .systemRed)
     static let sySlateFill = Theme.color("slateFill", light: 0x5B6476, dark: 0x5B6476, system: .systemGray)
     static let syOnAccent = Theme.color("onAccent", light: 0xFFFFFF, dark: 0xFFFFFF, system: .white)
-    static let syHover = Theme.color("hover", light: 0x1A2333, dark: 0xE6EBF2, lightAlpha: 0.04, darkAlpha: 0.05, system: NSColor.labelColor.withAlphaComponent(0.05))
-    static let sySelected = Theme.color("selected", light: 0x1A2333, dark: 0xE6EBF2, lightAlpha: 0.07, darkAlpha: 0.08, system: NSColor.labelColor.withAlphaComponent(0.08))
+    static let syHover = Theme.color("hover", light: 0x14171F, dark: 0xECEEF2, lightAlpha: 0.04, darkAlpha: 0.045, system: NSColor.labelColor.withAlphaComponent(0.05), alts: [.classic: Theme.Alt(0x1A2333, 0xE6EBF2, lightAlpha: 0.04, darkAlpha: 0.05), .tide: Theme.Alt(0x1F74AD, 0x5BB8EC, lightAlpha: 0.05, darkAlpha: 0.06)])
+    static let sySelected = Theme.color("selected", light: 0x14171F, dark: 0xECEEF2, lightAlpha: 0.065, darkAlpha: 0.075, system: NSColor.labelColor.withAlphaComponent(0.08), alts: [.classic: Theme.Alt(0x1A2333, 0xE6EBF2, lightAlpha: 0.07, darkAlpha: 0.08), .tide: Theme.Alt(0x1F74AD, 0x5BB8EC, lightAlpha: 0.13, darkAlpha: 0.17)])
 }
 
 extension Color {
@@ -173,6 +232,8 @@ extension Color {
     static let syTeal = Color(nsColor: .syTeal)
     static let syIndigo = Color(nsColor: .syIndigo)
     static let sySlate = Color(nsColor: .sySlate)
+    static let syPlum = Color(nsColor: .syPlum)
+    static let sySand = Color(nsColor: .sySand)
     static let syAddBG = Color(nsColor: .syAddBG)
     static let syDelBG = Color(nsColor: .syDelBG)
     static let syAccentFill = Color(nsColor: .syAccentFill)
@@ -183,6 +244,29 @@ extension Color {
     static let syOnAccent = Color(nsColor: .syOnAccent)
     static let syHover = Color(nsColor: .syHover)
     static let sySelected = Color(nsColor: .sySelected)
+}
+
+enum RepoHue {
+    static let palette: [Color] = [.syTeal, .syIndigo, .syViolet, .syPlum, .sySand]
+
+    static func color(for repo: String) -> Color {
+        let key = (repo.split(separator: "/").last.map(String.init) ?? repo).lowercased()
+        var hash: UInt32 = 5381
+        for byte in key.utf8 { hash = (hash &<< 5) &+ hash &+ UInt32(byte) }
+        return palette[Int(hash % UInt32(palette.count))]
+    }
+}
+
+struct RepoSwatch: View {
+    let repo: String
+    var size: CGFloat = 8
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+            .fill(RepoHue.color(for: repo))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
 }
 
 enum Space {
@@ -354,9 +438,7 @@ struct SurfaceBackground: ViewModifier {
     let surface: Surface
 
     func body(content: Content) -> some View {
-        if Theme.isBrand, surface == .list || surface == .sidebar || surface == .panel {
-            content.scrollContentBackground(.hidden).background { PYBackdrop(tints: surface == .list ? [.syAccent, .syViolet] : [.syViolet, .syAccent], base: surface.color, strength: surface == .list ? 0.8 : surface == .sidebar ? 0.6 : 0.45).equatable() }
-        } else if Theme.isBrand {
+        if Theme.isBrand {
             content.scrollContentBackground(.hidden).background(surface.color)
         } else {
             content
@@ -387,10 +469,10 @@ struct IconTile: View {
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: size * 0.55, weight: .semibold))
+            .font(.system(size: size * 0.55, weight: .medium))
             .foregroundStyle(color)
             .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.28).fill(color.opacity(Tint.tile)))
+            .background(RoundedRectangle(cornerRadius: max(4, size * 0.25), style: .continuous).fill(Color.syText.opacity(0.06)))
             .accessibilityHidden(true)
     }
 }
@@ -408,8 +490,9 @@ struct ChipView: View {
         }
         .font(mono ? .syCaption.monospaced() : .syCaption.weight(.medium))
         .foregroundStyle(color)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 6)
         .padding(.vertical, Space.xxs)
-        .background(Capsule().fill(color.opacity(Tint.chip)))
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(color.opacity(Tint.banner)))
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(color.opacity(Tint.chip), lineWidth: 1))
     }
 }

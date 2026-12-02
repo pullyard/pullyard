@@ -184,9 +184,9 @@ struct JiraImplementForm: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.syCoral.opacity(0.35), Color.syViolet.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.syCoral)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.syText.opacity(0.06))
+                Image(systemName: "terminal").font(.system(size: 16, weight: .regular)).foregroundStyle(Color.syAgentAccent)
             }
             .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 6) {
@@ -224,7 +224,7 @@ struct JiraImplementForm: View {
                 IconTile(systemImage: "folder.fill", color: .syCoral, size: 30)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .help(folder ?? "Choose the project folder")
         .popover(isPresented: $showProjects, arrowEdge: .bottom) {
             ImplementChoiceList(title: "Recent projects") {
@@ -265,7 +265,7 @@ struct JiraImplementForm: View {
                 ProfileBadge(profile: current, size: 30)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .disabled(profiles.count < 2)
         .popover(isPresented: $showAccounts, arrowEdge: .bottom) {
             ImplementChoiceList(title: "Claude accounts") {
@@ -309,7 +309,7 @@ struct JiraImplementForm: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Color.syAccent.opacity(0.7) : Color.syLine, lineWidth: on ? 1.5 : 1))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
@@ -364,7 +364,7 @@ struct JiraImplementForm: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(useWorktree ? Color.syAccent.opacity(0.5) : Color.syLine))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .accessibilityAddTraits(useWorktree ? .isSelected : [])
     }
 
@@ -390,12 +390,12 @@ struct JiraImplementForm: View {
                     if prompt != Self.defaultPrompt(issue) {
                         Button { prompt = Self.defaultPrompt(issue) } label: { Label("Template", systemImage: "arrow.counterclockwise") }
                             .buttonStyle(JiraChipButtonStyle())
-                            .help("Use the plain prompt built from the ticket")
+                            .help("Use the plain prompt built from the work item")
                     }
                     Button { draft() } label: { Label(drafted == nil ? "Draft with Haiku" : "Redraft", systemImage: "sparkles") }
                         .buttonStyle(JiraChipButtonStyle())
                         .disabled(folder == nil)
-                        .help("Haiku reads the project and the ticket, then writes a focused prompt. Cheap, read-only")
+                        .help("Haiku reads the project and the work item, then writes a focused prompt. Cheap and read-only.")
                 }
                 Toggle("Auto", isOn: $autoDraft)
                     .toggleStyle(.checkbox)
@@ -404,7 +404,7 @@ struct JiraImplementForm: View {
                 Text("\(prompt.count) characters").font(.syCaption.monospacedDigit()).foregroundStyle(Color.syDim)
             }
             if let draftError {
-                Label("Haiku couldn't draft the prompt: \(draftError). The template is kept.", systemImage: "exclamationmark.triangle.fill")
+                Label("Haiku couldn’t draft the prompt: \(draftError). The template is kept.", systemImage: "exclamationmark.triangle.fill")
                     .font(.syCaption)
                     .foregroundStyle(Color.syAmber)
                     .lineLimit(2)
@@ -476,7 +476,7 @@ struct JiraImplementForm: View {
         } label: {
             HStack(spacing: 5) {
                 if translateRun != nil {
-                    ProgressView().controlSize(.mini)
+                    WakeLoader()
                 } else {
                     Image(systemName: "globe")
                 }
@@ -487,7 +487,7 @@ struct JiraImplementForm: View {
         .menuStyle(.button)
         .buttonStyle(JiraChipButtonStyle())
         .fixedSize()
-        .help("Language of Haiku's questions. The prompt for the agent is always written in English")
+        .help("Language of Haiku’s questions. The prompt for the agent is always written in English")
     }
 
     private var draftingPlaceholder: some View {
@@ -519,7 +519,7 @@ struct JiraImplementForm: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Button(action: onCancel) {
-                Label("Back to ticket", systemImage: "chevron.left")
+                Label("Back to work item", systemImage: "chevron.left")
             }
             .buttonStyle(.borderless)
             .keyboardShortcut(.cancelAction)
@@ -576,7 +576,7 @@ struct JiraImplementForm: View {
                     workFolder = path
                     text += "\n\nYou are already in a dedicated git worktree for this ticket; work and commit here."
                 case .failure(let error):
-                    startError = "Couldn't create a worktree: \(error.localizedDescription)"
+                    startError = "Couldn’t create a worktree: \(error.localizedDescription)"
                     return
                 }
             } else {
@@ -621,7 +621,7 @@ private struct ImplementOptionCard<Icon: View>: View {
         HStack(spacing: 12) {
             icon
             VStack(alignment: .leading, spacing: 2) {
-                Text(caption.uppercased()).font(.syCaption2.weight(.semibold)).tracking(0.4).foregroundStyle(Color.syDim)
+                Text(caption).font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                 Text(title).font(.syCallout.weight(.semibold)).foregroundStyle(highlighted ? Color.syAccent : Color.syText).lineLimit(1)
                 Text(subtitle).font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.middle)
             }
@@ -654,12 +654,11 @@ struct AgentGradientButtonStyle: ButtonStyle {
             .padding(.horizontal, 16)
             .frame(height: 32)
             .background(
-                Capsule()
-                    .fill(LinearGradient(colors: [Color.syCoral, Color.syViolet], startPoint: .leading, endPoint: .trailing))
-                    .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.35)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.syAgentFill)
+                    .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.35)
             )
-            .shadow(color: Color.syCoral.opacity(enabled ? 0.35 : 0), radius: 8, y: 2)
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
     }
 }
@@ -676,9 +675,8 @@ private struct ImplementChoiceList<Rows: View, Footer: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title.uppercased())
-                .font(.syCaption2.weight(.semibold))
-                .tracking(0.4)
+            Text(title)
+                .font(.sySubheadline.weight(.medium))
                 .foregroundStyle(Color.syDim)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
@@ -726,7 +724,7 @@ private struct ImplementChoiceRow<Icon: View>: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.syAccent.opacity(0.12) : Color.syText.opacity(hover ? 0.06 : 0)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -743,7 +741,7 @@ private struct JiraQuestionCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(number)")
-                    .font(.syCaption.weight(.bold).monospacedDigit())
+                    .font(.syCaption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(Color.syViolet)
                     .frame(width: 20, height: 20)
                     .background(Circle().fill(Color.syViolet.opacity(0.15)))
@@ -756,7 +754,7 @@ private struct JiraQuestionCard: View {
                 Spacer(minLength: 6)
                 if let ask = question.askLabel {
                     Button {
-                        copyToPasteboard(question.question)
+                        copyToPasteboard(question.question, announce: false)
                         copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
                     } label: {
@@ -766,7 +764,7 @@ private struct JiraQuestionCard: View {
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Capsule().fill(Color.syAmber.opacity(0.14)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .help("Copy the question to send it on")
                 }
             }
@@ -776,7 +774,7 @@ private struct JiraQuestionCard: View {
                         let on = answer == option
                         Button { answer = on ? "" : option } label: {
                             HStack(spacing: 5) {
-                                if on { Image(systemName: "checkmark").font(.syCaption2.weight(.bold)) }
+                                if on { Image(systemName: "checkmark").font(.syCaption2.weight(.semibold)) }
                                 Text(option).lineLimit(2).multilineTextAlignment(.leading)
                             }
                             .font(.syCallout)
@@ -785,7 +783,7 @@ private struct JiraQuestionCard: View {
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Color.syViolet.opacity(0.85) : Color.syText.opacity(0.06)))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.clear : Color.syLine))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PYPress())
                     }
                 }
                 .padding(.leading, 28)

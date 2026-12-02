@@ -201,6 +201,38 @@ final class ClaudeTab: Identifiable {
     }
     var busy: Bool { chat?.busy ?? false }
     var needsAttention: Bool { (chat?.pendingCount ?? 0) > 0 }
+
+    private var waitingTool: String? {
+        chat?.pendingPermissions.first { !$0.resolved }?.toolName
+    }
+
+    private var friendlyTool: String {
+        let tool = waitingTool ?? ""
+        return tool.hasPrefix("mcp__") ? (tool.components(separatedBy: "__").last ?? tool) : tool
+    }
+
+    var waitPhrase: String {
+        switch waitingTool {
+        case "AskUserQuestion": return "is waiting for your answer"
+        case "ExitPlanMode": return "has a plan for you to review"
+        case nil: return "is waiting for you"
+        default: return "wants to use \(friendlyTool)"
+        }
+    }
+
+    var waitDetail: String {
+        switch waitingTool {
+        case "AskUserQuestion": return "Waiting for your answer"
+        case "ExitPlanMode": return "Plan ready for review"
+        case nil: return "Waiting for you"
+        default: return "Wants to use \(friendlyTool)"
+        }
+    }
+
+    var quotedTitle: String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "“" + (t.count > 40 ? String(t.prefix(39)) + "…" : t) + "”"
+    }
     var chatRunning: Bool { chat?.running ?? false }
 
     func ensureChatRunning() { restartChat?() }
@@ -240,8 +272,13 @@ final class ClaudeWorkspace {
     @ObservationIgnored private(set) var sessionsByID: [String: ClaudeSessionInfo] = [:]
     let sessionRows = RowAppearTracker()
     var showInspector = false
-    var ciFixes: [ItemRef: CIFixLaunch] = [:]
-    var prFixes: [ItemRef: CIFixLaunch] = [:]
+    var ciFixes: [ItemRef: CIFixLaunch] = AgentFixStore.load("ci") {
+        didSet { AgentFixStore.save("ci", ciFixes) }
+    }
+    var prFixes: [ItemRef: CIFixLaunch] = AgentFixStore.load("pr") {
+        didSet { AgentFixStore.save("pr", prFixes) }
+    }
+    @ObservationIgnored var prNumber: (@MainActor (RepoRef, String) async -> Int?)?
     var reviewFixes: [ItemRef: ReviewFixLaunch] = [:]
 
     var defaults: AgentDefaults { AgentDefaults.shared }
@@ -340,6 +377,20 @@ final class ClaudeWorkspace {
 
     var attentionCount: Int { tabs.filter(\.needsAttention).count }
 
+    var statusLine: String? {
+        let waiting = tabs.filter(\.needsAttention)
+        let working = tabs.filter { !$0.needsAttention && $0.state == .working }
+        if working.isEmpty {
+            if waiting.count == 1, let tab = waiting.first { return "\(tab.quotedTitle) \(tab.waitPhrase)" }
+            return waiting.isEmpty ? nil : plural(waiting.count, "agent needs you", "agents need you")
+        }
+        if waiting.isEmpty {
+            if working.count == 1, let tab = working.first { return "\(tab.quotedTitle) is working" }
+            return plural(working.count, "agent working", "agents working")
+        }
+        return plural(working.count, "agent working", "agents working") + " · \(waiting.count) \(waiting.count == 1 ? "needs" : "need") you"
+    }
+
     func git(for folder: String) -> GitWorkingCopy {
         if let g = gits[folder] {
             g.startWatching()
@@ -421,7 +472,7 @@ final class ClaudeWorkspace {
     }
 
     var attentionBadge: Int {
-        tabs.filter { $0.state == .waiting || $0.unread }.count
+        tabs.filter { $0.state == .waiting }.count
     }
 
     func observeBadge() {
@@ -507,7 +558,7 @@ final class ClaudeWorkspace {
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) { () -> Result<(URL, ClaudeSessionInfo?), Error> in
                 guard let file = SessionRewind.sessionFile(id: sid, configDir: configDir) else {
-                    return .failure(APIError(message: "Couldn't find the session file"))
+                    return .failure(APIError(message: "Couldn’t find the session file"))
                 }
                 do {
                     let forked = try SessionRewind.fork(file: file, text: text, occurrenceFromEnd: occurrenceFromEnd)
@@ -619,7 +670,7 @@ final class ClaudeWorkspace {
         do {
             try chat.markdownTranscript(title: tab.title).write(to: url, atomically: true, encoding: .utf8)
         } catch {
-            chat.lastError = "Couldn't export the conversation: " + error.localizedDescription
+            chat.lastError = "Couldn’t export the conversation: " + error.localizedDescription
         }
     }
 
@@ -636,7 +687,7 @@ final class ClaudeWorkspace {
             try FileManager.default.trashItem(at: s.file, resultingItemURL: nil)
         } catch {
             let failed = NSAlert()
-            failed.messageText = "Couldn't move the session to the Trash"
+            failed.messageText = "Couldn’t move the session to the Trash"
             failed.informativeText = error.localizedDescription
             failed.runModal()
             return
@@ -696,7 +747,7 @@ final class ClaudeWorkspace {
             }.value
             if case .failure(let error) = outcome {
                 let failed = NSAlert()
-                failed.messageText = "Couldn't move all sessions"
+                failed.messageText = "Couldn’t move all sessions"
                 failed.informativeText = error.localizedDescription
                 failed.runModal()
             }
@@ -740,7 +791,7 @@ final class ClaudeWorkspace {
             chat.preparingWorktree = false
             switch created {
             case .failure(let error):
-                chat.lastError = "Couldn't create a worktree: " + error.localizedDescription
+                chat.lastError = "Couldn’t create a worktree: " + error.localizedDescription
                 chat.useWorktree = false
                 chat.draftRequest = text
             case .success(let path):
@@ -904,19 +955,42 @@ final class ClaudeWorkspace {
         }
         chat.onTurnFinished = { [weak self, weak tab] in
             guard let tab else { return }
-            if self?.isWatching(tab) == true {
+            let watching = self?.isWatching(tab) == true
+            if watching {
                 SessionSeen.shared.mark(tab.sessionId)
             } else {
                 tab.unread = true
-                AgentNotifier.post(tab: tab.id, kind: .agentFinished, title: "Agent finished · " + tab.title, body: AgentNotifier.snippet(tab.chat?.lastAssistantText))
             }
-            Task { await tab.git.refresh() }
+            let turn = AgentTurnSummary.scan(tab.chat?.items ?? [])
+            let snippet = AgentNotifier.snippet(tab.chat?.lastAssistantText)
+            Task { [weak self] in
+                await tab.git.refresh()
+                guard !watching, let self else { return }
+                let body = await self.finishedBody(tab, turn: turn) ?? snippet
+                AgentNotifier.post(tab: tab.id, kind: .agentFinished, title: "Agent finished · " + tab.title, body: body)
+            }
         }
         chat.onNeedsInput = { [weak self, weak tab] request in
             guard let tab, self?.isWatching(tab) != true else { return }
-            let body = request.toolName == "AskUserQuestion" ? "Your agent has a question for you" : request.toolName == "ExitPlanMode" ? "Your agent has a plan ready for review" : "Your agent needs permission: " + request.toolName
+            let tool = request.toolName.hasPrefix("mcp__") ? (request.toolName.components(separatedBy: "__").last ?? request.toolName) : request.toolName
+            let body = request.toolName == "AskUserQuestion" ? "Has a question for you." : request.toolName == "ExitPlanMode" ? "Has a plan ready. Review it before it starts." : "Wants to use \(tool). Allow or deny it in PullYard."
             AgentNotifier.post(tab: tab.id, kind: .agentInput, title: tab.title, body: body)
         }
+    }
+
+    func finishedBody(_ tab: ClaudeTab, turn: AgentTurnSummary) async -> String? {
+        let git = tab.git
+        guard git.isRepo else { return nil }
+        let prefix = ActivityNotifier.shared.app?.provider.numberPrefix ?? "#"
+        if let opened = turn.opened { return "Opened \(prefix)\(opened)" }
+        if git.ahead > 0 { return plural(git.ahead, "commit", "commits") + ", not pushed" }
+        if turn.pushed {
+            FirstRunProgress.markAgentFix()
+            if let repo = git.repo, let branch = git.branch, let number = await prNumber?(repo, branch) { return "Pushed to \(prefix)\(number)" }
+            return git.branch.map { "Pushed \($0)" } ?? "Pushed"
+        }
+        if !git.changes.isEmpty { return plural(git.changes.count, "file", "files") + " changed, not committed" }
+        return nil
     }
 
     private struct SavedTab: Codable {

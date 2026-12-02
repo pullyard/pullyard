@@ -181,7 +181,7 @@ struct MCPServerStatus: Identifiable, Hashable {
         case "connected": return "Connected"
         case "pending": return "Connecting…"
         case "needs-auth": return "Needs sign-in"
-        case "failed": return "Failed to connect"
+        case "failed": return "Couldn’t connect"
         case "disabled": return "Disabled"
         default: return status
         }
@@ -404,7 +404,7 @@ final class ChatSession {
     func start(resume: String? = nil, fork: Bool = false, model: String?, effort: String?, mode: String?, initialPrompt: String? = nil) {
         guard process == nil, let bin = ClaudeLauncher.claudeBinary else {
             if process != nil { return }
-            if ClaudeLauncher.claudeBinary == nil { lastError = "claude CLI not found" }
+            if ClaudeLauncher.claudeBinary == nil { lastError = "Claude Code isn’t installed. Install it, then try again." }
             return
         }
         costBase = totalCost
@@ -564,7 +564,7 @@ final class ChatSession {
             queuedIDs.removeAll { $0 == id }
             moveToEnd(prompt.id)
             guard write(userMessage(prompt.text, images: prompt.images)) else {
-                items.append(.notice(id: UUID().uuidString, text: "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.", isError: true))
+                items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
                 return
             }
             injectedThisTurn += 1
@@ -601,7 +601,7 @@ final class ChatSession {
 
     private func deliver(_ text: String, images: [ChatImage]) {
         guard write(userMessage(text, images: images)) else {
-            items.append(.notice(id: UUID().uuidString, text: "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.", isError: true))
+            items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
             busy = false
             return
         }
@@ -1056,7 +1056,6 @@ final class ChatSession {
             items.append(.tool(call))
         }
         pendingPermissions.append(p)
-        (NSApp as NSApplication?)?.requestUserAttention(.informationalRequest)
         onNeedsInput?(p)
     }
 
@@ -1101,7 +1100,7 @@ final class ChatSession {
             guard let rollback else { return }
             rollback.undo()
             let reason = (r["error"] as? String).map { ": " + $0 } ?? ""
-            items.append(.notice(id: UUID().uuidString, text: "Couldn't change \(rollback.label)\(reason)", isError: true))
+            items.append(.notice(id: UUID().uuidString, text: "Couldn’t change \(rollback.label)\(reason)", isError: true))
             return
         }
         guard let body = r["response"] as? [String: Any] else { return }

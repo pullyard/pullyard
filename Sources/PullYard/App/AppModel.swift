@@ -125,7 +125,7 @@ enum SidebarSection: Hashable {
 }
 
 enum ToastKind: Equatable {
-    case info, error, merged, approved
+    case info, error, merged, approved, sailed, queueClear, notice, fixLanded, ask
 }
 
 struct ToastAction {
@@ -194,8 +194,10 @@ final class AppModel {
         }
     }
     @ObservationIgnored private var lastListSection: SidebarSection?
+    private(set) var detailSection: SidebarSection?
     var detailRoot: Route? {
         didSet {
+            if detailRoot != nil { detailSection = section }
             guard detailRoot != oldValue, phase == .loggedIn, !Demo.isOn else { return }
             let stored = detailRoot.flatMap { NavigationMemory.encode($0, account: cacheAccount) }
             UserDefaults.standard.set(stored, forKey: NavigationMemory.routeKey)
@@ -237,6 +239,7 @@ final class AppModel {
               let stored = UserDefaults.standard.string(forKey: NavigationMemory.routeKey),
               let route = NavigationMemory.decode(stored, account: cacheAccount) else { return }
         detailRoot = route
+        detailSection = nil
         remember(route)
     }
 
@@ -272,6 +275,7 @@ final class AppModel {
     var toastIsError = false
     var toastKind: ToastKind = .info
     var toastAction: ToastAction?
+    var toastDetail: String?
     var toastSerial = 0
     var pendingCode: CodeOpenRequest?
     var reviewRequests: [SearchItem] = []
@@ -279,6 +283,38 @@ final class AppModel {
     var reviewRequestCount = 0 { didSet { DockBadge.set(reviews: reviewRequestCount) } }
     var myPRCount = 0
     var focusCounts: (scope: String, reviews: Int, mine: Int)?
+
+    var myPRSummary: MyPRSummary {
+        let account = cacheAccount
+        let focus = RepoFocus.shared
+        return MyPRSummary(myPRs.filter { focus.includes($0.repository.nameWithOwner, account: account) })
+    }
+
+    var fixableNow: [FixableItem] {
+        let account = cacheAccount
+        let focus = RepoFocus.shared
+        return FixableItem.list(myPRs.filter { focus.includes($0.repository.nameWithOwner, account: account) })
+    }
+
+    func unresolvedCount(_ item: SearchItem) -> Int? {
+        guard item.isPR else { return nil }
+        return item.unresolvedThreadCount ?? myPRs.first { $0.url == item.url }?.unresolvedThreadCount
+    }
+
+    func openFix(_ fix: FixableItem) {
+        prModel(fix.item.ref)?.pendingIntent = fix.comments > 0 ? .fixComments : .fixChecks
+        open(fix.item.route)
+    }
+
+    var standupMarkdown: String {
+        StandupStatus.markdown(myPRs, prefix: provider.numberPrefix, title: provider == .gitlab ? "My merge requests" : "My pull requests")
+    }
+
+    func copyStandup() {
+        copyToPasteboard(standupMarkdown, announce: false)
+        let count = myPRs.filter(\.isPR).count
+        showToast(count == 0 ? "Copied: no open \(provider.requestTitle)s" : "Copied status of " + plural(count, provider.requestTitle, provider.requestTitle + "s"))
+    }
 
     var sidebarReviewCount: Int {
         guard let focused = currentFocusCounts else { return reviewRequestCount }
@@ -331,6 +367,12 @@ final class AppModel {
     }
 
     init() {
+        ActivityNotifier.shared.app = self
+        Harbor.shared.start()
+        claude.prNumber = { [weak self] repo, branch in
+            guard let api = self?.api else { return nil }
+            return try? await api.repoPullRequests(repo, headRefName: branch, states: ["OPEN"], first: 1).first?.number
+        }
         DiffPrefs.settleWrapDefault()
         URLCache.shared = URLCache(memoryCapacity: 40 << 20, diskCapacity: 200 << 20)
         Diagnostics.shared.start()
@@ -340,6 +382,7 @@ final class AppModel {
             AppDelegate.workspace = self?.claude
             AppDelegate.flushDrafts = { [weak self] in self?.flushDrafts() }
             ForegroundActivity.start()
+            if let self { MorningDigest.shared.start(app: self) }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -704,7 +747,7 @@ final class AppModel {
     var frontHasRefreshPill: Bool {
         guard forge == nil else { return false }
         switch frontRoute {
-        case .pr?, .issue?: return true
+        case .issue?, .project?, .repo?: return true
         default: return false
         }
     }
@@ -720,7 +763,7 @@ final class AppModel {
         return t
     }
 
-    private var mainWindowVisible: Bool {
+    var mainWindowVisible: Bool {
         let windows = NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("main") == true }
         guard !windows.isEmpty else { return true }
         return windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
@@ -854,12 +897,21 @@ final class AppModel {
             guard let item = (reviewRequests + myPRs).first(where: { $0.url == target.url }) else { return openInBrowser(target.url) }
             if section?.isFullWidth != false { section = .prs(forgeCaps.pullFilters.first ?? .mine) }
             forgeSelection = item
+            if let intent = target.intent { prModel(item.ref)?.pendingIntent = intent }
             NSApp.activate(ignoringOtherApps: true)
         } else if let repo = RepoRef(full: target.repo) {
-            open(.pr(ItemRef(repo: repo, number: target.number)))
+            let ref = ItemRef(repo: repo, number: target.number)
+            if let intent = target.intent { prModel(ref)?.pendingIntent = intent }
+            open(.pr(ref))
         } else {
             openInBrowser(target.url)
         }
+    }
+
+    func isFront(_ ref: ItemRef) -> Bool {
+        guard mainWindowVisible else { return false }
+        if forge != nil { return forgeSelection?.ref == ref }
+        return ShortLink.ref(route: frontRoute) == ref
     }
 
     static let maxLinkPromptLength = 8000
@@ -912,7 +964,7 @@ final class AppModel {
                 alert.messageText = "Start a Claude session from a link?"
                 if let prompt, prompt.count > Self.maxLinkPromptLength {
                     alert.alertStyle = .warning
-                    alert.informativeText = "The link's prompt is \(prompt.count) characters long, which is more than PullYard accepts from a link (\(Self.maxLinkPromptLength))."
+                    alert.informativeText = "The link’s prompt is \(prompt.count) characters long, which is more than PullYard accepts from a link (\(Self.maxLinkPromptLength))."
                     alert.addButton(withTitle: "OK")
                     alert.runModal()
                     return
@@ -1012,26 +1064,30 @@ final class AppModel {
         withAnimation(Motion.fade) {
             toast = nil
             toastAction = nil
+            toastDetail = nil
         }
     }
 
-    func showToast(_ text: String, isError: Bool = false, kind: ToastKind? = nil, action: ToastAction? = nil) {
+    func showToast(_ text: String, isError: Bool = false, kind: ToastKind? = nil, detail: String? = nil, action: ToastAction? = nil) {
         toastTask?.cancel()
         withAnimation(Motion.quick) {
             toast = text
             toastIsError = isError
             toastKind = kind ?? (isError ? .error : .info)
             toastAction = action
+            toastDetail = detail
             toastSerial += 1
         }
-        AccessibilityNotification.Announcement(action.map { "\(text). \($0.title) available" } ?? text).post()
-        let seconds: Double = isError ? 8 : (action != nil ? 5 : (kind == nil || kind == .info ? 1.8 : 3))
+        let spoken = detail.map { "\(text). \($0)" } ?? text
+        AccessibilityNotification.Announcement(action.map { "\(spoken). \($0.title) available" } ?? spoken).post()
+        let seconds: Double = isError ? 8 : (kind == .sailed || action != nil ? 5 : (kind == nil || kind == .info ? 1.8 : 3))
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             withAnimation(Motion.fade) {
                 self?.toast = nil
                 self?.toastAction = nil
+                self?.toastDetail = nil
             }
         }
     }
@@ -1200,7 +1256,7 @@ final class AppModel {
             do {
                 let mine = try await forge.pullRequests(.mine, state: .open)
                 guard self.forge === forge else { return }
-                myPRs = Array(mine.prefix(10))
+                myPRs = Array(mine.prefix(50))
                 myPRCount = mine.count
                 seenMine = mine
             } catch { failure = failure ?? error }
@@ -1217,5 +1273,17 @@ final class AppModel {
             unreadCount = 0
         }
         recordSync(failure)
+    }
+}
+
+struct MyPRSummary {
+    let failing: [SearchItem]
+    let ready: [SearchItem]
+    let changesRequested: [SearchItem]
+
+    init(_ items: [SearchItem]) {
+        failing = items.filter { ["FAILURE", "ERROR"].contains($0.ciState ?? "") }
+        ready = items.filter { $0.isDraft != true && $0.reviewDecision == "APPROVED" && $0.ciState == "SUCCESS" && $0.mergeable != "CONFLICTING" }
+        changesRequested = items.filter { $0.reviewDecision == "CHANGES_REQUESTED" }
     }
 }

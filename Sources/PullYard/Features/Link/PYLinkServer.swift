@@ -261,7 +261,7 @@ final class PYLinkServer {
                     lastError = "Pairing stopped after too many wrong attempts. Show a new code to try again."
                 }
             }
-            return reject(client, hello: hello, authKey: authKey, reason: wantsPairing ? "The pairing code didn't match. Scan the code on \(desktopName) again." : "This iPhone isn't paired with \(desktopName). Pair it again from PullYard Settings → iPhone.")
+            return reject(client, hello: hello, authKey: authKey, reason: wantsPairing ? "The pairing code didn’t match. Scan the code on \(desktopName) again." : "This iPhone isn’t paired with \(desktopName). Pair it again from PullYard Settings → iPhone.")
         }
         var index = devices.firstIndex { $0.key == hello.deviceKey }
         if wantsPairing {
@@ -272,12 +272,12 @@ final class PYLinkServer {
             cancelPairing()
         }
         guard let index else {
-            return reject(client, hello: hello, authKey: authKey, reason: "This iPhone isn't paired with \(desktopName). Pair it again from PullYard Settings → iPhone.")
+            return reject(client, hello: hello, authKey: authKey, reason: "This iPhone isn’t paired with \(desktopName). Pair it again from PullYard Settings → iPhone.")
         }
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
         var reply = PYLinkHelloReply(ok: true, desktopID: desktopID, desktopName: desktopName, nonce: PYLinkCrypto.nonce(), ephemeral: PYLinkCrypto.publicKeyString(ephemeral))
         guard let key = try? PYLinkCrypto.sessionKey(identity: identity, peer: peer, ephemeral: ephemeral, peerEphemeral: peerEphemeral, clientNonce: hello.nonce, serverNonce: reply.nonce) else {
-            return reject(client, hello: hello, authKey: authKey, reason: "Couldn't set up an encrypted connection.")
+            return reject(client, hello: hello, authKey: authKey, reason: "Couldn’t set up an encrypted connection.")
         }
         reply.proof = PYLinkCrypto.proof(reply.proofParts(hello: hello), key: authKey)
         devices[index].lastSeen = .now

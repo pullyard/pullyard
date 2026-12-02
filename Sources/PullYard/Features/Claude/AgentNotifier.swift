@@ -15,8 +15,20 @@ enum AgentNotifier {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
         content.threadIdentifier = "agents"
+        if kind == .agentInput {
+            content.sound = .default
+            content.categoryIdentifier = NotifyCategory.agentInput
+            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+        } else {
+            content.interruptionLevel = .passive
+            content.categoryIdentifier = NotifyCategory.open
+        }
+        content.userInfo = [
+            ActivityNotifier.tierKey: (kind == .agentInput ? NotifyTier.high : NotifyTier.low).rawValue,
+            ActivityNotifier.toastKey: title,
+            NotificationRouter.tabKey: tab.uuidString,
+        ]
         SystemNotifications.deliver(identifier: prefix + tab.uuidString + "-" + UUID().uuidString.prefix(6), content: content)
     }
 

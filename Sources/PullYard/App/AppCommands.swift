@@ -33,12 +33,12 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .writeReview: return "Write review"
         case .approve: return "Approve"
         case .merge: return "Merge"
-        case .fixComments: return "Fix review comments with agent"
+        case .fixComments: return "Fix review comments with the agent"
         case .openInBrowser: return "Open in browser"
         case .copyShortLink: return "Copy short link"
         case .sendComment: return "Send comment"
-        case .nextInQueue: return "Next in review queue"
-        case .previousInQueue: return "Previous in review queue"
+        case .nextInQueue: return "Next review request"
+        case .previousInQueue: return "Previous review request"
         case .nextFile: return "Next and previous file"
         case .nextHunk: return "Next and previous hunk"
         case .nextComment: return "Next and previous comment"
@@ -128,7 +128,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
     var listTitle: String {
         switch self {
         case .back: return "Back and forward"
-        case .nextInQueue: return "Next and previous in review queue"
+        case .nextInQueue: return "Next and previous review request"
         case .nextSession: return "Next and previous session"
         default: return title
         }

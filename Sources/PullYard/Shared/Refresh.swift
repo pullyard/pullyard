@@ -3,6 +3,14 @@ import SwiftUI
 import WebKit
 
 enum RefreshText {
+    static func withCode(_ message: String) -> String {
+        APIError.technicalDetail(for: message).map { "\(message) (\($0))" } ?? message
+    }
+
+    static func clock(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
+
     static func ago(_ updated: Date, now: Date) -> String {
         let s = max(0, Int(now.timeIntervalSince(updated)))
         switch s {
@@ -22,17 +30,37 @@ enum RefreshFailure {
         if let rateLimitedUntil { self = .rateLimited(rateLimitedUntil) }
         else if m.contains("rate limit") { self = .rateLimited(nil) }
         else if m.contains("offline") || m.contains("not connected") || m.contains("network connection was lost") || m.contains("could not be found") { self = .offline }
-        else if m.contains("bad credentials") || m.contains("401") || m.contains("sign in") || m.contains("unauthorized") { self = .signIn }
+        else if m.contains("bad credentials") || m.contains("401") || m.contains("sign in") || m.contains("unauthorized") || m.contains("no longer accepts") { self = .signIn }
         else { self = .other }
     }
 
-    var short: String {
+    func short(updated: Date?) -> String {
         switch self {
-        case .offline: return "Offline"
+        case .offline: return updated.map { "Offline · data from \(RefreshText.clock($0))" } ?? "Offline"
         case .rateLimited(let until?): return "Rate-limited until \(until.formatted(date: .omitted, time: .shortened))"
         case .rateLimited(nil): return "Rate-limited"
-        case .signIn: return "Sign in again"
-        case .other: return "Couldn't refresh"
+        case .signIn: return "Signed out"
+        case .other: return "Refresh failed"
+        }
+    }
+
+    func banner(service: String, updated: Date?) -> String {
+        let since = updated.map { " Showing data from \(RefreshText.clock($0))." } ?? ""
+        switch self {
+        case .offline: return "Can’t reach \(service).\(since)"
+        case .rateLimited: return "\(service) rate limit reached.\(since)"
+        case .signIn: return "\(service) signed you out. Sign in again to keep things updating."
+        case .other: return "Couldn’t update from \(service).\(since)"
+        }
+    }
+
+    var reason: String? {
+        switch self {
+        case .offline: return "You’re offline, or the server can’t be reached. Check your connection and try again."
+        case .rateLimited(let until?): return "Too many requests for now. Try again after \(until.formatted(date: .omitted, time: .shortened))."
+        case .rateLimited(nil): return "Too many requests for now. Try again in a minute."
+        case .signIn: return "This account was signed out. Sign in again to continue."
+        case .other: return nil
         }
     }
 }
@@ -74,7 +102,7 @@ struct RefreshStatus: View {
         }
         .font(.syCaption)
         .fixedSize()
-        .help(error.map { "Last refresh failed: \($0)" } ?? "Refresh (⌘R) · ⌘R refreshes everything")
+        .help(error.map { "Last refresh failed: \(RefreshText.withCode($0))" } ?? "Refresh (⌘R) · ⌘R refreshes everything")
     }
 
     private func isStale(now: Date) -> Bool {
@@ -89,7 +117,7 @@ struct RefreshStatus: View {
         }
         if let error {
             let failure = RefreshFailure(error, rateLimitedUntil: app?.rateLimitedUntil)
-            return failure.short
+            return failure.short(updated: updated)
         }
         guard let updated else { return compact ? "" : "Not updated yet" }
         let ago = RefreshText.ago(updated, now: now)
@@ -110,7 +138,7 @@ struct RefreshPill: View {
         }
         .buttonStyle(.borderless)
         .disabled(refreshing)
-        .help(error.map { "Last refresh failed: \($0). Click to retry" } ?? "Refresh this view · ⌘R refreshes everything")
+        .help(error.map { "Last refresh failed: \(RefreshText.withCode($0)) Click to retry." } ?? "Refresh this view · ⌘R refreshes everything")
         .accessibilityLabel("Refresh")
     }
 }
@@ -132,8 +160,8 @@ struct RefreshFooter: View {
 }
 
 extension View {
-    func liveRefresh(updated: Date?, refreshing: Bool, error: String? = nil, footer: Bool = true, web: Bool = false, button: Bool = true, revealOnTick: Bool? = nil, action: @escaping @MainActor () async -> Void) -> some View {
-        modifier(LiveRefreshModifier(updated: updated, refreshing: refreshing, error: error, footer: footer, web: web, button: button, revealOnTick: revealOnTick ?? footer, action: action))
+    func liveRefresh(updated: Date?, refreshing: Bool, error: String? = nil, delta: RowDelta? = nil, footer: Bool = true, web: Bool = false, button: Bool = true, revealOnTick: Bool? = nil, action: @escaping @MainActor () async -> Void) -> some View {
+        modifier(LiveRefreshModifier(updated: updated, refreshing: refreshing, error: error, delta: delta, footer: footer, web: web, button: button, revealOnTick: revealOnTick ?? footer, action: action))
     }
 }
 
@@ -149,6 +177,7 @@ private struct LiveRefreshModifier: ViewModifier {
     let updated: Date?
     let refreshing: Bool
     let error: String?
+    let delta: RowDelta?
     let footer: Bool
     let web: Bool
     let button: Bool
@@ -163,6 +192,7 @@ private struct LiveRefreshModifier: ViewModifier {
     @State private var revealing = false
     @State private var sawRefreshing = false
     @State private var manual = false
+    @State private var runStart: Date?
     @Environment(\.detailKey) private var detailKey
 
     private var held: Bool { phase != .idle }
@@ -173,27 +203,18 @@ private struct LiveRefreshModifier: ViewModifier {
             scrollArea(content)
                 .background(ScrollPullProbe(pull: $pull, scrollTopToken: scrollTopToken, settleToken: settleToken, onTrigger: pulled))
                 .overlay(alignment: .top) {
-                    PullIndicator(pull: pull, phase: phase)
+                    PullIndicator(pull: pull, phase: phase, doneText: doneText)
                         .allowsHitTesting(false)
                 }
                 .clipped()
                 .onChange(of: pull >= pullThreshold) { _, armed in
                     if armed { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
                 }
-            if footer {
-                RefreshFooter(updated: updated, refreshing: refreshing && phase == .idle, error: error) {
-                    manualRefresh()
-                }
-            }
         }
         .panelToolbar {
             if showsButton {
                 ToolbarItem {
-                    Button(action: manualRefresh) {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                    .help("Refresh (⌘R)")
-                    .disabled(phase != .idle)
+                    RefreshPill(updated: updated, refreshing: refreshing || phase != .idle, error: error, action: manualRefresh)
                 }
             }
         }
@@ -215,6 +236,11 @@ private struct LiveRefreshModifier: ViewModifier {
         }
     }
 
+    private var doneText: String {
+        guard let delta, let runStart, delta.at >= runStart else { return "Updated just now" }
+        return delta.summary
+    }
+
     private func pulled() {
         guard phase == .idle else { return }
         if let lastPull, Date().timeIntervalSince(lastPull) < pullCooldown { return }
@@ -231,6 +257,7 @@ private struct LiveRefreshModifier: ViewModifier {
     }
 
     private func run() {
+        runStart = Date()
         withAnimation(Motion.insert) { phase = .loading }
         Task { @MainActor in
             await action()
@@ -244,6 +271,7 @@ private struct LiveRefreshModifier: ViewModifier {
         scrollTopToken += 1
         manual = true
         revealing = true
+        runStart = Date()
         sawRefreshing = refreshing
         withAnimation(Motion.insert) { phase = .loading }
         Task { @MainActor in
@@ -272,6 +300,7 @@ private struct LiveRefreshModifier: ViewModifier {
 private struct PullIndicator: View {
     let pull: CGFloat
     let phase: PullPhase
+    var doneText = "Updated just now"
 
     private var progress: CGFloat { min(1, pull / pullThreshold) }
 
@@ -281,8 +310,8 @@ private struct PullIndicator: View {
             switch phase {
             case .done:
                 HStack(spacing: 5) {
-                    Image(systemName: "checkmark").font(.syCaption2.weight(.bold)).foregroundStyle(Color.syMuted)
-                    Text("Updated just now").font(.syCaption.weight(.medium)).foregroundStyle(Color.syMuted)
+                    Image(systemName: "checkmark").font(.syCaption2.weight(.semibold)).foregroundStyle(Color.syMuted)
+                    Text(doneText).font(.syCaption.weight(.medium)).foregroundStyle(Color.syMuted)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -295,7 +324,7 @@ private struct PullIndicator: View {
                     .pyGlassCapsule(outline: false)
             case .idle:
                 let scale = 0.75 + 0.25 * progress
-                PullYardLogoMark(progress: Double(progress), size: 30 * scale)
+                ShipLineMark(progress: Double(progress), size: 30 * scale)
                     .padding(.horizontal, 8 * scale)
                     .padding(.vertical, 3 * scale)
                     .pyGlassCapsule(outline: false)

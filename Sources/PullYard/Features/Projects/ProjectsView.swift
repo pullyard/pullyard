@@ -45,7 +45,7 @@ struct ProjectsListView: View {
         }
         .overlay {
             if loading && projects.isEmpty {
-                PullYardLoader(size: 44)
+                SkeletonRows(avatar: false)
             } else if app.hasProjectScope, let error, !error.contains("scope"), projects.isEmpty {
                 ListErrorNote(message: error, centered: true) { await load() }
             } else if app.hasProjectScope, error == nil, !loading, !projects.contains(where: { showClosed || !$0.closed }) {
@@ -58,7 +58,7 @@ struct ProjectsListView: View {
             }
         }
         .liveRefresh(updated: lastUpdated, refreshing: loading, error: projects.isEmpty ? nil : error) { await load() }
-        .columnTitle("Projects")
+        .columnTitle("Projects", subtitle: projectsSubtitle)
         .panelToolbar {
             ToolbarItem {
                 Toggle(isOn: $showClosed) { Label("Closed", systemImage: "archivebox") }.help("Show closed")
@@ -68,6 +68,12 @@ struct ProjectsListView: View {
         .onChange(of: app.refreshTick) { Task { await load() } }
         .onLiveTick { await load() }
         .onChange(of: showClosed) { rows.ingest(projects.filter { showClosed || !$0.closed }.map(\.id), mode: .cascade) }
+    }
+
+    private var projectsSubtitle: String {
+        let open = projects.filter { !$0.closed }.count
+        if projects.isEmpty { return "" }
+        return showClosed ? plural(projects.count, "project", "projects") : plural(open, "open project", "open projects")
     }
 
     private func load(first: Bool = false) async {
@@ -80,6 +86,9 @@ struct ProjectsListView: View {
             projects = fetched
             lastUpdated = Date()
             error = nil
+            if app.section == .projects, app.detailRoot == nil, let first = fetched.first(where: { !$0.closed }) {
+                app.detailRoot = .project(first.ref)
+            }
         } catch {
             if isCancellation(error) { return }
             self.error = error.localizedDescription
@@ -95,9 +104,9 @@ struct ScopeHint: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 IconTile(systemImage: "key.fill", color: .syAmber, size: 22)
-                Text("Token is missing Projects scopes").font(.syCallout.weight(.semibold)).foregroundStyle(Color.syText)
+                Text("This token can’t read Projects yet").font(.syCallout.weight(.semibold)).foregroundStyle(Color.syText)
             }
-            Text("Run this in Terminal, then click “Refresh Token”:").font(.syCaption).foregroundStyle(Color.syMuted)
+            Text("Run this in Terminal, then click “Refresh token”:").font(.syCaption).foregroundStyle(Color.syMuted)
             Text("gh auth refresh -s read:project,project")
                 .font(.syCaption.monospaced())
                 .foregroundStyle(Color.syText)
@@ -107,8 +116,9 @@ struct ScopeHint: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card(radius: 6, fill: .sySunken)
             HStack {
-                Button("Copy Command") { copyToPasteboard("gh auth refresh -s read:project,project") }
-                Button("Refresh Token from gh") {
+                Button("Copy command") { copyToPasteboard("gh auth refresh -s read:project,project") }
+                    .fixedSize()
+                Button("Refresh token") {
                     busy = true
                     Task {
                         await app.refreshTokenFromGH()
@@ -117,6 +127,8 @@ struct ScopeHint: View {
                     }
                 }
                 .disabled(busy)
+                .fixedSize()
+                .help("Reload the token from the gh command-line tool")
             }
             .controlSize(.small)
         }
@@ -224,7 +236,7 @@ struct ProjectBoardView: View {
                 if model.detail != nil {
                     board(model)
                 } else if let e = model.error {
-                    ErrorStateView(message: e) { Task { await model.load() } }
+                    ErrorStateView(title: "Couldn’t load this project", message: e) { Task { await model.load() } }
                 } else {
                     LoadingView()
                 }
@@ -232,7 +244,7 @@ struct ProjectBoardView: View {
                 LoadingView()
             }
         }
-        .detailTitle(project.title)
+        .detailTitle(project.title, subtitle: boardSubtitle)
         .task(id: project) {
             guard let api = app.api else { return }
             let m = ProjectBoardModel(ref: project, api: api)
@@ -241,6 +253,11 @@ struct ProjectBoardView: View {
         }
         .onChange(of: app.refreshTick) { Task { await model?.load() } }
         .onLiveTick { await model?.load() }
+    }
+
+    private var boardSubtitle: String {
+        guard let model, model.detail != nil else { return "" }
+        return plural(model.items.count, "item", "items")
     }
 
     private func board(_ model: ProjectBoardModel) -> some View {
@@ -260,18 +277,18 @@ struct ProjectBoardView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
             }
             .scrollIndicators(.automatic)
-            RefreshFooter(updated: model.lastUpdated, refreshing: model.loading, error: model.error) {
-                Task { await model.load() }
-            }
         }
         .background { PYBackdrop(tints: Array(Set(columns.map(\.color)).sorted().map(projectColor).prefix(4))).equatable() }
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                RefreshPill(updated: model.lastUpdated, refreshing: model.loading, error: model.error) {
+                    Task { await model.load() }
+                }
                 Button { openInBrowser(project.url) } label: { Label("Open in Browser", systemImage: "safari") }
                     .help("Open in browser")
             }
         }
-        .alert("Error", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+        .alert("Couldn’t move the card", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK") {}
         } message: {
             Text(model.actionError ?? "")
@@ -374,7 +391,7 @@ struct BoardDistribution: View {
         HStack(spacing: 2) {
             ForEach(filled, id: \.id) { col in
                 Capsule()
-                    .fill(projectColor(col.color).gradient)
+                    .fill(projectColor(col.color))
                     .frame(width: max(6, 150 * CGFloat(col.items.count) / CGFloat(total)))
                     .help("\(col.name): \(col.items.count)")
             }
@@ -399,7 +416,7 @@ struct ProjectColumn: View {
     @State private var targeted = false
 
     private var tint: Color { projectColor(column.color) }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 20, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -428,8 +445,7 @@ struct ProjectColumn: View {
         .frame(width: 300)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(alignment: .top) {
-            LinearGradient(colors: [tint.opacity(targeted ? 0.30 : (scheme == .dark ? 0.16 : 0.12)), tint.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 140)
+            tint.opacity(targeted ? 0.08 : 0)
                 .allowsHitTesting(false)
         }
         .background(shape.fill(Color.syPanel.opacity(scheme == .dark ? 0.55 : 0.6)))
@@ -539,7 +555,7 @@ struct ProjectCard: View {
                         }
                         if assignees.count > 4 {
                             Text("+\(assignees.count - 4)")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(Color.syMuted)
                                 .frame(width: 20, height: 20)
                                 .background(Circle().fill(Color.sySunken))
@@ -556,7 +572,7 @@ struct ProjectCard: View {
         .onScrollSafeHover { h in withAnimation(Motion.fade) { hovering = h } }
 
         if let route = c?.route {
-            NavigationLink(value: route) { content }.buttonStyle(.plain)
+            NavigationLink(value: route) { content }.buttonStyle(PYPress())
         } else {
             content
         }

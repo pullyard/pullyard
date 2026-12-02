@@ -18,6 +18,8 @@ struct LoginView: View {
     @State private var prefilled: GitAccount?
     @State private var deviceUsesBundled = false
     @State private var deviceStarting = false
+    @State private var showOther = false
+    @State private var ghReady: Bool?
 
     private var provider: GitProvider { GitProvider(rawValue: providerRaw) ?? .github }
 
@@ -69,91 +71,32 @@ struct LoginView: View {
                             .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.syAmber.opacity(Tint.chip)))
                             .accessibilityLabel("Notice: \(notice)")
                     }
-                    Picker("Service", selection: $providerRaw) {
-                        ForEach(GitProvider.allCases) { Text($0.shortTitle).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    if provider.hostEditable {
-                        card {
-                            cardTitle("\(provider.title) server", icon: "server.rack", color: .syTeal)
-                            TextField(provider.hostPlaceholder, text: $host)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-
-                    if oneClick {
-                        card {
-                            cardTitle("Sign in with GitHub", icon: "globe", color: .syIndigo)
-                            Text("Opens github.com in your browser. Enter the code shown here and you're in — no token to copy.")
-                                .font(.syCallout).foregroundStyle(Color.syMuted)
-                            if let device, deviceUsesBundled {
-                                deviceCodeRow(device)
-                            } else {
-                                Button {
-                                    startDevice(clientOverride: Self.bundledGitHubClientID)
-                                } label: {
-                                    Label("Sign in with GitHub", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
-                                }
-                                .pyGlassButton(prominent: true)
-                                .controlSize(.large)
-                                .disabled(deviceStarting)
-                            }
-                        }
-                    }
-
-                    if let _ = cliBinary {
-                        card {
-                            cardTitle(provider == .gitlab ? "GitLab CLI" : "GitHub CLI", icon: "terminal.fill", color: .sySky)
-                            Text(provider == .gitlab ? "Use the token you're signed in with in `glab`." : "Use the token you're signed in with in `gh`.").font(.syCallout).foregroundStyle(Color.syMuted)
-                            Button {
-                                signInWithCLI()
-                            } label: {
-                                Label(provider == .gitlab ? "Sign in with glab" : "Sign in with gh", systemImage: "terminal").frame(maxWidth: .infinity)
-                            }
-                            .pyGlassButton(prominent: true)
-                            .controlSize(.large)
-                            .disabled(effectiveHost.isEmpty || busy)
-                        }
+                    if provider == .github {
+                        primaryCard
                     }
 
                     card {
-                        cardTitle(provider == .bitbucket ? "API token" : "Personal Access Token", icon: "key.fill", color: .syAmber)
-                        Text(provider.tokenHint).font(.syCallout).foregroundStyle(Color.syMuted)
-                        if provider == .bitbucket {
-                            TextField("Atlassian account email", text: $email)
-                                .textFieldStyle(.roundedBorder)
-                                .textContentType(.username)
-                        }
-                        HStack {
-                            SecureField(provider.tokenPlaceholder, text: $token)
-                                .textFieldStyle(.roundedBorder)
-                                .onSubmit(loginWithToken)
-                            Button("Sign in", action: loginWithToken)
-                                .pyGlassButton(prominent: true)
-                                .disabled(!canSubmitToken || busy)
-                        }
-                        if let url = provider.tokenCreateURL(host: effectiveHost) {
-                            Button(provider == .bitbucket ? "Create an API token at id.atlassian.com" : "Create a token on \(effectiveHost)") {
-                                openInBrowser(url)
+                        DisclosureGroup(isExpanded: Binding(get: { showOther || provider != .github || !hasPrimary }, set: { showOther = $0 })) {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Picker("Service", selection: $providerRaw) {
+                                    ForEach(GitProvider.allCases) { Text($0.shortTitle).tag($0.rawValue) }
+                                }
+                                .pickerStyle(.segmented).tint(Color.sySlateFill)
+                                .labelsHidden()
+                                otherMethods
                             }
-                            .buttonStyle(.link)
-                        }
-                    }
-
-                    if supportsDevice {
-                        card {
-                            DisclosureGroup(isExpanded: $showDevice) {
-                                deviceContent.padding(.top, 6)
-                            } label: {
-                                cardTitle(oneClick ? "Use your own OAuth App" : "Sign in via browser (OAuth Device Flow)", icon: oneClick ? "gearshape" : "globe", color: .syIndigo)
-                            }
+                            .padding(.top, 10)
+                        } label: {
+                            Text("Other services and sign-in methods")
+                                .font(.syCallout.weight(.medium))
+                                .foregroundStyle(Color.syText)
+                                .contentShape(Rectangle())
+                                .onTapGesture { withAnimation(Motion.settle) { showOther.toggle() } }
                         }
                     }
 
                     if embedded {
-                        Label("Adding an account switches to it. A new account gets its own Agents sign-in; the first account keeps the one you already use.", systemImage: "info.circle")
+                        Label("Adding an account switches to it. A new account gets its own agent sign-in; the first account keeps the one you already use.", systemImage: "info.circle")
                             .font(.syCaption)
                             .foregroundStyle(Color.syMuted)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -184,9 +127,126 @@ struct LoginView: View {
         }
         .background { if !embedded { WelcomeBackdrop() } }
         .onAppear(perform: providerChanged)
+        .task {
+            guard GHCLI.binary != nil else {
+                ghReady = false
+                return
+            }
+            ghReady = (try? await GHCLI.token(host: GitProvider.github.defaultHost)).map { !$0.isEmpty } ?? false
+        }
         .onChange(of: providerRaw) { providerChanged() }
         .onChange(of: clientID) { UserDefaults.standard.set(clientID, forKey: clientIDKey) }
         .onDisappear { deviceTask?.cancel() }
+    }
+
+    private var cliPrimary: Bool { provider == .github && ghReady == true }
+
+    private var hasPrimary: Bool { cliPrimary || oneClick }
+
+    @ViewBuilder
+    private var primaryCard: some View {
+        if cliPrimary {
+            card {
+                cardTitle("Sign in with GitHub", icon: "person.crop.circle.fill", color: .sySky)
+                Text("The GitHub CLI on this Mac is signed in, so PullYard can use that sign-in. Nothing to copy.")
+                    .font(.syCallout).foregroundStyle(Color.syMuted)
+                Button {
+                    signInWithCLI()
+                } label: {
+                    Label("Sign in with GitHub", systemImage: "arrow.right.circle").frame(maxWidth: .infinity)
+                }
+                .pyGlassButton(prominent: true)
+                .controlSize(.large)
+                .disabled(busy)
+            }
+        } else if oneClick {
+            card {
+                cardTitle("Sign in with GitHub", icon: "person.crop.circle.fill", color: .sySky)
+                Text("Opens github.com in your browser. Enter the code shown here and you’re in. No token to copy.")
+                    .font(.syCallout).foregroundStyle(Color.syMuted)
+                if let device, deviceUsesBundled {
+                    deviceCodeRow(device)
+                } else {
+                    Button {
+                        startDevice(clientOverride: Self.bundledGitHubClientID)
+                    } label: {
+                        Label("Sign in with GitHub", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
+                    }
+                    .pyGlassButton(prominent: true)
+                    .controlSize(.large)
+                    .disabled(deviceStarting)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var otherMethods: some View {
+        if provider.hostEditable {
+            section("\(provider.title) server", icon: "server.rack", color: .syTeal) {
+                TextField(provider.hostPlaceholder, text: $host)
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+
+        if cliPrimary, oneClick {
+            section("Sign in with the browser", icon: "globe", color: .syIndigo) {
+                Text("Opens github.com and asks for a short code.").font(.syCallout).foregroundStyle(Color.syMuted)
+                if let device, deviceUsesBundled {
+                    deviceCodeRow(device)
+                } else {
+                    Button("Sign in with the browser") { startDevice(clientOverride: Self.bundledGitHubClientID) }
+                        .disabled(deviceStarting)
+                }
+            }
+        }
+
+        if cliBinary != nil, !cliPrimary {
+            section(provider == .gitlab ? "GitLab CLI" : "GitHub CLI", icon: "terminal.fill", color: .sySky) {
+                Text(provider == .gitlab ? "Use the token you’re signed in with in `glab`." : "Use the token you’re signed in with in `gh`.").font(.syCallout).foregroundStyle(Color.syMuted)
+                Button(provider == .gitlab ? "Sign in with glab" : "Sign in with gh") { signInWithCLI() }
+                    .disabled(effectiveHost.isEmpty || busy)
+            }
+        }
+
+        section(provider == .bitbucket ? "API token" : "Personal access token", icon: "key.fill", color: .syAmber) {
+            Text(provider.tokenHint).font(.syCallout).foregroundStyle(Color.syMuted)
+            if provider == .bitbucket {
+                TextField("Atlassian account email", text: $email)
+                    .textFieldStyle(.roundedBorder)
+                    .textContentType(.username)
+            }
+            HStack {
+                SecureField(provider.tokenPlaceholder, text: $token)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(loginWithToken)
+                Button("Sign in", action: loginWithToken)
+                    .pyGlassButton(prominent: !hasPrimary || provider != .github)
+                    .disabled(!canSubmitToken || busy)
+            }
+            if let url = provider.tokenCreateURL(host: effectiveHost) {
+                Button(provider == .bitbucket ? "Create an API token at id.atlassian.com" : "Create a token on \(effectiveHost)") {
+                    openInBrowser(url)
+                }
+                .buttonStyle(.link)
+            }
+        }
+
+        if supportsDevice {
+            DisclosureGroup(isExpanded: $showDevice) {
+                deviceContent.padding(.top, 6)
+            } label: {
+                cardTitle(oneClick ? "Use your own OAuth App" : "Sign in via browser (OAuth Device Flow)", icon: oneClick ? "gearshape" : "globe", color: .syIndigo)
+            }
+        }
+    }
+
+    private func section<C: View>(_ title: String, icon: String, color: Color, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            cardTitle(title, icon: icon, color: color)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -232,7 +292,7 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Text(device.userCode)
-                    .font(.syTitle.monospaced().weight(.bold))
+                    .font(.syTitle.monospaced().weight(.semibold))
                     .foregroundStyle(Color.syText)
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
@@ -251,7 +311,7 @@ struct LoginView: View {
                 }
                 .buttonStyle(.link)
             }
-            Text("The code is copied. Paste it at \(device.verificationUri) — you'll be signed in automatically.").font(.syCaption).foregroundStyle(Color.syMuted)
+            Text("The code is copied. Paste it at \(device.verificationUri) — you’ll be signed in automatically.").font(.syCaption).foregroundStyle(Color.syMuted)
         }
     }
 
@@ -285,6 +345,7 @@ struct LoginView: View {
     }
 
     private func providerChanged() {
+        if provider != .github { showOther = true }
         host = provider.defaultHost
         if let a = prefilled, a.provider == provider {
             host = a.host
@@ -374,10 +435,10 @@ private struct WelcomeHero: View {
                 .shadow(color: Color.syViolet.opacity(0.18), radius: 28, y: 10)
                 .padding(.bottom, 4)
             Text("PullYard")
-                .font(.sy(size: 36, weight: .bold))
+                .font(.sy(size: 36, weight: .semibold))
                 .foregroundStyle(Color.syText)
                 .welcomeStage(1.15 * pace)
-            Text("Pull requests, without the browser")
+            Text("Pull requests on GitHub, GitLab and Bitbucket, without the browser")
                 .font(.syTitle3)
                 .foregroundStyle(Color.syMuted)
                 .welcomeStage(1.3 * pace)
@@ -394,7 +455,7 @@ private struct WelcomeFeature {
     let detail: String
 
     static let all = [
-        WelcomeFeature(icon: "tray.full.fill", color: .sySky, title: "Inbox for reviews", detail: "Review requests, mentions and your PRs in one live list."),
+        WelcomeFeature(icon: "tray.full.fill", color: .sySky, title: "One list for reviews", detail: "Review requests, mentions and your pull requests in one live list."),
         WelcomeFeature(icon: "arrow.triangle.merge", color: .syViolet, title: "Review & merge", detail: "Diffs, threads and checks — no browser tab needed."),
         WelcomeFeature(icon: "wand.and.sparkles", color: .syCoral, title: "Fix with agent", detail: "Hand a failing check or review comment to an agent.")
     ]

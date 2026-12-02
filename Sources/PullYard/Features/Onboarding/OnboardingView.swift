@@ -33,8 +33,6 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(eyebrow)
                         .font(.sy(size: 12, weight: .semibold))
-                        .textCase(.uppercase)
-                        .tracking(1.2)
                         .foregroundStyle(hex(0xF07563))
                         .id("eyebrow-\(page)")
                         .transition(slide)
@@ -65,7 +63,7 @@ struct OnboardingView: View {
                 .rotation3DEffect(.degrees(reduceMotion ? 0 : Double(tilt.width) * 8), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                 .rotation3DEffect(.degrees(reduceMotion ? 0 : Double(-tilt.height) * 6), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
                 .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: floating)
-                .animation(.spring(response: 0.6, dampingFraction: 0.8), value: tilt)
+                .animation(Motion.curve(0.6), value: tilt)
             }
             .padding(.horizontal, 64)
             .padding(.bottom, 120)
@@ -180,13 +178,13 @@ struct OnboardingView: View {
     }
 
     private var title: String {
-        ["Pull requests,\nwithout the browser.", "Start every day\non Overview.", "Your keyboard\nis the fast lane.", "Know it's ready\nbefore you merge.", "Hand the fix\nto an agent."][page]
+        ["Pull requests,\nwithout the browser.", "Start every day\non Overview.", "Your keyboard\nis the fast lane.", "Know it’s ready\nbefore you merge.", "Hand the fix\nto an agent."][page]
     }
 
     private var subtitle: String {
         [
-            "PullYard is a native home for your GitHub reviews. Your token stays on this Mac, and everything refreshes on its own.",
-            "See what's waiting for you, what's failing and what's ready to merge — one glance, then jump straight in.",
+            "A native home for your code reviews on GitHub, GitLab, Bitbucket and Gitea. Your token stays on this Mac, and everything refreshes on its own.",
+            "See what’s waiting for you, what’s failing and what’s ready to merge — one glance, then jump straight in.",
             "j and k walk the list. ⇧⌘R writes a review, ⇧⌘A approves, ⌥⌘↓ opens the next review request. ⌘K finds everything else.",
             "Every requirement is checked live: reviews, checks, conflicts, branch rules. Merge asks once more before it ships.",
             "Failing checks or review comments? Start an agent from the pull request and keep reviewing while it works.",
@@ -211,7 +209,7 @@ private struct PageDots: View {
                 .accessibilityLabel("Page \(index + 1)")
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: current)
+        .animation(Motion.curve(0.4), value: current)
     }
 }
 
@@ -230,13 +228,13 @@ private struct RevealText: View {
                 HStack(spacing: size * 0.24) {
                     ForEach(Array(words.enumerated()), id: \.offset) { wordIndex, word in
                         Text(word)
-                            .font(.system(size: TextZoom.shared.size(size), weight: .semibold, design: .serif))
+                            .font(.sy(size: size, weight: .semibold))
                             .tracking(-0.6)
                             .foregroundStyle(.white)
                             .opacity(shown ? 1 : 0)
                             .blur(radius: shown || reduceMotion ? 0 : 10)
                             .offset(y: shown || reduceMotion ? 0 : 18)
-                            .animation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.1 + Double(before + wordIndex) * 0.06), value: shown)
+                            .animation(Motion.curve(0.7).delay(0.1 + Double(before + wordIndex) * 0.06), value: shown)
                     }
                 }
             }
@@ -447,14 +445,14 @@ private struct HeroScene: View {
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
-        .onAppear { withAnimation(.spring(response: 0.8, dampingFraction: 0.75)) { shown = true } }
+        .onAppear { withAnimation(Motion.curve(0.8)) { shown = true } }
     }
 }
 
 private struct OverviewScene: View {
     @State private var counts = [0, 0, 0, 0]
     private let tiles: [(String, String, UInt32, Int)] = [
-        ("Reviews waiting", "eye.fill", 0xF07563, 4),
+        ("Review requests", "eye.fill", 0xF07563, 4),
         ("Ready to merge", "arrow.triangle.merge", 0x5DBE8A, 2),
         ("Failing checks", "xmark.octagon.fill", 0xE8746A, 1),
         ("Mentioned", "at", 0x8C97E8, 3),
@@ -471,7 +469,7 @@ private struct OverviewScene: View {
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(hex(tile.2).opacity(0.2)))
                         Text("\(counts[index])")
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
+                            .font(.system(size: 30, weight: .medium))
                             .foregroundStyle(.white)
                             .contentTransition(.numericText())
                         Text(tile.0).font(.sy(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
@@ -491,7 +489,7 @@ private struct OverviewScene: View {
 
 private struct KeysScene: View {
     @State private var shown = 0
-    private let keys: [(String, String)] = [("j  k", "Next / previous"), ("⇧⌘R", "Write review"), ("⇧⌘A", "Approve"), ("⌥⌘↓", "Next in queue"), ("⌘K", "Command palette")]
+    private let keys: [(String, String)] = [("j  k", "Next / previous"), ("⇧⌘R", "Write review"), ("⇧⌘A", "Approve"), ("⌥⌘↓", "Next review request"), ("⌘K", "Command palette")]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -514,7 +512,7 @@ private struct KeysScene: View {
         .task {
             for step in 1...keys.count {
                 try? await Task.sleep(nanoseconds: 160_000_000)
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.75)) { shown = step }
+                withAnimation(Motion.curve(0.5)) { shown = step }
             }
         }
     }
@@ -558,7 +556,7 @@ private struct MergeScene: View {
                 withAnimation(.snappy) { done = step }
             }
             try? await Task.sleep(nanoseconds: 450_000_000)
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) { merged = true }
+            withAnimation(Motion.curve(0.4)) { merged = true }
         }
     }
 }

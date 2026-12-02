@@ -60,6 +60,7 @@ final class PRDetailModel {
     var refreshError: String?
     var error: String?
     var actionError: String?
+    var actionErrorTitle: String?
     var sheetDepth = 0
     var deferredError: String?
     var busy = false
@@ -118,6 +119,8 @@ final class PRDetailModel {
     @ObservationIgnored private var interdiffKey: String?
     var html = ""
     var scrollToLatestToken = 0
+    var reviewNudge = 0
+    var pendingIntent: ActivityIntent?
     var threadFocusToken = 0
     var conflicts: ConflictState?
     @ObservationIgnored private var htmlGeneration = 0
@@ -503,6 +506,7 @@ final class PRDetailModel {
         let conflicts = conflicts
         let repo = ref.repo
         let newestFirst = ConversationOrder.newestFirst
+        let hideBots = ConversationBots.hidden
         htmlGeneration += 1
         let generation = htmlGeneration
         let scrollToken = scrollToLatestToken
@@ -510,7 +514,7 @@ final class PRDetailModel {
         Task { [weak self] in
             let newHTML = await Task.detached(priority: .userInitiated) {
                 let (pr, conflicts, repo) = box.value
-                return ConversationHTML.render(pr: pr, conflicts: conflicts, repo: repo, newestFirst: newestFirst)
+                return ConversationHTML.render(pr: pr, conflicts: conflicts, repo: repo, newestFirst: newestFirst, hideBots: hideBots)
             }.value
             guard let self, generation == self.htmlGeneration, newHTML != self.html else { return }
             self.html = newHTML
@@ -713,18 +717,23 @@ final class PRDetailModel {
         defer { expandingFiles.remove(file.id) }
         do {
             guard let data = try await api.rawFile(ref.repo, ref: pr.headRefOid, path: file.id), let text = String(data: data, encoding: .utf8) else {
-                actionError = "This file can't be shown in full."
+                actionErrorTitle = "Couldn’t show the full file"
+                actionError = "This file can’t be shown in full."
                 return
             }
             var lines = text.components(separatedBy: "\n")
             if lines.last == "" { lines.removeLast() }
             guard lines.count <= 20_000 else {
+                actionErrorTitle = "Couldn’t show the full file"
                 actionError = "This file is too large to show in full."
                 return
             }
             expandedFiles[file.id] = DiffExpand.fullFile(file.lines, newText: lines)
         } catch {
-            if !isCancellation(error) { actionError = error.localizedDescription }
+            if !isCancellation(error) {
+                actionErrorTitle = "Couldn’t show the full file"
+                actionError = error.localizedDescription
+            }
         }
     }
 
@@ -784,7 +793,7 @@ final class PRDetailModel {
     }
 
     @discardableResult
-    private func run(reload: Bool = true, _ op: () async throws -> Void) async -> Bool {
+    private func run(_ failure: String, reload: Bool = true, _ op: () async throws -> Void) async -> Bool {
         busy = true
         defer { busy = false }
         do {
@@ -792,14 +801,17 @@ final class PRDetailModel {
             if reload { await load() }
             return true
         } catch {
+            actionErrorTitle = failure
             actionError = error.localizedDescription
             return false
         }
     }
 
+    private var number: String { "\(provider.numberPrefix)\(ref.number)" }
+
     func comment(_ body: String) async -> Bool {
         guard let pr else { return false }
-        let ok = await run { try await backend.comment(ref, pr: pr, body: body) }
+        let ok = await run("Couldn’t post your comment") { try await backend.comment(ref, pr: pr, body: body) }
         if ok { scrollToLatestToken += 1 }
         return ok
     }
@@ -808,7 +820,8 @@ final class PRDetailModel {
         guard let pr else { return false }
         let comments = pending
         let files = files
-        let ok = await run { try await backend.submitReview(ref, pr: pr, event: event, body: body, comments: comments, files: files) }
+        let failure = event == "APPROVE" ? "Couldn’t approve \(number)" : event == "REQUEST_CHANGES" ? "Couldn’t request changes on \(number)" : "Couldn’t submit your review"
+        let ok = await run(failure) { try await backend.submitReview(ref, pr: pr, event: event, body: body, comments: comments, files: files) }
         if ok {
             pending = []
             summaryDraft = ""
@@ -824,7 +837,7 @@ final class PRDetailModel {
         if immediately {
             guard let pr else { return false }
             let files = files
-            let ok = await run { try await backend.submitReview(ref, pr: pr, event: "COMMENT", body: "", comments: [c], files: files) }
+            let ok = await run("Couldn’t post your comment") { try await backend.submitReview(ref, pr: pr, event: "COMMENT", body: "", comments: [c], files: files) }
             if ok {
                 composer = nil
                 composerDraft = ""
@@ -838,7 +851,7 @@ final class PRDetailModel {
     }
 
     func reply(_ threadId: String, body: String) async -> Bool {
-        await run { try await backend.reply(ref, thread: threadId, body: body) }
+        await run("Couldn’t post your reply") { try await backend.reply(ref, thread: threadId, body: body) }
     }
 
     func closeLoop(_ threads: [ReviewThread], body: String, resolve: Bool) async -> [String: String] {
@@ -860,46 +873,59 @@ final class PRDetailModel {
     }
 
     func setResolved(_ threadId: String, _ resolved: Bool) async {
-        await run { try await backend.setResolved(ref, thread: threadId, resolved: resolved) }
+        await run(resolved ? "Couldn’t resolve the thread" : "Couldn’t reopen the thread") { try await backend.setResolved(ref, thread: threadId, resolved: resolved) }
     }
 
     func merge(method: String, title: String?, body: String?, deleteBranch: Bool) async -> Bool {
         guard let pr else { return false }
         invalidateStack()
         var branchError: String?
-        let ok = await run {
+        let ok = await run("Couldn’t merge \(number)") {
             branchError = try await backend.merge(ref, pr: pr, method: method, title: title, body: body, deleteBranch: deleteBranch)
         }
         if ok, let branchError {
-            deferredError = "Merged, but the branch \(pr.headRefName) couldn’t be deleted: \(branchError)"
+            deferredError = "\(number) is merged, but its branch \(pr.headRefName) wasn’t deleted. \(branchError)"
         }
         return ok
     }
 
     func enableAutoMerge(method: String) async -> Bool {
         guard let pr else { return false }
-        return await run { try await backend.enableAutoMerge(ref, pr: pr, method: method) }
+        return await run("Couldn’t turn on auto-merge for \(number)") { try await backend.enableAutoMerge(ref, pr: pr, method: method) }
     }
 
     @discardableResult
     func simple(_ action: PRAction) async -> Bool {
         guard let pr else { return false }
         invalidateStack()
-        return await run { try await backend.perform(action, ref: ref, pr: pr) }
+        return await run(failureTitle(action)) { try await backend.perform(action, ref: ref, pr: pr) }
+    }
+
+    private func failureTitle(_ action: PRAction) -> String {
+        switch action {
+        case .close: return "Couldn’t close \(number)"
+        case .reopen: return "Couldn’t reopen \(number)"
+        case .readyForReview: return "Couldn’t mark \(number) ready for review"
+        case .convertToDraft: return "Couldn’t convert \(number) to a draft"
+        case .updateBranch: return "Couldn’t update the branch of \(number)"
+        case .disableAutoMerge: return "Couldn’t turn off auto-merge for \(number)"
+        case .enqueue: return "Couldn’t add \(number) to the merge queue"
+        case .dequeue: return "Couldn’t remove \(number) from the merge queue"
+        }
     }
 
     func revokeApproval() async {
         guard let pr else { return }
-        await run { try await backend.revokeApproval(ref, pr: pr) }
+        await run("Couldn’t withdraw your approval") { try await backend.revokeApproval(ref, pr: pr) }
     }
 
     func edit(title: String, body: String) async -> Bool {
         guard let pr else { return false }
-        return await run { try await backend.edit(ref, pr: pr, title: title, body: body) }
+        return await run("Couldn’t save your edits") { try await backend.edit(ref, pr: pr, title: title, body: body) }
     }
 
     func requestReviewers(_ logins: [String]) async -> Bool {
-        await run { try await backend.requestReviewers(ref, logins: logins) }
+        await run("Couldn’t request reviewers") { try await backend.requestReviewers(ref, logins: logins) }
     }
 
     var unviewedCount: Int {
@@ -916,12 +942,12 @@ final class PRDetailModel {
 
     func restoreBranch(_ branch: String, repo: String, sha: String) async -> Bool {
         guard let api else { return false }
-        return await run { try await api.restoreBranch(repo: repo, branch: branch, sha: sha) }
+        return await run("Couldn’t restore \(branch)") { try await api.restoreBranch(repo: repo, branch: branch, sha: sha) }
     }
 
     func deleteBranch() async {
         guard let pr else { return }
-        await run { try await backend.deleteBranch(ref, pr: pr) }
+        await run("Couldn’t delete \(pr.headRefName)") { try await backend.deleteBranch(ref, pr: pr) }
     }
 
     func toggleViewed(_ path: String, scroll: Bool = true) async {
@@ -938,7 +964,7 @@ final class PRDetailModel {
                 scrollToken += 1
             }
         }
-        let ok = await run(reload: false) {
+        let ok = await run(viewed ? "Couldn’t mark the file as not viewed" : "Couldn’t mark the file as viewed", reload: false) {
             try await backend.setViewed(ref, pr: pr, path: path, viewed: !viewed)
         }
         if !ok {
@@ -949,6 +975,6 @@ final class PRDetailModel {
 
     func rerunFailed() async {
         let runs = Set((pr?.checks ?? []).filter { $0.outcome == .failure }.compactMap(\.runId))
-        await run { try await backend.rerunFailed(ref, runs: runs) }
+        await run("Couldn’t rerun the failed checks") { try await backend.rerunFailed(ref, runs: runs) }
     }
 }

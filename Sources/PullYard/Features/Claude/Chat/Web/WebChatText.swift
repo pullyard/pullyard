@@ -26,7 +26,7 @@ enum WebChatText: WebChatModule {
         case "copy":
             // Message "Copy" action and code block "Copy" button.
             guard let s = payload["text"] as? String else { return }
-            copyToPasteboard(s)
+            copyToPasteboard(s, announce: false)
         case "link":
             // Same as `ProseTextView.clickedOnLink`: http/https/mailto open in the chosen browser.
             guard let s = payload["url"] as? String, let url = URL(string: s) else { return }
@@ -57,12 +57,12 @@ enum WebChatText: WebChatModule {
     .md > .mt-ggh { margin-top: calc(var(--g) + var(--gh)); }
     .md > .mt-hh { margin-top: calc(var(--gh) * 2); }
     .md-h { font-weight: 600; }
-    .md-h1 { font-size: var(--fs-title2); font-weight: 700; }
+    .md-h1 { font-size: var(--fs-title2); font-weight: 600; }
     .md-h2 { font-size: var(--fs-title3); }
     .md-h3 { font-size: var(--fs-headline); }
     .md code { font-family: var(--mono); font-size: round(calc(1em * .92), .5px); font-weight: 400; font-style: normal;
       background: var(--sy-line-strong); }
-    .md strong { font-weight: 700; }
+    .md strong { font-weight: 600; }
     .md em { font-style: italic; }
     .md s { text-decoration: line-through; }
     .md a, .md a:hover { color: var(--sy-accent); text-decoration: none; cursor: pointer; }
@@ -90,8 +90,7 @@ enum WebChatText: WebChatModule {
     .md-code-h { display: flex; align-items: center; gap: 6px; padding: 5px 10px; line-height: 1.193;
       background: color-mix(in srgb, var(--sy-text) 4%, transparent); box-shadow: inset 0 -1px 0 var(--sy-line);
       -webkit-user-select: none; user-select: none; }
-    .md-dot { flex: none; width: 7px; height: 7px; border-radius: 50%;
-      background: linear-gradient(135deg, var(--sy-violet), var(--sy-accent)); }
+    .md-dot { display: none; }
     .md-lang { font-family: var(--mono); font-size: var(--fs-caption); font-weight: 500; color: var(--sy-muted); }
     .md-sp { flex: 1; }
     .md-copy { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; margin: 0;
@@ -121,18 +120,17 @@ enum WebChatText: WebChatModule {
     .py-think-b { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; margin: 0;
       font-size: var(--fs-caption); line-height: 1.193; color: var(--sy-muted); cursor: default; -webkit-user-select: none; user-select: none; }
     .py-think-b .py-chev { width: var(--fs-caption2) !important; height: var(--fs-caption2) !important;
-      transition: transform .3s cubic-bezier(.25,.8,.25,1); }
+      transition: transform .3s var(--py-ease); }
     .py-think.open .py-chev { transform: rotate(90deg); }
     .py-think-b .py-brain { width: 1.15em !important; height: 1em !important;
-      color: color-mix(in srgb, var(--sy-violet) 80%, transparent); }
-    .py-shimmer { background: linear-gradient(90deg, var(--sy-violet), var(--sy-accent));
-      -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; }
-    .py-think-x { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s cubic-bezier(.25,.8,.25,1); }
+      color: var(--sy-muted); }
+    .py-shimmer { color: var(--sy-muted); }
+    .py-think-x { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s var(--py-ease); }
     .py-think.open .py-think-x { grid-template-rows: 1fr; }
     .py-think-in { overflow: hidden; min-height: 0; }
     .py-think-t { margin-top: 6px; padding-left: 18px; font-size: var(--fs-callout); line-height: 1.193; color: var(--sy-muted);
       white-space: pre-wrap; overflow-wrap: break-word; opacity: 0; transform: translateY(-6px);
-      transition: opacity .3s cubic-bezier(.25,.8,.25,1), transform .3s cubic-bezier(.25,.8,.25,1); }
+      transition: opacity .3s var(--py-ease), transform .3s var(--py-ease); }
     .py-think:not(.open) .py-think-t { visibility: hidden; transition: opacity .3s, transform .3s, visibility 0s .3s; }
     .py-think.open .py-think-t { opacity: 1; transform: none; }
     .reduced .py-think-x, .reduced .py-chev, .reduced .py-think-t { transition: none !important; }

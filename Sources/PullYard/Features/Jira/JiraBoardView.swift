@@ -7,6 +7,7 @@ struct JiraBoardSnapshot: Codable, Equatable {
     var board: JiraBoard?
     var columns: [JiraBoardColumn] = []
     var sprint: JiraSprint?
+    var sprints: [JiraSprint]?
     var issues: [JiraIssue] = []
     var fetchedAt: Date?
     /// The connected Jira user, so "you" is in the people filter even with nothing assigned.
@@ -28,15 +29,18 @@ final class JiraBoardModel {
     private(set) var loading = false
     var error: String?
     var moving: Set<String> = []
+    private(set) var outcomes: [String: JiraMoveOutcome] = [:]
 
     @ObservationIgnored private var cache: [String: JiraBoardSnapshot] = [:]
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var preferredSprint: Int?
     private let directory: URL
 
     var boards: [JiraBoard] { snap.boards }
     var board: JiraBoard? { snap.board }
     var columns: [JiraBoardColumn] { snap.columns }
     var sprint: JiraSprint? { snap.sprint }
+    var sprints: [JiraSprint] { snap.sprints ?? [] }
     var issues: [JiraIssue] { snap.issues }
     var loadedOnce: Bool { snap.fetchedAt != nil }
     var me: JiraPerson? {
@@ -81,7 +85,15 @@ final class JiraBoardModel {
         snap.board = board
         snap.columns = []
         snap.sprint = nil
+        snap.sprints = nil
+        preferredSprint = nil
         snap.issues = []
+        await loadBoard()
+    }
+
+    func selectSprint(_ sprint: JiraSprint) async {
+        guard sprint.id != snap.sprint?.id else { return }
+        preferredSprint = sprint.id
         await loadBoard()
     }
 
@@ -128,7 +140,7 @@ final class JiraBoardModel {
         do {
             async let cols = client.columns(board: board.id)
             let sprints: [JiraSprint] = board.isScrum ? ((try? await client.activeSprints(board: board.id)) ?? []) : []
-            let current = sprints.first
+            let current = sprints.first { $0.id == preferredSprint } ?? sprints.first
             let list = try await client.boardIssues(board: board.id, sprint: current?.id)
             let loadedColumns = (try? await cols) ?? []
             guard id == connectionID, board.id == snap.board?.id else { return }
@@ -136,6 +148,7 @@ final class JiraBoardModel {
                 snap.columns = loadedColumns.filter { !$0.statusIDs.isEmpty }
             }
             snap.sprint = current
+            snap.sprints = sprints
             snap.issues = list.map { var i = $0; i.connectionID = id; return i }
             snap.fetchedAt = Date()
             store(id)
@@ -172,6 +185,7 @@ final class JiraBoardModel {
         if sameColumn, before == nil, columnKeys.last == nil { return }
         if sameColumn, let before, let i = columnKeys.firstIndex(of: before), i > 0, columnKeys[i - 1] == key { return }
         let undo = snap.issues
+        outcomes[key] = nil
         // Optimistic: the card lands in its new column and place at once, with a spinner,
         // and goes back only if Jira refuses.
         withAnimation(Motion.smooth) {
@@ -186,8 +200,11 @@ final class JiraBoardModel {
             if !sameColumn {
                 let transitions = try await client.transitions(key)
                 guard let t = transitions.first(where: { $0.toID.map(column.statusIDs.contains) == true }) else {
-                    if id == connectionID { withAnimation(Motion.smooth) { snap.issues = undo } }
-                    error = "\(key) can't move to \(column.name) from \(issue.status) — the workflow has no such transition."
+                    if id == connectionID {
+                        withAnimation(Motion.smooth) { snap.issues = undo }
+                        settle(key, .bounced)
+                    }
+                    error = "\(key) can’t move from \(issue.status) to \(column.name). The Jira workflow doesn’t allow that step."
                     return
                 }
                 try await client.transition(key, to: t.id)
@@ -199,11 +216,25 @@ final class JiraBoardModel {
             } catch where !sameColumn {
                 // The status changed; a board that isn't ranked just keeps Jira's order.
             }
-            if id == connectionID { store(id) }
+            if id == connectionID {
+                store(id)
+                settle(key, .landed)
+            }
             error = nil
         } catch {
-            if id == connectionID { withAnimation(Motion.smooth) { snap.issues = undo } }
+            if id == connectionID {
+                withAnimation(Motion.smooth) { snap.issues = undo }
+                settle(key, .bounced)
+            }
             self.error = error.localizedDescription
+        }
+    }
+
+    private func settle(_ key: String, _ outcome: JiraMoveOutcome) {
+        outcomes[key] = outcome
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Motion.Dur.arrive * 2))
+            if outcomes[key] == outcome { outcomes[key] = nil }
         }
     }
 
@@ -281,6 +312,7 @@ struct JiraBoardView: View {
     @State private var work = JiraWorkModel.shared
     @AppStorage(JiraBoardTab.storageKey) private var tab: JiraBoardTab = .sprint
     @Environment(\.openSettings) private var openSettings
+    @Environment(AppModel.self) private var app
 
     private var connections: JiraConnections { .shared }
 
@@ -300,6 +332,17 @@ struct JiraBoardView: View {
                 .background { PYBackdrop(tints: boardTints).equatable() }
             }
         }
+        .columnTitle("Jira", subtitle: toolbarSubtitle)
+        .panelToolbar {
+            if connections.isConfigured {
+                ToolbarItem(placement: .primaryAction) {
+                    RefreshPill(updated: lastUpdated, refreshing: loading, error: work.error ?? model.error) {
+                        Task { await refreshTab() }
+                    }
+                }
+            }
+        }
+        .onChange(of: app.refreshTick) { Task { await refreshTab() } }
         .task(id: model.connectionID) { await model.refresh() }
         .task(id: workTaskID) { await loadWork() }
         .onChange(of: connections.connections.map(\.id)) { _, _ in model.syncConnections() }
@@ -324,48 +367,21 @@ struct JiraBoardView: View {
     // MARK: Header
 
     private var header: some View {
-        PYGlassGroup(spacing: 10) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    if connections.hasSeveral {
-                        JiraAccountTabs(selection: model.connectionID) { model.select($0) }
-                            .frame(maxWidth: 480, alignment: .leading)
-                    }
-                    Spacer(minLength: 8)
-                    if loading { WakeLoader() }
-                    HStack(spacing: 2) {
-                        Button { Task { await refreshTab() } } label: {
-                            Image(systemName: "arrow.clockwise").frame(width: 28, height: 26)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Refresh")
-                        .keyboardShortcut("r", modifiers: .command)
-                        .accessibilityLabel("Refresh board")
-                        if let url = model.boardURL {
-                            Button { openInBrowser(url) } label: {
-                                Image(systemName: "arrow.up.right.square").frame(width: 28, height: 26)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Open board in Jira")
-                            .accessibilityLabel("Open board in Jira")
-                        }
-                    }
-                    .font(.syCallout.weight(.medium))
-                    .foregroundStyle(Color.syMuted)
-                    .padding(.horizontal, 4)
-                    .pyGlassCapsule(interactive: true)
-                }
-                HStack(spacing: 10) {
-                    boardMenu
-                    JiraBoardTabsBar(selection: $tab)
-                    if tab == .sprint { sprintPill }
-                    Spacer(minLength: 8)
-                    assigneeFilter
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .pyGlassCapsule()
-                    searchField
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            if connections.hasSeveral {
+                JiraAccountTabs(selection: model.connectionID) { model.select($0) }
+                    .frame(maxWidth: 480, alignment: .leading)
+            }
+            HStack(spacing: 10) {
+                boardMenu
+                JiraBoardTabsBar(selection: $tab)
+                if tab == .sprint { sprintMenu }
+                Spacer(minLength: 8)
+                assigneeFilter
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .jiraPill()
+                searchField
             }
         }
         .padding(.horizontal, 18)
@@ -373,43 +389,95 @@ struct JiraBoardView: View {
         .padding(.bottom, 6)
     }
 
-    private var sprintPill: some View {
-        let total = model.issues.count
-        let done = model.issues.filter { $0.statusCategory == "done" }.count
+    private var sprintProgress: (done: Int, total: Int) {
+        (model.issues.filter { $0.statusCategory == "done" }.count, model.issues.count)
+    }
+
+    private var sprintMenu: some View {
+        let (done, total) = sprintProgress
         let progress = total == 0 ? 0 : Double(done) / Double(total)
-        return Button {
-            Task { await model.refresh() }
+        return Menu {
+            if model.sprints.count > 1 {
+                Section("Active Sprints") {
+                    ForEach(model.sprints) { sprint in
+                        Button {
+                            Task { await model.selectSprint(sprint) }
+                        } label: {
+                            if sprint.id == model.sprint?.id {
+                                Label(sprint.name, systemImage: "checkmark")
+                            } else {
+                                Text(sprint.name)
+                            }
+                        }
+                    }
+                }
+            }
+            if let end = model.sprint?.endDate {
+                Text("Ends \(end.formatted(date: .abbreviated, time: .omitted))")
+            }
+            if let url = model.boardURL {
+                Button("Open Board in Jira") { openInBrowser(url) }
+            }
+            Button("Refresh") { Task { await model.refresh() } }
+                .disabled(model.loading)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: model.sprint == nil ? "arrow.triangle.2.circlepath" : "flag.checkered")
-                    .foregroundStyle(model.sprint == nil ? Color.syMuted : Color.syAccent)
-                Text(model.sprint?.name ?? "Refresh")
+                Text(model.sprint?.name ?? "No active sprint")
                     .foregroundStyle(Color.syText)
                     .lineLimit(1)
                 if total > 0 {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.syText.opacity(0.10))
-                        Capsule().fill(LinearGradient(colors: [.syAccent, .syGreen], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(4, 64 * progress))
+                        Capsule().fill(Color.syGreen)
+                            .frame(width: max(4, 48 * progress))
                     }
-                    .frame(width: 64, height: 5)
+                    .frame(width: 48, height: 4)
                     .animation(Motion.smooth, value: progress)
-                    Text("\(done)/\(total)")
+                    Text("\(done) of \(total) done")
                         .monospacedDigit()
                         .foregroundStyle(Color.syMuted)
                         .contentTransition(.numericText())
                 }
+                Image(systemName: "chevron.down")
+                    .font(.syIcon(9))
+                    .foregroundStyle(Color.syDim)
             }
             .font(.syCaption.weight(.medium))
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .pyGlassCapsule(interactive: true)
-        .disabled(model.loading)
-        .help(refreshHelp)
-        .accessibilityLabel(model.sprint.map { "\($0.name), \(done) of \(total) done" } ?? "Refresh")
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .jiraPill()
+        .help(sprintHelp)
+        .accessibilityLabel(model.sprint.map { "\($0.name), \(done) of \(total) done" } ?? "No active sprint")
+    }
+
+    private var lastUpdated: Date? {
+        switch tab {
+        case .sprint: return model.snap.fetchedAt
+        case .backlog: return work.backlog.fetchedAt
+        case .list: return work.list.fetchedAt
+        }
+    }
+
+    private var toolbarSubtitle: String {
+        guard connections.isConfigured else { return "Not connected" }
+        let board = model.board?.name
+        switch tab {
+        case .sprint:
+            let (done, total) = sprintProgress
+            let sprint = model.sprint.map { total > 0 ? "\($0.name) · \(done) of \(total) done" : $0.name }
+            return [board, sprint].compactMap { $0 }.joined(separator: " · ")
+        case .backlog:
+            let count = work.backlog.allIssues.count
+            return [board, count > 0 ? plural(count, "backlog item", "backlog items") : "Backlog"].compactMap { $0 }.joined(separator: " · ")
+        case .list:
+            let count = work.list.issues.count
+            return [board, count > 0 ? plural(count, "work item", "work items") : "Work items"].compactMap { $0 }.joined(separator: " · ")
+        }
     }
 
     private var searchField: some View {
@@ -483,7 +551,7 @@ struct JiraBoardView: View {
         if work.backlog.fetchedAt == nil, work.error == nil, model.board != nil || !model.loadedOnce {
             JiraBacklogSkeleton()
         } else if let error = work.error, work.backlog.fetchedAt == nil {
-            PYEmptyState(title: "Couldn't load the backlog", message: error, aurora: false)
+            PYEmptyState(title: "Couldn’t load the backlog", message: error, aurora: false)
         } else if model.loadedOnce, model.boards.isEmpty {
             PYEmptyState(title: "No boards", message: "This Jira account has no boards you can see.", aurora: false)
         } else {
@@ -508,7 +576,7 @@ struct JiraBoardView: View {
         if work.list.fetchedAt == nil, work.error == nil, model.board != nil || !model.loadedOnce {
             JiraListSkeleton()
         } else if let error = work.error, work.list.fetchedAt == nil {
-            PYEmptyState(title: "Couldn't load work items", message: error, aurora: false)
+            PYEmptyState(title: "Couldn’t load work items", message: error, aurora: false)
         } else if model.loadedOnce, model.boards.isEmpty {
             PYEmptyState(title: "No boards", message: "This Jira account has no boards you can see.", aurora: false)
         } else if work.list.issues.isEmpty {
@@ -542,9 +610,13 @@ struct JiraBoardView: View {
                     }
                 }
             }
+            if let url = model.boardURL {
+                Divider()
+                Button("Open Board in Jira") { openInBrowser(url) }
+            }
         } label: {
             Text(model.board?.name ?? (model.loadedOnce ? "No boards" : "Loading…"))
-                .font(.syTitle2.weight(.bold))
+                .font(.syTitle2.weight(.semibold))
                 .foregroundStyle(Color.syText)
         }
         .menuStyle(.borderlessButton)
@@ -553,12 +625,11 @@ struct JiraBoardView: View {
         .help("Choose a board")
     }
 
-    private var refreshHelp: String {
+    private var sprintHelp: String {
         var parts: [String] = []
         if let end = model.sprint?.endDate { parts.append("Sprint ends \(end.formatted(date: .abbreviated, time: .omitted))") }
         if let at = model.snap.fetchedAt { parts.append("Updated \(at.formatted(.relative(presentation: .named)))") }
-        parts.append("Click to refresh")
-        return parts.joined(separator: " · ")
+        return parts.isEmpty ? "Sprint" : parts.joined(separator: " · ")
     }
 
     private func boardLabel(_ board: JiraBoard) -> String {
@@ -610,7 +681,7 @@ struct JiraBoardView: View {
                 } label: {
                     AvatarStackItem(selected: on) { JiraPersonAvatar(person: person, size: 26) }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .zIndex(on ? 100 : Double(shown.count - index))
                 .help(on ? "Show everyone" : "Only \(person.name)")
                 .accessibilityLabel(person.name)
@@ -626,7 +697,7 @@ struct JiraBoardView: View {
                                     .minimumScaleFactor(0.7)
                                     .lineLimit(1)
                             } else {
-                                Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold))
+                                Image(systemName: "ellipsis").font(.syIcon(11))
                             }
                         }
                         .foregroundStyle(Color.syText)
@@ -635,7 +706,7 @@ struct JiraBoardView: View {
                         .overlay(Circle().strokeBorder(Color.syLineStrong))
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .padding(.leading, 10)
                 .help("All assignees")
                 .accessibilityLabel("All assignees")
@@ -650,7 +721,7 @@ struct JiraBoardView: View {
                 Button { withAnimation(Motion.fade) { setAssignees([]) } } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Color.syDim)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .padding(.leading, 12)
                 .help("Clear assignee filter")
                 .accessibilityLabel("Clear assignee filter")
@@ -672,6 +743,11 @@ struct JiraBoardView: View {
 
     // MARK: Columns
 
+    private var onlyMe: String? {
+        guard let me = model.me?.name, assignees == [me] else { return nil }
+        return me
+    }
+
     private var visibleIssues: [JiraIssue] {
         JiraIssueFilter.filter(model.issues, assignees: assignees, query: search)
     }
@@ -681,11 +757,11 @@ struct JiraBoardView: View {
         if model.issues.isEmpty, model.error == nil, model.loading || !model.loadedOnce {
             JiraBoardSkeleton(columns: model.columns.map(\.name))
         } else if let error = model.error, model.issues.isEmpty {
-            PYEmptyState(title: "Couldn't load the board", message: error, aurora: false)
+            PYEmptyState(title: "Couldn’t load the board", message: error, aurora: false)
         } else if model.loadedOnce, model.boards.isEmpty {
             PYEmptyState(title: "No boards", message: "This Jira account has no boards you can see.", aurora: false)
         } else if model.issues.isEmpty, model.columns.isEmpty {
-            PYEmptyState(title: "Nothing on this board", message: model.board?.isScrum == true ? "There is no active sprint, or it has no issues." : "This board has no open issues.", aurora: false)
+            PYEmptyState(title: "Nothing on this board", message: model.board?.isScrum == true ? "No active sprint, or it has no work items yet. Check Backlog for what’s planned." : "This board has no open work items.", aurora: false)
         } else {
             VStack(spacing: 0) {
                 if let error = model.error {
@@ -701,7 +777,7 @@ struct JiraBoardView: View {
                     let groups = model.grouped(visibleIssues)
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(Array(groups.enumerated()), id: \.element.column.id) { index, entry in
-                            JiraBoardColumnView(column: entry.column, issues: entry.issues, tint: JiraStyle.columnTint(index: index, count: groups.count, issues: entry.issues), moving: model.moving, canDrop: !model.columns.isEmpty) { opened = $0 } onDrop: { key, before in
+                            JiraBoardColumnView(column: entry.column, issues: entry.issues, tint: JiraStyle.columnTint(index: index, count: groups.count, issues: entry.issues), moving: model.moving, outcomes: model.outcomes, canDrop: !model.columns.isEmpty, hiddenAssignee: onlyMe) { opened = $0 } onDrop: { key, before in
                                 Task { await model.move(key, to: entry.column, before: before) }
                             }
                             .equatable()
@@ -718,7 +794,7 @@ struct JiraBoardView: View {
         VStack(spacing: 14) {
             PYEmptyState(title: "Connect Jira", message: "Add a Jira account in Settings → Integrations to see your boards here.", aurora: false)
                 .frame(maxHeight: 260)
-            Button("Open Settings") {
+            Button("Open settings") {
                 UserDefaults.standard.set("integrations", forKey: "settings.tab")
                 openSettings()
             }
@@ -732,42 +808,17 @@ struct JiraBoardView: View {
 struct JiraAccountTabs: View {
     let selection: String?
     let onSelect: (String) -> Void
-    @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 2) {
+        Picker("Jira account", selection: Binding(get: { selection ?? "" }, set: { id in
+            withAnimation(Motion.smooth) { onSelect(id) }
+        })) {
             ForEach(JiraConnections.shared.connections) { c in
-                let selected = selection == c.id
-                Button {
-                    withAnimation(Motion.smooth) { onSelect(c.id) }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "ticket.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.sySky)
-                        Text(c.name).font(.syCaption.weight(selected ? .semibold : .medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(selected ? Color.syText : Color.syMuted)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 24)
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.syRaised)
-                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.syLineStrong))
-                                .matchedGeometryEffect(id: "selected", in: ns)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(c.email.isEmpty ? c.host : "\(c.host) · \(c.email)")
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
+                Text(c.name).tag(c.id).help(c.email.isEmpty ? c.host : "\(c.host) · \(c.email)")
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.syText.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.syLine))
-        .accessibilityElement(children: .contain)
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .accessibilityLabel("Jira accounts")
     }
 }
@@ -818,7 +869,9 @@ struct JiraBoardColumnView: View, Equatable {
     let issues: [JiraIssue]
     var tint: Color = .sySky
     let moving: Set<String>
+    var outcomes: [String: JiraMoveOutcome] = [:]
     let canDrop: Bool
+    var hiddenAssignee: String?
     let onOpen: (JiraIssue) -> Void
     /// Dragged key, and the card it was dropped on (nil: the column's empty space, i.e. the end).
     let onDrop: (String, String?) -> Void
@@ -828,11 +881,12 @@ struct JiraBoardColumnView: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     private static let cardSpace = "jira.board.cards"
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 20, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
     static func == (a: Self, b: Self) -> Bool {
-        a.column == b.column && a.issues == b.issues && a.tint == b.tint && a.canDrop == b.canDrop
+        a.column == b.column && a.issues == b.issues && a.tint == b.tint && a.canDrop == b.canDrop && a.hiddenAssignee == b.hiddenAssignee
             && a.moving.filter { key in a.issues.contains { $0.key == key } } == b.moving.filter { key in b.issues.contains { $0.key == key } }
+            && a.outcomes.filter { entry in a.issues.contains { $0.key == entry.key } } == b.outcomes.filter { entry in b.issues.contains { $0.key == entry.key } }
     }
 
     var body: some View {
@@ -854,23 +908,15 @@ struct JiraBoardColumnView: View, Equatable {
                 VStack(spacing: 10) {
                     if issues.isEmpty { emptySlot }
                     ForEach(issues) { issue in
-                        JiraBoardCard(issue: issue, busy: moving.contains(issue.key)) { onOpen(issue) }
+                        if targetCard == issue.key { dropPlaceholder }
+                        JiraBoardCard(issue: issue, busy: moving.contains(issue.key), hidesAssignee: issue.assignee != nil && issue.assignee == hiddenAssignee) { onOpen(issue) }
                             .draggable(issue.key) {
                                 JiraBoardCard(issue: issue) {}.frame(width: 268)
                             }
-                            .overlay(alignment: .top) {
-                                if targetCard == issue.key {
-                                    Capsule()
-                                        .fill(tint)
-                                        .frame(height: 3)
-                                        .shadow(color: tint.opacity(0.8), radius: 4)
-                                        .offset(y: -6.5)
-                                        .allowsHitTesting(false)
-                                        .transition(.opacity)
-                                }
-                            }
+                            .overlay { outcomeEdge(outcomes[issue.key]) }
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.cardSpace)) } action: { cardFrames[issue.key] = $0 }
                     }
+                    if targeted, targetCard == nil, !issues.isEmpty { dropPlaceholder }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
@@ -887,8 +933,7 @@ struct JiraBoardColumnView: View, Equatable {
         .frame(width: 292)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(alignment: .top) {
-            LinearGradient(colors: [tint.opacity(targeted ? 0.30 : (scheme == .dark ? 0.16 : 0.12)), tint.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 140)
+            tint.opacity(targeted ? 0.08 : 0)
                 .allowsHitTesting(false)
         }
         .background(shape.fill(Color.syPanel.opacity(scheme == .dark ? 0.55 : 0.6)))
@@ -905,44 +950,75 @@ struct JiraBoardColumnView: View, Equatable {
     private var emptySlot: some View {
         PYEmptySlot(title: "Nothing here", active: targeted, activeTitle: "Drop to move here", tint: tint)
     }
+
+    private var dropPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(tint.opacity(0.06))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            .frame(height: 44)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func outcomeEdge(_ outcome: JiraMoveOutcome?) -> some View {
+        switch outcome {
+        case .landed?: Color.clear.arrivedEdge(true, radius: 12)
+        case .bounced?: Color.clear.arrivedEdge(true, radius: 12, color: .syAmber)
+        case nil: EmptyView()
+        }
+    }
 }
 
 struct JiraBoardCard: View {
     let issue: JiraIssue
     var busy = false
+    var hidesAssignee = false
     let onOpen: () -> Void
     @State private var hover = false
     @Environment(\.colorScheme) private var scheme
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
     private var done: Bool { issue.statusCategory == "done" }
 
     var body: some View {
         let typeColor = JiraStyle.typeColor(issue.type)
+        let parsed = JiraTitle.split(issue.summary)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: JiraStyle.typeIcon(issue.type))
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.syIcon(10))
                     .foregroundStyle(typeColor)
                     .frame(width: 20, height: 20)
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(typeColor.opacity(0.15)))
-                    .help(issue.type ?? "Issue")
+                    .help(issue.type ?? "Work item")
                 Text(issue.key)
                     .font(.syCaption.weight(.semibold).monospaced())
                     .foregroundStyle(done ? Color.syDim : Color.syMuted)
                     .strikethrough(done)
+                    .layoutPriority(1)
+                ForEach(parsed.tags.prefix(3), id: \.self) { tag in
+                    Text(tag)
+                        .font(.syCaption2.weight(.medium))
+                        .foregroundStyle(Color.syMuted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.syLine, lineWidth: 1))
+                }
                 Spacer(minLength: 4)
                 if busy { WakeLoader() }
                 if let p = issue.priority {
                     Image(systemName: priorityIcon(p))
-                        .font(.system(size: 10, weight: .heavy))
+                        .font(.syIcon(10))
                         .foregroundStyle(JiraStyle.priorityColor(p))
                         .frame(width: 20, height: 20)
                         .background(Circle().fill(JiraStyle.priorityColor(p).opacity(0.12)))
                         .help("Priority: \(p)")
                 }
             }
-            Text(issue.summary)
+            Text(parsed.title)
                 .font(.syBody.weight(.medium))
                 .foregroundStyle(done ? Color.syMuted : Color.syText)
                 .lineLimit(3)
@@ -954,13 +1030,15 @@ struct JiraBoardCard: View {
                     FlowLabels(labels: issue.labels)
                 }
                 Spacer(minLength: 4)
-                if issue.assignee != nil {
+                if hidesAssignee {
+                    EmptyView()
+                } else if issue.assignee != nil {
                     Avatar(url: issue.assigneeAvatar, size: 22)
                         .overlay(Circle().strokeBorder(Color.white.opacity(scheme == .dark ? 0.18 : 0.9), lineWidth: 1.5))
                         .help(issue.assignee ?? "")
                 } else {
                     Image(systemName: "person.crop.circle.dashed")
-                        .font(.system(size: 18))
+                        .font(.syIcon(18, weight: .regular))
                         .foregroundStyle(Color.syDim)
                         .help("Unassigned")
                 }
@@ -977,7 +1055,7 @@ struct JiraBoardCard: View {
         .onScrollSafeHover { h in
             withAnimation(Motion.fade) { hover = h }
         }
-        .help("\(issue.key) · \(issue.status)")
+        .help("\(issue.key) · \(issue.summary) · \(issue.status)")
         .contextMenu {
             Button("Open in Jira") { openInBrowser(issue.url) }
             Button("Copy Key") { copyToPasteboard(issue.key) }
@@ -994,6 +1072,51 @@ struct JiraBoardCard: View {
         case "low", "minor": return "chevron.down"
         default: return "chevron.down.2"
         }
+    }
+}
+
+enum JiraMoveOutcome: Equatable {
+    case landed, bounced
+}
+
+enum JiraTitle {
+    static func split(_ summary: String) -> (tags: [String], title: String) {
+        let separators: Set<Character> = ["_", "-", ":", "|", "–", "—", "/", " "]
+        var rest = Substring(summary)
+        var tags: [String] = []
+        while true {
+            rest = rest.drop { separators.contains($0) }
+            guard rest.first == "[", let close = rest.firstIndex(of: "]") else { break }
+            let tag = rest[rest.index(after: rest.startIndex)..<close].trimmingCharacters(in: .whitespaces)
+            guard !tag.isEmpty, tag.count <= 24 else { break }
+            tags.append(tag)
+            rest = rest[rest.index(after: close)...]
+        }
+        let title = unwrap(rest.drop { separators.contains($0) }.trimmingCharacters(in: .whitespaces))
+        guard !title.isEmpty else { return ([], unwrap(summary.trimmingCharacters(in: .whitespaces))) }
+        return (tags, title)
+    }
+
+    static func unwrap(_ text: String) -> String {
+        guard text.count > 2, text.first == "[", text.last == "]" else { return text }
+        var depth = 0
+        for (i, c) in text.enumerated() {
+            if c == "[" { depth += 1 }
+            if c == "]" {
+                depth -= 1
+                if depth == 0 && i < text.count - 1 { return text }
+            }
+        }
+        guard depth == 0 else { return text }
+        let inner = text.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+        return inner.isEmpty ? text : inner
+    }
+}
+
+extension View {
+    func jiraPill() -> some View {
+        background(Capsule().fill(Color.syRaised))
+            .overlay(Capsule().strokeBorder(Color.syLine, lineWidth: 1))
     }
 }
 
@@ -1324,8 +1447,8 @@ struct JiraBoardSkeleton: View {
                         .padding(10)
                         .frame(width: 292, alignment: .top)
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.syPanel.opacity(0.55)))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.syLine))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.syPanel.opacity(0.55)))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.syLine))
                     }
             }
             .padding(18)
@@ -1344,13 +1467,13 @@ extension JiraStyle {
             for i in issues { tally[i.statusCategory, default: 0] += 1 }
             switch tally.max(by: { $0.value < $1.value })?.key {
             case "done": return .syGreen
-            case "indeterminate": return index.isMultiple(of: 2) ? .sySky : .syViolet
+            case "indeterminate": return .syAccent
             default: return .sySlate
             }
         }
         if index == 0 { return .sySlate }
         if index == count - 1 { return .syGreen }
-        return index.isMultiple(of: 2) ? .sySky : .syViolet
+        return .syAccent
     }
 }
 
@@ -1367,7 +1490,6 @@ struct AvatarStackItem<Content: View>: View {
             .clipShape(Circle())
             .padding(2)
             .background(Circle().fill(selected ? Color.syAccent : Color.syPanel))
-            .scaleEffect(hover ? 1.08 : 1)
             .animation(Motion.fade, value: hover)
             .onScrollSafeHover { hover = $0 }
             .contentShape(Circle())

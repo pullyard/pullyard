@@ -58,7 +58,7 @@ struct DictationSettingsSection: View {
                     .foregroundStyle(Color.syRed)
                     .lineLimit(2)
                 Spacer()
-                Button("Try Again") { whisper.download() }
+                Button("Try again") { whisper.download() }
             }
         }
     }

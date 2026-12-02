@@ -70,7 +70,7 @@ struct PYLinkSettingsView: View {
 
             Section {
                 if server.devices.isEmpty {
-                    Text("No iPhones yet.").foregroundStyle(Color.syMuted)
+                    Text("No iPhones yet").foregroundStyle(Color.syMuted)
                 }
                 ForEach(server.devices) { device in
                     HStack {

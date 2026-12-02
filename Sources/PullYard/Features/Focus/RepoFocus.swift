@@ -86,24 +86,19 @@ struct FocusSidebarRow: View {
                         }
                 } else {
                     HStack(spacing: 8) {
-                        SidebarIcon(systemImage: "scope", color: active ? .syAccent : .sySlate)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("Focus on")
-                                .font(.syCaption)
-                                .foregroundStyle(Color.syMuted)
-                            Text(focus.summary(app.cacheAccount))
-                                .font(.syBody)
-                                .fontWeight(active ? .medium : .regular)
-                                .foregroundStyle(Color.syText)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
+                        SidebarIcon(systemImage: "scope", color: active ? .syAccent : .syMuted)
+                        Text(focus.summary(app.cacheAccount))
+                            .font(.syBody)
+                            .fontWeight(active ? .medium : .regular)
+                            .foregroundStyle(active ? Color.syAccent : Color.syText.opacity(0.86))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Spacer(minLength: 4)
                         if active {
                             Button { focus.clear(app.cacheAccount) } label: {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(Color.syDim)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PYPress())
                             .help("Clear focus")
                             .accessibilityLabel("Clear focus")
                         } else {
@@ -113,19 +108,17 @@ struct FocusSidebarRow: View {
                         }
                     }
                     .padding(.horizontal, Space.m)
-                    .padding(.vertical, 5)
+                    .frame(height: 28)
                 }
             }
-            .padding(.vertical, compact ? 0 : 3)
             .background {
-                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                shape
-                    .fill(active ? Color.syAccent.opacity(0.12) : Color.syText.opacity(hovering ? 0.07 : 0.04))
-                    .overlay(shape.strokeBorder(active ? Color.syAccent.opacity(0.35) : Color.syLine, lineWidth: 1))
+                if hovering {
+                    RoundedRectangle(cornerRadius: Radius.m + 1, style: .continuous).fill(Color.syHover)
+                }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hovering = $0 }
         .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
         .popover(isPresented: $showPicker, arrowEdge: .trailing) {
@@ -168,14 +161,24 @@ struct FocusPicker: View {
     }
 
     private var ownerRow: some View {
-        FlowLayout(spacing: 4, lineSpacing: 4) {
-                OwnerChip(login: "All", avatar: nil, selected: owner == nil) { owner = nil }
+        HStack(spacing: 6) {
+            Text("Owner")
+                .font(.syCaption)
+                .foregroundStyle(Color.syMuted)
+            Picker("Owner", selection: Binding(get: { owner ?? "" }, set: { value in
+                owner = value.isEmpty ? nil : value
+                if !value.isEmpty { Task { await loadOwner(value) } }
+            })) {
+                Text("All owners").tag("")
+                Divider()
                 ForEach(owners) { o in
-                    OwnerChip(login: o.login, avatar: o.avatarUrl ?? "https://github.com/\(o.login).png?size=40", selected: owner == o.login) {
-                        owner = o.login
-                        Task { await loadOwner(o.login) }
-                    }
+                    Text(o.login).tag(o.login)
                 }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
@@ -270,7 +273,7 @@ struct FocusPicker: View {
                     }
                 if !text.isEmpty {
                     Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.syDim) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PYPress())
                         .accessibilityLabel("Clear search")
                 }
             }
@@ -309,7 +312,7 @@ struct FocusPicker: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                     } else if s.selected.isEmpty, s.involved.isEmpty, s.other.isEmpty, typedRepo == nil {
-                        Text(text.isEmpty ? "No repositories yet." : "No matches. Type owner/name to add one.")
+                        Text(text.isEmpty ? "No repositories yet" : "No matches. Type owner/name to add one.")
                             .font(.syCaption)
                             .foregroundStyle(Color.syMuted)
                             .padding(.horizontal, 10)
@@ -350,9 +353,8 @@ struct FocusPicker: View {
     @ViewBuilder
     private func section(_ title: String, _ repos: [String]) -> some View {
         if !repos.isEmpty {
-            Text(title.uppercased())
+            Text(title)
                 .font(.sy(size: 10, weight: .semibold))
-                .tracking(0.5)
                 .foregroundStyle(Color.syDim)
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
@@ -417,7 +419,7 @@ private struct FocusRepoRow: View {
             .background(RoundedRectangle(cornerRadius: Radius.m - 1).fill(hovering ? Color.syHover : checked ? Color.syAccent.opacity(0.08) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hovering = $0 }
         .accessibilityLabel(adding ? "Add \(repo)" : repo)
         .accessibilityAddTraits(checked ? .isSelected : [])

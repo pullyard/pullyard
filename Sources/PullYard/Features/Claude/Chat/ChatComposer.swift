@@ -202,13 +202,13 @@ struct ChatComposer: View {
                                     Button { ChatPreviewItem.open(images.map(ChatPreviewItem.init(image:)), at: index) } label: {
                                         Image(nsImage: ns).resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 6))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PYPress())
                                     .help("Open preview")
                                 }
                                 Button { images.removeAll { $0.id == img.id } } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PYPress())
                                 .help("Remove image")
                                 .accessibilityLabel("Remove image")
                                 .offset(x: 4, y: -4)
@@ -305,7 +305,7 @@ struct ChatComposer: View {
             }
             if chat.preparingWorktree {
                 HStack(spacing: 5) {
-                    ProgressView().controlSize(.mini)
+                    WakeLoader()
                     Text("Creating worktree…")
                 }
                 .foregroundStyle(Color.syMuted)
@@ -343,9 +343,9 @@ struct ChatComposer: View {
                     Button(prompt.title) { insertSaved(prompt) }
                 }
                 if !saved.isEmpty { Divider() }
-                Button("Save current text as a prompt") { PromptLibrary.shared.add(text: text) }
+                Button("Save Current Text as a Prompt") { PromptLibrary.shared.add(text: text) }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Manage saved prompts…") {
+                Button("Manage Saved Prompts…") {
                     UserDefaults.standard.set("agents", forKey: "settings.tab")
                     openSettings()
                 }
@@ -369,9 +369,9 @@ struct ChatComposer: View {
                 .disabled(recorder.phase == .transcribing)
                 .help(dictationHelp)
                 .accessibilityLabel(recorder.phase == .recording ? "Stop dictation" : "Dictate a prompt")
-                .alert("Dictation", isPresented: Binding(get: { dictationError != nil }, set: { if !$0 { dictationError = nil } })) {
+                .alert("Dictation didn’t work", isPresented: Binding(get: { dictationError != nil }, set: { if !$0 { dictationError = nil } })) {
                     if !WhisperEngine.shared.isReady, WhisperEngine.shared.engine == .whisper {
-                        Button("Open Settings") { openSettings() }
+                        Button("Open settings") { openSettings() }
                     }
                     Button("OK", role: .cancel) {}
                 } message: {
@@ -504,9 +504,9 @@ struct ChatComposer: View {
     private func defaultsFooter(isDefault: Bool, adopt: @escaping () -> Void) -> some View {
         Divider()
         if isDefault {
-            Text("Default for new chats")
+            Text("Default for New Chats")
         } else {
-            Button("Use for new chats", action: adopt)
+            Button("Use for New Chats", action: adopt)
         }
         Button("Agent Settings…") {
             UserDefaults.standard.set("agents", forKey: "settings.tab")
@@ -770,7 +770,7 @@ struct ComposerRoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: style == .stop ? 9 : 11, weight: .bold))
+                .font(.system(size: style == .stop ? 9 : 11, weight: .semibold))
                 .foregroundStyle(foreground)
                 .frame(width: 26, height: 26)
                 .background(background)
@@ -778,7 +778,7 @@ struct ComposerRoundButton: View {
                 .overlay(Circle().strokeBorder(style == .stop ? Color.syLineStrong : .clear, lineWidth: 1))
                 .brightness(hover && enabled && style == .send ? 0.06 : 0)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .disabled(!enabled)
         .animation(Motion.smooth, value: enabled)
         .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
@@ -798,7 +798,7 @@ struct ComposerRoundButton: View {
         switch style {
         case .send:
             if enabled {
-                LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Color.syAccentFill
             } else {
                 Color.syText.opacity(0.08)
             }
@@ -811,13 +811,46 @@ struct ComposerRoundButton: View {
 struct TodoProgressBar: View {
     let todos: [[String: Any]]
     @State private var open = false
+    @State private var finished: Int?
 
     private func status(_ t: [String: Any]) -> String { t["status"] as? String ?? "pending" }
     private func title(_ t: [String: Any]) -> String { t["activeForm"] as? String ?? t["content"] as? String ?? t["subject"] as? String ?? "" }
 
     var body: some View {
         let done = todos.filter { status($0) == "completed" }.count
-        if !todos.isEmpty, done < todos.count {
+        let complete = !todos.isEmpty && done == todos.count
+        VStack(spacing: 0) { content(done: done) }
+            .onChange(of: complete) { was, now in
+                guard !was, now else { return }
+                finished = todos.count
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(Motion.Dur.hold))
+                    withAnimation(Motion.settle) { finished = nil }
+                }
+            }
+    }
+
+    private func finishedBar(_ count: Int) -> some View {
+        HStack(spacing: 8) {
+            DrawOnCheck(size: 14, color: .syAccent)
+            Text(count == 1 ? "Done" : "All \(count) done")
+                .font(.syCallout.weight(.medium))
+                .foregroundStyle(Color.syText)
+            Spacer(minLength: 6)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color.syText.opacity(0.03))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func content(done: Int) -> some View {
+        if let finished, todos.isEmpty || done == todos.count {
+            finishedBar(finished)
+        } else if !todos.isEmpty, done < todos.count {
             let current = todos.first { status($0) == "in_progress" } ?? todos.first { status($0) != "completed" }
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation(Motion.smooth) { open.toggle() } } label: {
@@ -826,12 +859,12 @@ struct TodoProgressBar: View {
                             Circle().stroke(Color.syText.opacity(0.1), lineWidth: 2.5)
                             Circle()
                                 .trim(from: 0, to: CGFloat(done) / CGFloat(max(todos.count, 1)))
-                                .stroke(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                .stroke(Color.syAccent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                                 .animation(Motion.smooth, value: done)
                         }
                         .frame(width: 14, height: 14)
-                        Text("\(done)/\(todos.count)").font(.syCaption.monospacedDigit().weight(.semibold)).foregroundStyle(Color.syMuted)
+                        Text("\(done)/\(todos.count)").countTransition(done).font(.syCaption.monospacedDigit().weight(.semibold)).foregroundStyle(Color.syMuted)
                         if let current {
                             Text(title(current)).font(.syCallout).foregroundStyle(Color.syText).lineLimit(1)
                                 .id(title(current))
@@ -847,7 +880,7 @@ struct TodoProgressBar: View {
                     .padding(.vertical, 7)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 .animation(Motion.smooth, value: current.map(title))
                 if open {

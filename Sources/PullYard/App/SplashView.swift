@@ -11,7 +11,7 @@ struct SplashView: View {
                     .scaleEffect(appeared ? 1 : 0.92)
                 VStack(spacing: 6) {
                     Text("PullYard")
-                        .font(.sy(size: 32, weight: .bold))
+                        .font(.sy(size: 32, weight: .semibold))
                         .foregroundStyle(Color.syText)
                     Text("Pull requests, without the browser")
                         .foregroundStyle(Color.syMuted)
@@ -23,7 +23,7 @@ struct SplashView: View {
         }
         .ignoresSafeArea()
         .onAppear {
-            withAnimation(Motion.reduced ? nil : .spring(response: 0.6, dampingFraction: 0.72)) { appeared = true }
+            withAnimation(Motion.reduced ? nil : Motion.curve(0.6)) { appeared = true }
         }
     }
 }

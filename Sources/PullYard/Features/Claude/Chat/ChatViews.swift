@@ -108,7 +108,7 @@ struct ChatView: View {
                     .padding(.horizontal, 28)
                     .padding(.vertical, 20)
                     .modifier(UnpinnedAnimation(follow: follow, value: chat.busy))
-                    .animation(Motion.spring, value: chat.lastError)
+                    .animation(Motion.smooth, value: chat.lastError)
                     .frame(maxWidth: 920)
                     .frame(maxWidth: .infinity)
                     .background(ChatScrollObserver(follow: follow))
@@ -154,7 +154,7 @@ struct ChatView: View {
             if chat.sleeping && !chat.running {
                 HStack(spacing: 8) {
                     Image(systemName: "moon.zzz").foregroundStyle(Color.syMuted)
-                    Text("Session is sleeping — process stopped, memory freed. A new message resumes it.")
+                    Text("Sleeping to save memory. Send a message and it picks up where it left off.")
                         .font(.syCallout)
                         .foregroundStyle(Color.syMuted)
                     Spacer()
@@ -242,7 +242,7 @@ private struct JumpToLatestOverlay: View {
             if !follow.stick, !chat.items.isEmpty {
                 JumpToLatestButton(newCount: max(0, chat.items.count - (awayCount ?? chat.items.count))) {
                     follow.stick = true
-                    withAnimation(Motion.reduced ? nil : .spring(response: 0.55, dampingFraction: 0.86)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    withAnimation(Motion.reduced ? nil : Motion.curve(0.55)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                         guard follow.stick else { return }
                         proxy.scrollTo("bottom", anchor: .bottom)
@@ -255,7 +255,7 @@ private struct JumpToLatestOverlay: View {
                 ))
             }
         }
-        .animation(Motion.reduced ? nil : .spring(response: 0.42, dampingFraction: 0.7), value: follow.stick)
+        .animation(Motion.reduced ? nil : Motion.curve(0.42), value: follow.stick)
         .onChange(of: follow.stick) { _, stick in awayCount = stick ? nil : chat.items.count }
     }
 }
@@ -453,7 +453,7 @@ struct JumpToLatestButton: View {
             ZStack {
                 Circle()
                     .fill(Color.syRaised)
-                    .shadow(color: .black.opacity(hover ? 0.32 : 0.2), radius: hover ? 14 : 9, y: hover ? 6 : 3)
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
                 let animate = !Motion.reduced && hover
                 TimelineView(.animation(paused: !animate)) { context in
                     let t = context.date.timeIntervalSince(start)
@@ -461,11 +461,7 @@ struct JumpToLatestButton: View {
                         DiveLogo(time: animate ? t : nil)
                             .clipShape(Circle())
                         Circle()
-                            .strokeBorder(
-                                AngularGradient(colors: [BrandMark.violet, BrandMark.sky, BrandMark.violet.opacity(0.25), BrandMark.violet], center: .center),
-                                lineWidth: 1.5
-                            )
-                            .rotationEffect(.degrees(animate ? t * 70 : 0))
+                            .strokeBorder(hover ? Color.syLineStrong : Color.syLine, lineWidth: 1)
                     }
                 }
             }
@@ -473,23 +469,22 @@ struct JumpToLatestButton: View {
             .overlay(alignment: .topTrailing) {
                 if newCount > 0 {
                     Text(newCount > 99 ? "99+" : "\(newCount)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.syOnAccent)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 18, minHeight: 18)
-                        .background(Capsule().fill(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .background(Capsule().fill(Color.syAccentFill))
                         .overlay(Capsule().strokeBorder(Color.syPanel, lineWidth: 2))
                         .offset(x: 6, y: -4)
                         .transition(.scale.combined(with: .opacity))
                         .id(newCount)
                 }
             }
-            .scaleEffect(pressed ? 0.92 : (hover ? 1.06 : 1))
-            .offset(y: hover ? -2 : 0)
+            .scaleEffect(pressed ? 0.97 : 1)
         }
         .buttonStyle(PressReporter(pressed: $pressed))
-        .onScrollSafeHover { h in withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { hover = h } }
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: newCount)
+        .onScrollSafeHover { h in withAnimation(Motion.curve(0.3)) { hover = h } }
+        .animation(Motion.curve(0.3), value: newCount)
         .help(newCount > 0 ? "\(newCount) new — jump to the latest message" : "Jump to the latest message")
     }
 }
@@ -500,7 +495,7 @@ private struct PressReporter: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .onChange(of: configuration.isPressed) { _, p in
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.6)) { pressed = p }
+                withAnimation(Motion.curve(0.22)) { pressed = p }
             }
     }
 }
@@ -511,7 +506,7 @@ private struct DiveLogo: View {
 
     var body: some View {
         let (y, opacity, bob) = state
-        PullYardLogoMark(progress: 1, size: 30)
+        ShipLineMark(size: 30)
             .offset(y: y + bob)
             .opacity(opacity)
             .frame(width: 44, height: 44)
@@ -600,7 +595,7 @@ struct ChatWelcome: View {
                 DrawnLogoMark(key: "chat-welcome-\(folder)", size: 64)
                 VStack(alignment: .leading, spacing: 6) {
                     Text((ProjectRoot.of(folder) as NSString).lastPathComponent)
-                        .font(.system(size: TextZoom.shared.size(24), weight: .semibold, design: .serif))
+                        .font(.sy(size: 24, weight: .semibold))
                         .foregroundStyle(Color.syText)
                     HStack(spacing: 6) {
                         if let git = tab?.git, let branch = git.branch {
@@ -629,8 +624,6 @@ struct ChatWelcome: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Recent in this project")
                         .font(.sy(size: 10, weight: .semibold))
-                        .textCase(.uppercase)
-                        .tracking(0.5)
                         .foregroundStyle(Color.syMuted)
                         .padding(.bottom, 2)
                     ForEach(recent) { s in
@@ -649,7 +642,7 @@ struct ChatWelcome: View {
                             .padding(.horizontal, 6)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PYPress())
                         .hoverHighlight(radius: 7)
                     }
                 }
@@ -697,7 +690,7 @@ struct WelcomeSuggestionButton: View {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.syCallout)
-                    .foregroundStyle(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .foregroundStyle(Color.syMuted)
                     .frame(width: 18)
                 Text(title).foregroundStyle(Color.syText).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
@@ -707,10 +700,8 @@ struct WelcomeSuggestionButton: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.syPanel.opacity(hover ? 1 : 0.8)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hover ? BrandMark.violet.opacity(0.45) : Color.syLine))
-            .shadow(color: .black.opacity(hover ? 0.07 : 0), radius: 8, y: 3)
-            .offset(y: hover && !Motion.reduced ? -1 : 0)
-            .contentShape(Rectangle())
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hover ? Color.syLineStrong : Color.syLine))
+                        .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
         .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
@@ -725,7 +716,7 @@ struct WorkingIndicator: View {
             HStack(spacing: 8) {
                 PYLoader(size: 16, label: "Working", fadeIn: false)
                     .frame(width: 18, height: 18)
-                Text(chat.status ?? (chat.pendingCount > 0 ? "Waiting for you" : "Working…"))
+                DwellText(text: chat.status ?? (chat.pendingCount > 0 ? "Waiting for you" : "Working…"))
                     .foregroundStyle(Color.syText)
                     .lineLimit(1)
                 if let start = chat.turnStartedAt {
@@ -935,7 +926,7 @@ struct UserBubble: View {
                     }
                 } else {
                     MessageActions(visible: hover && !text.isEmpty) {
-                        MessageActionButton(icon: "doc.on.doc", help: "Copy") { copyToPasteboard(text) }
+                        MessageActionButton(icon: "doc.on.doc", help: "Copy") { copyToPasteboard(text, announce: false) }
                         if onEdit != nil {
                             MessageActionButton(icon: "arrow.clockwise", help: "Retry from this message") { onEdit?(text) }
                             MessageActionButton(icon: "pencil", help: "Edit message") { beginEditing() }
@@ -991,11 +982,11 @@ struct UserBubble: View {
             .padding(.vertical, 10)
             .background(
                 UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.syAgentAccent.opacity(0.16), Color.syAgentAccent.opacity(0.09)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(Color.syRaised)
             )
             .overlay(
                 UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
-                    .strokeBorder(Color.syAgentAccent.opacity(0.24))
+                    .strokeBorder(Color.syLine)
             )
         }
     }
@@ -1091,7 +1082,7 @@ private struct BubbleImage: View {
                 .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Color.syLineStrong.opacity(hover ? 1 : 0)))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .animation(Motion.quick, value: hover)
         .help("Open preview")
@@ -1119,7 +1110,7 @@ struct MessageActionButton: View {
                 .background(RoundedRectangle(cornerRadius: 5).fill(Color.syText.opacity(hover ? 0.08 : 0)))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .help(help)
         .accessibilityLabel(help)
@@ -1137,7 +1128,7 @@ struct AssistantText: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if text.finalized {
                     MessageActions(visible: hover) {
-                        MessageActionButton(icon: "doc.on.doc", help: "Copy") { copyToPasteboard(text.text) }
+                        MessageActionButton(icon: "doc.on.doc", help: "Copy") { copyToPasteboard(text.text, announce: false) }
                     }
                 }
             }
@@ -1167,7 +1158,7 @@ struct ThinkingView: View {
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 if open {
                     Text(text.text).font(.syCallout).foregroundStyle(Color.syMuted).textSelection(.enabled).padding(.leading, 18)
@@ -1278,7 +1269,7 @@ struct ToolCallView: View {
                     .padding(.vertical, 7)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
                 if ToolStopButton.shows(call) {
                     ToolStopButton(call: call, chat: chat)
@@ -1300,7 +1291,7 @@ struct ToolCallView: View {
             }
         }
         .clipped()
-        .animation(Motion.spring, value: call.permission?.resolved)
+        .animation(Motion.smooth, value: call.permission?.resolved)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(borderColor, lineWidth: call.permission?.resolved == false ? 1.5 : 1))
     }
@@ -1552,7 +1543,7 @@ struct PermissionCard: View {
                         Button { chat.respond(request, allow: true, always: s) } label: {
                             Text("Always allow " + s.label).lineLimit(1)
                         }
-                        .help("Allow, and don't ask again for " + s.label)
+                        .help("Allow, and don’t ask again for " + s.label)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1564,7 +1555,6 @@ struct PermissionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.syRaised))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.syAmber.opacity(0.55), lineWidth: 1.5))
-        .shadow(color: Color.syAmber.opacity(0.18), radius: 12, y: 3)
     }
 
     private var question: String {
@@ -1614,7 +1604,7 @@ struct PermissionCard: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                 }
                 TextField("Other…", text: Binding(get: { QuestionAnswer.other(answers[text], labels: labels, multi: multi) }, set: { answers[text] = QuestionAnswer.settingOther(answers[text], other: $0, labels: labels, multi: multi) }))
                     .textFieldStyle(.roundedBorder)
@@ -1681,7 +1671,7 @@ struct ShimmerLabel: View {
 
     var body: some View {
         Text(text)
-            .foregroundStyle(LinearGradient(colors: [Color.syViolet, Color.syAccent], startPoint: .leading, endPoint: .trailing))
+            .foregroundStyle(Color.syMuted)
     }
 }
 

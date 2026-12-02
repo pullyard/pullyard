@@ -26,7 +26,7 @@ enum ForgeListKind: Hashable {
     func title(_ provider: GitProvider) -> String {
         switch self {
         case .pulls(let f): return f.title
-        case .pullsByProject: return "My \(provider.requestShort)s by project"
+        case .pullsByProject: return PRFilter.mine.title
         case .issues(let f): return "Issues: \(f.title)"
         }
     }
@@ -76,7 +76,7 @@ final class ForgeListModel {
             currentKey = key
             error = nil
             if let hit = Self.cache[key] {
-                rows.ingest(hit.items.map(\.id), mode: .silent)
+                rows.ingest(hit.items.map(\.id), mode: .silent, signatures: hit.items.changeSignatures)
                 items = hit.items
                 lastUpdated = hit.updated
             } else {
@@ -99,7 +99,7 @@ final class ForgeListModel {
             guard gen == generation else { return }
             let updated = Date()
             Self.cache[key] = (fresh, updated)
-            rows.ingest(fresh.map(\.id), mode: switched && items.isEmpty ? .cascade : .refresh)
+            rows.ingest(fresh.map(\.id), mode: switched && items.isEmpty ? .cascade : .refresh, signatures: fresh.changeSignatures)
             items = fresh
             lastUpdated = updated
             error = nil
@@ -117,6 +117,7 @@ struct ForgeListView: View {
     @State private var stateFilter: StateFilter = .open
     @State private var text = ""
     @State private var collapsed: Set<String> = []
+    @State private var autoOpened = false
 
     init(kind: ForgeListKind) {
         self.kind = kind
@@ -147,12 +148,28 @@ struct ForgeListView: View {
     var body: some View {
         let items = visible
         VStack(spacing: 0) {
-            Picker("", selection: $stateFilter) {
-                ForEach(StateFilter.allCases) { Text($0.title).tag($0) }
+            HStack(spacing: 6) {
+                Picker("", selection: $stateFilter) {
+                    ForEach(StateFilter.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if canGroup {
+                    Menu {
+                        Toggle("Group by project", isOn: Binding(get: { kind.grouped }, set: { on in
+                            app.section = on ? .myPRsByRepo : .prs(.mine)
+                        }))
+                    } label: {
+                        PYPillMenuLabel(icon: "square.stack", title: kind.grouped ? "Grouped" : "List")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .pyPill()
+                    .help(kind.grouped ? "Grouped by project" : "Group by project")
+                    .accessibilityLabel("Grouping")
+                }
             }
-            .pickerStyle(.segmented)
-            .tint(Color.syAccentFill)
-            .labelsHidden()
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 6)
@@ -167,7 +184,8 @@ struct ForgeListView: View {
                         if open { ForEach(group.items) { row($0, showRepo: false) } }
                     }
                 } else {
-                    ForEach(items) { row($0, showRepo: true) }
+                    let multi = multiRepo(items)
+                    ForEach(items) { row($0, showRepo: multi) }
                 }
                 if model.items.count >= ForgeLimits.listCap {
                     Text("Showing the \(ForgeLimits.listCap) most recently updated. Older ones are on \(app.forge?.host ?? "the web").")
@@ -176,12 +194,13 @@ struct ForgeListView: View {
                         .selectionDisabled()
                 }
             }
+            .readsNarrowList()
             .opacity(model.loading && !model.items.isEmpty ? 0.55 : 1)
             .animation(.easeOut(duration: 0.15), value: model.loading)
             .overlay(alignment: .top) { LoadingBar(active: model.loading && !model.items.isEmpty) }
             .overlay {
                 if model.loading && model.items.isEmpty {
-                    PullYardLoader(size: 44)
+                    SkeletonRows()
                 } else if let e = model.error, model.items.isEmpty {
                     ListErrorNote(message: e, centered: true) { await reload() }
                 } else if items.isEmpty, !model.loading {
@@ -189,12 +208,12 @@ struct ForgeListView: View {
                     ListEmptyNote(title: copy.title, message: copy.message, filter: text.trimmingCharacters(in: .whitespaces)) { text = "" }
                 }
             }
-            .liveRefresh(updated: model.lastUpdated, refreshing: model.refreshing, error: model.items.isEmpty ? nil : model.error) {
+            .liveRefresh(updated: model.lastUpdated, refreshing: model.refreshing, error: model.items.isEmpty ? nil : model.error, delta: model.rows.lastDelta) {
                 await reload(silent: true)
             }
         }
-        .toolbarSearch(text: $text, prompt: "Filter: title, repository, author")
-        .columnTitle(kind.title(app.provider), subtitle: items.isEmpty ? "" : plural(items.count, "result", "results") + (model.items.count >= ForgeLimits.listCap ? " (latest)" : ""))
+        .toolbarSearch(text: $text, prompt: "Filter by title, repository or author")
+        .columnTitle(kind.title(app.provider), subtitle: subtitle(items))
         .task(id: "\(stateFilter.rawValue)|\(app.account?.id ?? "")") { await reload() }
         .onChange(of: app.refreshTick) { Task { await reload(silent: !model.items.isEmpty) } }
         .onLiveTick { await reload(silent: true) }
@@ -208,8 +227,39 @@ struct ForgeListView: View {
             .contextMenu { ForgeItemContextMenu(item: item) }
     }
 
+    private func multiRepo(_ items: [SearchItem]) -> Bool {
+        guard let first = items.first?.repository.nameWithOwner else { return false }
+        return items.contains { $0.repository.nameWithOwner != first }
+    }
+
+    private var canGroup: Bool {
+        switch kind {
+        case .pulls(.mine), .pullsByProject: return true
+        default: return false
+        }
+    }
+
+    private func subtitle(_ items: [SearchItem]) -> String {
+        if model.loading && model.items.isEmpty { return "Loading…" }
+        if model.error != nil && model.items.isEmpty { return "" }
+        let noun: String
+        if case .issues = kind { noun = "issue" } else { noun = app.provider.requestTitle }
+        var text: String
+        switch stateFilter {
+        case .open: text = "\(items.count) open"
+        case .closed: text = "\(items.count) closed"
+        case .all: text = plural(items.count, noun, noun + "s")
+        }
+        if kind.grouped { text += " · " + plural(groups(items).count, "project", "projects") }
+        if model.items.count >= ForgeLimits.listCap { text += " (latest)" }
+        return text
+    }
+
     private func reload(silent: Bool = false) async {
         await model.load(app.forge, account: app.account?.id ?? "", kind: kind, state: stateFilter, silent: silent)
+        guard !autoOpened, app.forgeSelection == nil, let first = visible.first else { return }
+        autoOpened = true
+        app.forgeSelection = first
     }
 }
 
@@ -248,20 +298,20 @@ struct ForgeDetailColumn: View {
                 ForgeItemDetailView(item: item, provider: app.provider, caps: app.forgeCaps).id(item.id).transition(.routeSwap)
                     .environment(\.detailKey, "forge:\(item.id)")
             }
+        } else if let line = placeholder {
+            QuietDetailPlaceholder(line: line, shortcuts: [("⌘K", "Command palette"), ("⌘/", "Shortcuts")])
         } else {
-            PYEmptyState(title: "Nothing open yet", message: placeholder)
-                .transition(.opacity)
+            Color.clear
         }
     }
 }
 
 private extension ForgeDetailColumn {
-    var placeholder: String {
+    var placeholder: String? {
         switch app.section {
-        case .issues?: return "Select an issue"
-        case .notifications?: return "Inbox items open in the browser — press ↩ or double-click a row"
-        case .repos?: return "\(app.provider.repositoriesTitle) open in the browser — press ↩ or double-click a row"
-        default: return "Select a \(app.provider.requestTitle)"
+        case .notifications?: return "Inbox items open in the browser. Press ↩ or double-click a row."
+        case .repos?: return "\(app.provider.repositoriesTitle) open in the browser. Press ↩ or double-click a row."
+        default: return nil
         }
     }
 }
@@ -304,10 +354,10 @@ struct ForgeItemDetailView: View {
                     Button {
                         openInBrowser(item.url)
                     } label: {
-                        Label("Open in Browser", systemImage: "safari")
+                        Label("Open in browser", systemImage: "safari")
                     }
                     .pyGlassButton(prominent: true)
-                    Button("Copy Link") { copyToPasteboard(item.url) }
+                    Button("Copy link") { copyToPasteboard(item.url) }
                         .pyGlassButton()
                 }
                 .controlSize(.large)

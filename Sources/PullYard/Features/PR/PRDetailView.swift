@@ -13,7 +13,7 @@ struct PRDetailView: View {
                 } else if let pr = model.pr {
                     PRDetailContent(model: model, pr: pr)
                 } else if let e = model.error {
-                    ErrorStateView(message: e) { Task { await model.load() } }
+                    ErrorStateView(title: "Couldn’t open \(app.provider.numberPrefix)\(ref.number)", message: e) { Task { await model.load() } }
                 } else if model.tab == .stack, let tree = model.stackTree, let node = model.preview {
                     StackPreviewContent(model: model, node: node, tree: tree)
                 } else {
@@ -51,6 +51,7 @@ struct PRDetailContent: View {
     @State private var showEdit = false
     @State private var showReviewers = false
     @State private var confirm: PRConfirm?
+    @State private var approving = false
     @State private var showFix = false
     @State private var closeLoop: CloseLoopRequest?
     @State private var showDrafts = false
@@ -93,13 +94,34 @@ struct PRDetailContent: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
-        .detailTitle(pr.title, subtitle: "\(model.ref.repo.full) \(model.provider.numberPrefix)\(pr.number)")
+        .detailTitle("\(model.ref.repo.name) \(model.provider.numberPrefix)\(pr.number)", subtitle: "\(pr.baseRefName) ← \(pr.headRefName)")
         .task(id: pr.url) {
             app.noteCanonical(model.ref, url: pr.url)
             QueueStore.shared.markSeen(model.ref)
         }
         .onDisappear { QueueStore.shared.markSeen(model.ref) }
+        .onChange(of: "\(pr.headRefOid)|\(pr.rollup?.state ?? "")", initial: true) {
+            app.claude.evaluateFix(model.ref, head: pr.headRefOid, ci: pr.rollup?.state, failed: pr.checks.filter { $0.outcome == .failure }.count)
+        }
+        .onChange(of: model.pendingIntent, initial: true) { _, intent in
+            guard let intent else { return }
+            model.pendingIntent = nil
+            guard pr.isOpen else { return }
+            switch intent {
+            case .merge: showMerge = true
+            case .fixChecks: if model.features.claude { ciFix = CIFixRequest() }
+            case .fixComments: if model.features.claude { showFix = true }
+            }
+        }
         .focusedSceneValue(\.prActions, front ? actions : nil)
+        .background {
+            Button { showReviewPanel.toggle() } label: { EmptyView() }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .disabled(!pr.isOpen)
+                .accessibilityHidden(true)
+        }
         .panelToolbar(id: "pr-detail") { toolbar }
         .inspector(isPresented: $showReviewPanel) {
             ReviewPanel(model: model, pr: pr) { showReviewPanel = false }
@@ -108,6 +130,10 @@ struct PRDetailContent: View {
         .sheet(isPresented: $showReview) { ReviewSheet(model: model, pr: pr, initialEvent: reviewEvent) }
         .sheet(isPresented: $showMerge) { MergeSheet(model: model, pr: pr) }
         .sheet(isPresented: $showEdit) { EditPRSheet(model: model, pr: pr) }
+        .onChange(of: model.reviewNudge) {
+            reviewEvent = "COMMENT"
+            showReview = true
+        }
         .sheet(isPresented: $showReviewers) { ReviewersSheet(model: model) }
         .sheet(isPresented: $showFix) { FixWithClaudeSheet(model: model, pr: pr) }
         .sheet(item: $closeLoop) { CloseLoopSheet(model: model, pr: pr, preselected: $0.preselected) }
@@ -115,7 +141,7 @@ struct PRDetailContent: View {
         .sheet(item: $ciFix) { FixWithClaudeSheet(model: model, pr: pr, ci: $0) }
         .sheet(isPresented: $model.showResolveConflicts) { ResolveConflictsSheet(model: model, pr: pr) }
         .sheet(item: $model.replyThread) { ReplySheet(model: model, thread: $0) }
-        .alert("Couldn’t complete the action", isPresented: Binding(get: { model.actionError != nil && model.sheetDepth == 0 }, set: { if !$0 { model.actionError = nil } })) {
+        .alert(model.actionErrorTitle ?? "Couldn’t finish that", isPresented: Binding(get: { model.actionError != nil && model.sheetDepth == 0 }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK") {}
         } message: {
             Text(model.actionError ?? "")
@@ -254,8 +280,10 @@ struct PRDetailContent: View {
         Task {
             switch c {
             case .approve:
+                approving = true
+                defer { approving = false }
                 if await model.submitReview(event: "APPROVE", body: "") {
-                    app.showToast("Approved \(model.provider.numberPrefix)\(pr.number)", kind: .approved, action: app.nextReviewAction(after: model.ref))
+                    app.announceReview("APPROVE", ref: model.ref, number: "\(model.provider.numberPrefix)\(pr.number)")
                 }
             case .revokeApproval: await model.revokeApproval()
             case .close: await model.simple(.close)
@@ -287,42 +315,36 @@ struct PRDetailContent: View {
         pr.checks.contains { $0.outcome == .failure }
     }
 
-    private var mergeBlocker: MergeRequirement? {
-        model.requirements.first { $0.state == .missing } ?? model.requirements.first { $0.state == .pending }
-    }
-
     @ToolbarContentBuilder
     private var toolbar: some CustomizableToolbarContent {
-        ToolbarItem(id: "pr.status", placement: .primaryAction) {
-            RefreshPill(updated: model.lastUpdated, refreshing: model.loading || model.busy, error: model.refreshError) {
-                Task { await model.load(full: true) }
-            }
-        }
         if pr.isOpen {
             ToolbarItem(id: "pr.review", placement: .primaryAction) {
                 Menu {
-                    Button("Write review…") { reviewEvent = "COMMENT"; showReview = true }
+                    Button("Write Review…") { reviewEvent = "COMMENT"; showReview = true }
                     Button(showReviewPanel ? "Hide Review Panel" : "Review in Side Panel") { showReviewPanel.toggle() }
                     if ClaudeLauncher.claudeBinary != nil {
-                        Button("Draft comments with agent…") { showDrafts = true }
+                        Button("Draft Comments with Agent…") { showDrafts = true }
                     }
                     if pr.reviewThreads.nodes.contains(where: { !$0.isResolved && $0.viewerCanReply }) {
-                        Button("Reply and resolve threads…") {
+                        Button("Reply and Resolve Threads…") {
                             closeLoop = CloseLoopRequest(preselected: app.claude.reviewFixes[model.ref]?.threadIDs ?? [])
                         }
                     }
                     if pr.viewerCanApprove ?? !pr.viewerDidAuthor, pr.viewerApproved != true {
                         Button("Approve") { confirm = .approve }
                     }
+                    if pr.viewerCanApprove ?? !pr.viewerDidAuthor {
+                        Button("Request Changes…") { reviewEvent = "REQUEST_CHANGES"; showReview = true }
+                    }
                     if model.features.revokeApproval, pr.viewerApproved == true {
-                        Button("Revoke approval") { confirm = .revokeApproval }
+                        Button("Revoke Approval") { confirm = .revokeApproval }
                     }
                     if model.features.requestReviewers {
                         Divider()
-                        Button("Request review…") { showReviewers = true }
+                        Button("Request Review…") { showReviewers = true }
                     }
                 } label: {
-                    Label(model.pending.isEmpty ? "Review" : "Review (\(model.pending.count))", systemImage: "checkmark.bubble")
+                    Label(approving ? "Approving…" : model.pending.isEmpty ? "Review" : "Review (\(model.pending.count))", systemImage: "checkmark.bubble")
                 } primaryAction: {
                     reviewEvent = "COMMENT"
                     showReview = true
@@ -330,75 +352,84 @@ struct PRDetailContent: View {
                 .labelStyle(.titleAndIcon)
                 .help(model.pending.isEmpty ? "Write a review (⇧⌘R)" : "Submit review with \(plural(model.pending.count, "pending comment", "pending comments")) (⇧⌘R)")
             }
-            ToolbarItem(id: "pr.reviewPanel", placement: .primaryAction) {
-                Button { showReviewPanel.toggle() } label: {
-                    Label("Review panel", systemImage: "sidebar.right")
-                }
-                .help(showReviewPanel ? "Hide the review panel (⌥⌘I)" : "Review next to the diff (⌥⌘I)")
-                .keyboardShortcut("i", modifiers: [.command, .option])
-            }
-            if model.features.requestReviewers {
-                ToolbarItem(id: "pr.requestReview", placement: .primaryAction, showsByDefault: false) {
-                    Button { showReviewers = true } label: { Label("Request review", systemImage: "person.crop.circle.badge.plus") }
-                        .help("Request or re-request review")
-                }
-            }
         }
-        if pr.isOpen, model.features.claude {
+        if pr.isOpen, model.features.claude, let job = fixJob {
             ToolbarItem(id: "pr.fix", placement: .primaryAction) {
                 Menu {
-                    Button("Review comments…") { showFix = true }
-                    Button("Failing checks…") { ciFix = CIFixRequest() }
-                        .disabled(!hasFailingChecks)
-                    Button("Conflicts…") { model.showResolveConflicts = true }
-                        .disabled(!MergeConflicts.applies(pr))
+                    fixMenuItems
                 } label: {
-                    Label("Fix with agent", systemImage: "wrench.and.screwdriver")
+                    Label(job.title, systemImage: "wrench.and.screwdriver")
                 } primaryAction: {
-                    if hasFailingChecks, pr.reviewThreads.nodes.allSatisfy({ $0.isResolved || $0.isOutdated }) {
-                        ciFix = CIFixRequest()
-                    } else {
-                        showFix = true
-                    }
+                    runFix(job)
                 }
                 .labelStyle(.titleAndIcon)
-                .help("Start an agent session: review comments, failing checks or conflicts")
-            }
-        }
-        if canMerge {
-            ToolbarItem(id: "pr.merge", placement: .primaryAction) {
-                MergeToolbarButton(blocker: mergeBlocker) { showMerge = true }
+                .help(job.help)
             }
         }
         ToolbarItem(id: "pr.more", placement: .primaryAction) {
-            ControlGroup {
-                Button { openInBrowser(pr.url) } label: { Label("Open in browser", systemImage: "safari") }
-                    .help(model.provider.isGitHub && model.provider != .githubEnterprise ? "Open on github.com" : "Open on \(model.features.serviceTitle)")
-                Menu {
-                    moreMenu
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
+            Menu {
+                Button(model.provider.isGitHub && model.provider != .githubEnterprise ? "Open on GitHub" : "Open on \(model.features.serviceTitle)") { openInBrowser(pr.url) }
+                Button(model.loading || model.busy ? "Refreshing…" : "Refresh") { Task { await model.load(full: true) } }
+                    .disabled(model.loading || model.busy)
+                if pr.isOpen {
+                    Button(showReviewPanel ? "Hide Review Panel" : "Show Review Panel") { showReviewPanel.toggle() }
+                    if model.features.requestReviewers {
+                        Button("Request Review…") { showReviewers = true }
+                    }
                 }
-                .help("More actions")
+                if pr.isOpen, model.features.claude, fixJob == nil {
+                    Menu("Fix with Agent") { fixMenuItems }
+                }
+                Divider()
+                moreMenu
             } label: {
-                Label("Browser and more", systemImage: "ellipsis.circle")
+                Label("More", systemImage: "ellipsis.circle")
             }
+            .menuIndicator(.hidden)
+            .help(moreHelp)
         }
+    }
+
+    private var fixJob: AgentFixJob? {
+        AgentFixJob.pick(unresolved: pr.reviewThreads.nodes.filter { !$0.isResolved && !$0.isOutdated }.count, failing: pr.checks.filter { $0.outcome == .failure }.count, conflicts: model.features.localConflicts && MergeConflicts.applies(pr))
+    }
+
+    @ViewBuilder
+    private var fixMenuItems: some View {
+        Button("Review Comments…") { showFix = true }
+        Button("Failing Checks…") { ciFix = CIFixRequest() }
+            .disabled(!hasFailingChecks)
+        Button("Conflicts…") { model.showResolveConflicts = true }
+            .disabled(!MergeConflicts.applies(pr))
+    }
+
+    private func runFix(_ job: AgentFixJob) {
+        switch job {
+        case .comments: showFix = true
+        case .checks: ciFix = CIFixRequest()
+        case .conflicts: model.showResolveConflicts = true
+        }
+    }
+
+    private var moreHelp: String {
+        if let error = model.refreshError { return "More actions · last refresh failed: \(error)" }
+        guard let updated = model.lastUpdated else { return "Open in browser, refresh and more" }
+        return "Open in browser, refresh and more · updated \(RefreshText.ago(updated, now: Date()))"
     }
 
     @ViewBuilder
     private var moreMenu: some View {
-        Button("Copy link") { copy(pr.url, "Copied link") }
+        Button("Copy Link") { copy(pr.url, "Copied link") }
         if model.provider.isGitHub {
-            Button("Copy short link") { app.copyShortLink(ShortLink.ref(url: pr.url) ?? model.ref) }
+            Button("Copy Short Link") { app.copyShortLink(ShortLink.ref(url: pr.url) ?? model.ref) }
             Button("Copy “gh pr checkout \(pr.number)”") { copy("gh pr checkout \(pr.number) -R \(model.ref.repo.full)", "Copied checkout command") }
         } else if model.provider == .gitlab {
             Button("Copy “glab mr checkout \(pr.number)”") { copy("glab mr checkout \(pr.number) -R \(model.ref.repo.full)", "Copied checkout command") }
         }
-        Button("Copy branch name") { copy(pr.headRefName, "Copied \(pr.headRefName)") }
+        Button("Copy Branch Name") { copy(pr.headRefName, "Copied \(pr.headRefName)") }
         Divider()
         if pr.viewerCanUpdate, model.features.editing {
-            Button("Edit title and description…") { showEdit = true }
+            Button("Edit Title and Description…") { showEdit = true }
         }
         if pr.isOpen {
             if pr.viewerCanUpdate, model.features.draftToggle {
@@ -409,13 +440,13 @@ struct PRDetailContent: View {
                 }
             }
             if model.features.claude, model.features.localConflicts, MergeConflicts.applies(pr) {
-                Button("Resolve conflicts with agent…") { model.showResolveConflicts = true }
+                Button("Resolve Conflicts with Agent…") { model.showResolveConflicts = true }
             }
             if model.features.updateBranch, model.provider == .gitlab ? pr.mergeStateStatus == "BEHIND" : pr.mergeStateStatus == "BEHIND" || pr.mergeStateStatus == "BLOCKED" || pr.mergeStateStatus == "UNSTABLE" {
                 Button(model.provider == .gitlab ? "Rebase onto \(pr.baseRefName)" : "Update branch from \(pr.baseRefName)") { Task { if await model.simple(.updateBranch) { app.showToast(model.provider == .gitlab ? "Rebase started" : "Branch updated from \(pr.baseRefName)") } } }
             }
             if pr.autoMergeRequest != nil {
-                Button("Disable auto-merge") { confirm = .disableAutoMerge }
+                Button("Disable Auto-Merge") { confirm = .disableAutoMerge }
             }
             if model.features.mergeQueue, pr.mergeQueueEntry != nil, pr.viewerCanUpdate {
                 Button("Remove from \(model.features.queueTitle)…") { confirm = .dequeue }
@@ -428,7 +459,7 @@ struct PRDetailContent: View {
             Button("Reopen \(model.provider.requestTitle)") { Task { if await model.simple(.reopen) { app.showToast(model.provider == .gitlab ? "Merge request reopened" : "Pull request reopened") } } }
         }
         if model.features.deleteBranch, !pr.isOpen, pr.headRef != nil, model.canWrite {
-            Button("Delete branch \(pr.headRefName)…") { confirm = .deleteBranch }
+            Button("Delete Branch \(pr.headRefName)…") { confirm = .deleteBranch }
         }
     }
 }
@@ -449,16 +480,16 @@ struct StackPreviewContent: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(node.title).font(.syTitle2.weight(.bold)).lineLimit(1)
+                    Text(node.title).font(.syTitle2.weight(.semibold)).lineLimit(1)
                     Text("#\(node.number)").font(.syTitle2).foregroundStyle(Color.syDim)
-                    PullYardLoader(size: 22)
+                    PYLoader(size: 12, label: "Loading pull request")
                 }
                 HStack(spacing: 8) {
                     StateBadge(state: node.visualState)
                     Text(node.author ?? "").fontWeight(.semibold)
                     BranchChip(name: node.baseRefName)
                     Image(systemName: "arrow.left").font(.syCaption).foregroundStyle(Color.syDim)
-                    BranchChip(name: node.headRefName, color: .syViolet)
+                    BranchChip(name: node.headRefName)
                     Spacer(minLength: 0)
                     ShimmerBar(width: 70, height: 12)
                 }
@@ -481,7 +512,7 @@ struct StackPreviewContent: View {
             Divider()
             StackTab(model: model, tree: tree)
         }
-        .detailTitle(node.title, subtitle: "\(model.ref.repo.full) #\(node.number)")
+        .detailTitle("\(model.ref.repo.name) \(model.provider.numberPrefix)\(node.number)", subtitle: "\(node.baseRefName) ← \(node.headRefName)")
     }
 }
 
@@ -497,13 +528,13 @@ struct PRHeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(pr.title).font(.syTitle2.weight(.bold)).textSelection(.enabled)
+                Text(pr.title).font(.syTitle2.weight(.semibold)).textSelection(.enabled)
                 Text("\(model.provider.numberPrefix)\(pr.number)").font(.syTitle2).foregroundStyle(Color.syDim)
                 if model.provider.isGitHub {
                     ShortLinkButton(ref: ShortLink.ref(url: pr.url) ?? model.ref)
                 }
                 Spacer(minLength: 8)
-                AgentRunChip(ref: model.ref)
+                AgentRunChip(ref: model.ref, open: pr.isOpen, onFixAgain: onFixChecks)
             }
             HStack(spacing: 8) {
                 StateBadge(state: pr.visualState)
@@ -511,7 +542,7 @@ struct PRHeaderView: View {
                 Text(pr.author?.login ?? "ghost").fontWeight(.semibold)
                 BranchChip(name: pr.baseRefName)
                 Image(systemName: "arrow.left").font(.syCaption).foregroundStyle(Color.syDim)
-                BranchChip(name: pr.headRefName, color: .syViolet)
+                BranchChip(name: pr.headRefName)
                 if let stat = model.diffStat {
                     DiffStat(additions: stat.additions, deletions: stat.deletions)
                 }
@@ -585,7 +616,7 @@ struct StackStrip: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help("Show the whole stack")
             if let down = tree.parent[tree.current].flatMap({ tree.nodes[$0] }) {
                 navButton(down, icon: "chevron.down", help: "Down the stack")
@@ -608,7 +639,7 @@ struct StackStrip: View {
             Button(action: onShow) {
                 Image(systemName: "chevron.right").font(.syCaption2).foregroundStyle(Color.syDim)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help("Show stack")
             .accessibilityLabel("Show stack")
         }
@@ -633,14 +664,19 @@ struct StackStrip: View {
 struct BranchChip: View {
     let name: String
     var color: Color = .sySky
-    @Environment(AppModel.self) private var app
+    @State private var feedback = CopyFeedback()
 
     var body: some View {
         Button {
-            copyToPasteboard(name, announce: false)
-            app.showToast("Copied \(name)")
+            feedback.copy(name)
         } label: {
-            Text(name)
+            HStack(spacing: 4) {
+                if feedback.copied {
+                    DrawOnCheck(size: 9, color: color, ring: false)
+                        .transition(.opacity)
+                }
+                Text(name)
+            }
                 .font(.syCaption.monospaced())
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
@@ -648,7 +684,7 @@ struct BranchChip: View {
                 .foregroundStyle(color)
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .help("Copy branch name")
         .accessibilityLabel("Branch \(name)")
         .accessibilityHint("Copies the branch name")
@@ -671,7 +707,7 @@ struct ReviewerBadge: View {
                 default: Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(Color.ghYellow)
                 }
             }
-            .font(.syCaption.weight(.bold))
+            .font(.syCaption.weight(.semibold))
         }
         .help("\(login): \(stateTitle)")
         .accessibilityElement(children: .ignore)
@@ -699,80 +735,146 @@ struct MergeStatusBar: View {
     @Environment(AppModel.self) private var app
     @AppStorage("pr.mergeRequirementsExpanded") private var expanded = true
     @State private var showConflicts = false
+    @State private var showMet = false
+    @State private var readyMoment = false
+    private static var celebrated: Set<String> = []
 
     var body: some View {
         if pr.isOpen {
             let requirements = model.requirements
             let s = Self.status(pr, requirements: requirements)
+            let clean = isClean(s, requirements: requirements)
+            let open = clean ? showMet : expanded
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Image(systemName: s.icon).foregroundStyle(s.color).accessibilityHidden(true)
-                    Text(s.text).font(.syCallout).lineLimit(2)
-                    if let auto = pr.autoMergeRequest {
-                        Text("· auto-merge enabled" + (auto.mergeMethod.map { " (\(MergeMethod(rawValue: $0)?.title ?? $0))" } ?? ""))
-                            .font(.syCallout).foregroundStyle(Color.ghGreen)
-                    }
-                    checksBadge
-                    Spacer()
-                    if model.features.localConflicts, MergeConflicts.applies(pr) {
-                        Button(conflictsTitle) { showConflicts = true }
-                            .controlSize(.small)
-                            .help("Show the conflicting files")
-                            .popover(isPresented: $showConflicts, arrowEdge: .bottom) { conflictsPopover }
-                    }
-                    if !expanded || requirements.isEmpty, model.features.updateBranch, pr.mergeStateStatus == "BEHIND", model.canWrite || pr.viewerCanUpdate {
-                        Button(model.features.updateBranchTitle) {
-                            Task { if await model.simple(.updateBranch) { app.showToast(model.provider == .gitlab ? "Rebase started" : "Branch updated from \(pr.baseRefName)") } }
-                        }
-                        .controlSize(.small)
-                    }
-                    if !expanded || requirements.isEmpty, pr.isDraft, pr.viewerCanUpdate, model.features.draftToggle {
-                        Button(model.provider == .gitlab ? "Mark as ready" : "Ready for review") {
-                            Task { if await model.simple(.readyForReview) { app.showToast("Marked ready for review") } }
-                        }
-                        .controlSize(.small)
-                        .help("Mark this draft as ready for review")
-                    }
-                    if model.canWrite, !pr.isDraft {
-                        if s.ready {
-                            Button("Merge…", action: onMerge)
-                                .controlSize(.small)
-                                .pyGlassButton(prominent: true, tint: .syGreenFill)
-                        } else {
-                            Button("Merge…", action: onMerge)
-                                .controlSize(.small)
-                                .help("Not ready to merge: \(s.text)")
-                        }
-                    }
-                    if !requirements.isEmpty {
-                        Button {
-                            withAnimation(Motion.smooth) { expanded.toggle() }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .rotationEffect(.degrees(expanded ? 0 : -90))
-                                .font(.syCaption.weight(.semibold))
-                                .foregroundStyle(Color.syMuted)
-                                .frame(width: 18, height: 18)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(expanded ? "Hide merge requirements" : "Show merge requirements")
-                        .accessibilityLabel(expanded ? "Hide merge requirements" : "Show merge requirements")
-                    }
+                if clean {
+                    readyLine(requirements: requirements, open: open)
+                        .transition(.opacity)
+                } else {
+                    blockedLine(s, requirements: requirements, open: open)
+                        .transition(.opacity)
                 }
-                if expanded, !requirements.isEmpty {
+                if open, !requirements.isEmpty {
                     MergeRequirementsList(requirements: requirements, ownership: model.ownership, canPerform: canPerform, perform: perform, agentFix: agentFix, rerun: onRerun)
+                        .padding(.bottom, clean ? 6 : 0)
                         .transition(.opacity)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .overlay(alignment: .leading) {
-                Capsule().fill(s.color.gradient).frame(width: 3).padding(.vertical, 8).padding(.leading, 1)
-            }
-            .pyGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: s.color.opacity(0.10), fallback: s.color.opacity(Tint.banner))
+            .padding(.vertical, clean ? 0 : 8)
+            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(s.color.opacity(Tint.subtle)))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(s.color.opacity(Tint.strong), lineWidth: 1))
+            .animation(Motion.settle, value: clean)
+            .animation(Motion.settle, value: s.text)
             .accessibilityElement(children: .contain)
+            .onChange(of: clean) { was, now in
+                guard !was, now, Self.celebrated.insert(pr.url).inserted else { return }
+                readyMoment = true
+            }
         }
+    }
+
+    private func isClean(_ s: (icon: String, color: Color, text: String, ready: Bool), requirements: [MergeRequirement]) -> Bool {
+        guard s.ready, s.icon == "checkmark.circle.fill", pr.autoMergeRequest == nil, model.canWrite, !pr.isDraft else { return false }
+        if model.features.localConflicts, MergeConflicts.applies(pr) { return false }
+        return !requirements.contains { $0.state.blocks || $0.state == .advisory }
+    }
+
+    private var readyFacts: [String] {
+        var parts: [String] = []
+        if pr.reviewDecision == "APPROVED" { parts.append("approved") }
+        let checks = pr.checks
+        if !checks.isEmpty, !checks.contains(where: { $0.outcome == .failure || $0.outcome == .pending }) { parts.append("checks passed") }
+        if pr.mergeable != "CONFLICTING" { parts.append("no conflicts") }
+        return parts
+    }
+
+    private func readyLine(requirements: [MergeRequirement], open: Bool) -> some View {
+        let facts = readyFacts
+        return HStack(spacing: 8) {
+            CompletionMark(size: 13, color: .ghGreen, play: readyMoment).accessibilityHidden(true)
+            Text("Ready to merge").font(.syCallout.weight(.medium)).foregroundStyle(Color.syText)
+            if !facts.isEmpty {
+                Text("· " + facts.joined(separator: " · "))
+                    .font(.syCallout)
+                    .foregroundStyle(Color.syMuted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 8)
+            Button("Merge…", action: onMerge)
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                .tint(Color.syGreenFill)
+                .help("Ready to merge (⇧⌘M)")
+            if !requirements.isEmpty {
+                expandToggle(open: open) { showMet.toggle() }
+            }
+        }
+        .frame(minHeight: 32)
+    }
+
+    private func blockedLine(_ s: (icon: String, color: Color, text: String, ready: Bool), requirements: [MergeRequirement], open: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: s.icon).foregroundStyle(s.color).contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
+            Text(s.text).font(.syCallout).lineLimit(2)
+            if let auto = pr.autoMergeRequest {
+                Text("· auto-merge enabled" + (auto.mergeMethod.map { " (\(MergeMethod(rawValue: $0)?.title ?? $0))" } ?? ""))
+                    .font(.syCallout).foregroundStyle(Color.ghGreen)
+            }
+            checksBadge
+            Spacer()
+            if model.features.localConflicts, MergeConflicts.applies(pr) {
+                Button(conflictsTitle) { showConflicts = true }
+                    .controlSize(.small)
+                    .help("Show the conflicting files")
+                    .popover(isPresented: $showConflicts, arrowEdge: .bottom) { conflictsPopover }
+            }
+            if !open || requirements.isEmpty, model.features.updateBranch, pr.mergeStateStatus == "BEHIND", model.canWrite || pr.viewerCanUpdate {
+                Button(model.features.updateBranchTitle) {
+                    Task { if await model.simple(.updateBranch) { app.showToast(model.provider == .gitlab ? "Rebase started" : "Branch updated from \(pr.baseRefName)") } }
+                }
+                .controlSize(.small)
+            }
+            if !open || requirements.isEmpty, pr.isDraft, pr.viewerCanUpdate, model.features.draftToggle {
+                Button(model.provider == .gitlab ? "Mark as ready" : "Ready for review") {
+                    Task { if await model.simple(.readyForReview) { app.showToast("Marked ready for review") } }
+                }
+                .controlSize(.small)
+                .help("Mark this draft as ready for review")
+            }
+            if model.canWrite, !pr.isDraft {
+                if s.ready {
+                    Button("Merge…", action: onMerge)
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.syGreenFill)
+                        .help("\(s.text) (⇧⌘M)")
+                } else {
+                    Button("Merge…", action: onMerge)
+                        .controlSize(.small)
+                        .help("Not ready to merge: \(s.text) (⇧⌘M)")
+                }
+            }
+            if !requirements.isEmpty {
+                expandToggle(open: open) { expanded.toggle() }
+            }
+        }
+    }
+
+    private func expandToggle(open: Bool, toggle: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(Motion.smooth) { toggle() }
+        } label: {
+            Image(systemName: "chevron.down")
+                .rotationEffect(.degrees(open ? 0 : -90))
+                .font(.syCaption.weight(.semibold))
+                .foregroundStyle(Color.syMuted)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PYPress())
+        .help(open ? "Hide merge requirements" : "Show merge requirements")
+        .accessibilityLabel(open ? "Hide merge requirements" : "Show merge requirements")
     }
 
     private func canPerform(_ action: RequirementAction) -> Bool {
@@ -875,7 +977,7 @@ struct MergeStatusBar: View {
                     if ok > 0 || (failed == 0 && pending == 0) { StatusChip(text: "\(ok) passing", icon: "checkmark.circle.fill", color: .ghGreen) }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help(model.features.checksTitle)
             .accessibilityLabel(model.features.checksTitle)
             .accessibilityValue("\(failed) failed, \(pending) pending, \(ok) passed")
@@ -937,6 +1039,7 @@ struct ConversationTab: View {
     let pr: PullRequestDetail
     @Environment(AppModel.self) private var app
     @AppStorage(ConversationOrder.key) private var newestFirst = true
+    @AppStorage(ConversationBots.key) private var hideBots = false
 
     private var text: String { model.commentDraft }
 
@@ -945,7 +1048,7 @@ struct ConversationTab: View {
         VStack(spacing: 0) {
             HTMLView(html: model.html, scrollToLatestToken: model.scrollToLatestToken, focusThreadToken: model.threadFocusToken, onAction: handle, onLink: openLink)
                 .liveRefresh(updated: model.lastUpdated, refreshing: model.loading, footer: false, web: true, button: false) { await model.load(full: true) }
-                .task(id: newestFirst) { model.renderHTML() }
+                .task(id: "\(newestFirst)|\(hideBots)") { model.renderHTML() }
                 .overlay(alignment: .bottomTrailing) {
                     let open = pr.reviewThreads.nodes.filter { !$0.isResolved }.count
                     if open > 0 {
@@ -995,6 +1098,8 @@ struct ConversationTab: View {
             model.chooseLocalClone()
         case "rescanConflicts":
             model.rescanConflicts()
+        case "toggleBots":
+            hideBots.toggle()
         default:
             break
         }
@@ -1047,7 +1152,7 @@ struct CommitsTab: View {
                             reviewMarker
                         }
                         NavigationLink(value: Route.commit(model.ref.repo, c.oid)) {
-                            CommitTimelineRow(commit: node, first: index == 0, last: index == day.commits.count - 1, tint: index.isMultiple(of: 2) ? .syViolet : .syAccent)
+                            CommitTimelineRow(commit: node, first: index == 0, last: index == day.commits.count - 1, tint: .syDim)
                                 .rowAppear(c.oid, model.commitRows)
                         }
                         .listRowSeparator(.hidden)
@@ -1057,14 +1162,12 @@ struct CommitsTab: View {
                                 copyToPasteboard(c.oid, announce: false)
                                 app.showToast("Copied \(c.abbreviatedOid)")
                             }
-                            Button("Open in browser") { openInBrowser(c.url) }
+                            Button("Open in Browser") { openInBrowser(c.url) }
                         }
                     }
                 } header: {
                     Text(day.title)
-                        .font(.sy(size: 11, weight: .semibold))
-                        .textCase(.uppercase)
-                        .tracking(0.5)
+                        .font(.sySubheadline.weight(.medium))
                         .foregroundStyle(Color.syMuted)
                 }
             }
@@ -1077,14 +1180,12 @@ struct CommitsTab: View {
 
     private var reviewMarker: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(Color.syCoral.opacity(0.5)).frame(height: 1)
+            Rectangle().fill(Color.syAccent.opacity(0.5)).frame(height: 1)
             Text("Your last review")
                 .font(.sy(size: 10, weight: .semibold))
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .foregroundStyle(Color.syCoralInk)
+                .foregroundStyle(Color.syAccent)
                 .fixedSize()
-            Rectangle().fill(Color.syCoral.opacity(0.5)).frame(height: 1)
+            Rectangle().fill(Color.syAccent.opacity(0.5)).frame(height: 1)
         }
         .listRowSeparator(.hidden)
         .padding(.vertical, 2)
@@ -1098,6 +1199,7 @@ private struct CommitTimelineRow: View {
     let tint: Color
     @Environment(AppModel.self) private var app
     @State private var hovering = false
+    @State private var feedback = CopyFeedback()
 
     var body: some View {
         let c = commit.commit
@@ -1122,19 +1224,19 @@ private struct CommitTimelineRow: View {
             Spacer(minLength: 8)
             CIChip(state: c.statusCheckRollup?.state)
             Button {
-                copyToPasteboard(c.oid, announce: false)
-                app.showToast("Copied \(c.abbreviatedOid)")
+                feedback.copy(c.oid)
             } label: {
                 HStack(spacing: 4) {
                     Text(c.abbreviatedOid).font(.syCaption.monospaced())
-                    Image(systemName: "doc.on.doc").font(.syIcon(9)).opacity(hovering ? 1 : 0)
+                    CopyGlyph(copied: feedback.copied, size: 9)
+                        .opacity(hovering || feedback.copied ? 1 : 0)
                 }
                 .foregroundStyle(Color.syMuted)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(Color.syText.opacity(hovering ? 0.07 : 0.04)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help("Copy full SHA")
         }
         .padding(.vertical, 6)
@@ -1164,7 +1266,7 @@ struct ChecksTab: View {
                     .listRowSeparator(.hidden)
             }
             ForEach(groups, id: \.name) { group in
-                Section(isExpanded: binding(for: group)) {
+                Section(isExpanded: binding(for: group, total: checks.count)) {
                     ForEach(group.checks) { c in row(c) }
                 } header: {
                     groupHeader(group)
@@ -1193,6 +1295,7 @@ struct ChecksTab: View {
         var failed: Int { checks.filter { $0.outcome == .failure }.count }
         var running: Int { checks.filter { $0.outcome == .pending }.count }
         var passed: Int { checks.filter { $0.outcome == .success }.count }
+        var skipped: Int { checks.count - failed - running - passed }
         var outcome: CheckOutcome { failed > 0 ? .failure : running > 0 ? .pending : passed > 0 ? .success : .neutral }
     }
 
@@ -1211,9 +1314,9 @@ struct ChecksTab: View {
         }
     }
 
-    private func binding(for group: CheckGroup) -> Binding<Bool> {
+    private func binding(for group: CheckGroup, total: Int) -> Binding<Bool> {
         Binding(
-            get: { expanded[group.name] ?? (group.failed > 0 || group.running > 0) },
+            get: { expanded[group.name] ?? (total <= 8 || group.failed > 0 || group.running > 0) },
             set: { expanded[group.name] = $0 }
         )
     }
@@ -1227,8 +1330,8 @@ struct ChecksTab: View {
         return HStack(spacing: 6) {
             if failed > 0 { StatusChip(text: "\(failed) failing", icon: "xmark.circle.fill", color: .ghRed) }
             if running > 0 { StatusChip(text: "\(running) running", icon: "circle.dashed", color: .syAmberInk) }
-            StatusChip(text: "\(passed) passing", icon: "checkmark.circle.fill", color: .ghGreen)
-            if skipped > 0 { StatusChip(text: "\(skipped) skipped", icon: "minus.circle", color: .syMuted) }
+            if passed > 0 || skipped == 0 { StatusChip(text: "\(passed) passed", icon: "checkmark.circle.fill", color: .ghGreen) }
+            if skipped > 0 { StatusChip(text: "\(skipped) skipped", icon: "minus.circle", color: .syDim) }
             if !required.isEmpty {
                 let ok = required.filter { $0.outcome == .success }.count
                 Text("Required \(ok)/\(required.count)")
@@ -1261,13 +1364,18 @@ struct ChecksTab: View {
         var parts: [String] = []
         if group.failed > 0 { parts.append("\(group.failed) failed") }
         if group.running > 0 { parts.append("\(group.running) running") }
-        parts.append("\(group.passed)/\(group.checks.count) passed")
+        if group.passed > 0 { parts.append("\(group.passed) passed") }
+        if group.skipped > 0 { parts.append("\(group.skipped) skipped") }
         return parts.joined(separator: " · ")
     }
 
     private func row(_ c: CheckContext) -> some View {
         HStack(spacing: 10) {
-            OutcomeIcon(outcome: c.outcome)
+            if c.outcome == .pending, c.status == "QUEUED" {
+                Image(systemName: "clock").foregroundStyle(Color.syMuted).accessibilityLabel("Queued")
+            } else {
+                OutcomeIcon(outcome: c.outcome)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(c.title).font(.syBody).lineLimit(1)
@@ -1280,7 +1388,18 @@ struct ChecksTab: View {
                             .overlay(Capsule().strokeBorder(Color.syLineStrong))
                     }
                 }
-                Text(subtitle(c)).font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1)
+                if c.outcome == .pending, c.status != "QUEUED", let started = c.startedAt {
+                    HStack(spacing: 4) {
+                        Text("Running for")
+                        ElapsedText(since: started)
+                        if let desc = c.description, !desc.isEmpty { Text("· " + desc).lineLimit(1) }
+                    }
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+                    .lineLimit(1)
+                } else {
+                    Text(subtitle(c)).font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1)
+                }
             }
             Spacer()
             if model.features.claude, CIFailureCollector.isFixable(c), pr.isOpen {
@@ -1317,69 +1436,93 @@ struct ChecksTab: View {
     }
 }
 
-struct MergeToolbarButton: View {
-    let blocker: MergeRequirement?
-    let action: () -> Void
-
-    var body: some View {
-        if let blocker {
-            Button(action: action) { Label("Merge", systemImage: "arrow.triangle.merge") }
-                .labelStyle(.titleAndIcon)
-                .foregroundStyle(Color.syMuted)
-                .help(blocker.state == .missing ? "Blocked: \(blocker.title). Open to review merge requirements (⇧⌘M)" : "\(blocker.title) — merge may need to wait (⇧⌘M)")
-                .accessibilityHint(blocker.title)
-        } else {
-            Button(action: action) { Label("Merge", systemImage: "arrow.triangle.merge") }
-                .labelStyle(.titleAndIcon)
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syGreenFill)
-                .help("Ready to merge (⇧⌘M)")
-        }
-    }
-}
-
 struct AgentRunChip: View {
     let ref: ItemRef
+    var open = true
+    var onFixAgain: (() -> Void)?
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if let launch = app.claude.prFixes[ref] ?? app.claude.ciFixes[ref],
-           let id = launch.tabID,
-           let tab = app.claude.tabs.first(where: { $0.id == id }) {
-            let state = tab.state
-            Button {
-                app.claude.selectedTabID = tab.id
-                app.section = .claude
-            } label: {
-                HStack(spacing: 5) {
-                    if state == .working {
-                        PYLoader(size: 11, label: "Agent working")
-                    } else {
-                        Image(systemName: state == .waiting ? "hand.raised.fill" : "checkmark.circle.fill").font(.syIcon(10))
+        if let launch = app.claude.fixLaunch(for: ref) {
+            let tab = app.claude.fixTab(launch)
+            Group {
+                switch launch.outcome {
+                case .landed(_, let at)? where open && Date().timeIntervalSince(at) < 86_400:
+                    chip(tint: .syGreen, ink: .syGreen, label: "Fix landed · \(Self.span(from: launch.at, to: at))", help: "The agent’s fix passed checks", tab: tab) {
+                        CompletionMark(size: 11, color: .syGreen, play: Date().timeIntervalSince(at) < 8)
                     }
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        Text(label(state, since: launch.at, now: context.date))
-                            .lineLimit(1)
+                    .transition(.opacity)
+                case .failed(_, let count)? where open:
+                    HStack(spacing: 6) {
+                        chip(tint: .syAmber, ink: .syAmberInk, label: "Agent’s fix didn’t pass" + (count.map { $0 > 0 ? " · " + plural($0, "check", "checks") + " failed" : "" } ?? ""), help: "The agent’s last push still fails checks", tab: tab) {
+                            Image(systemName: "exclamationmark.triangle.fill").font(.syIcon(10))
+                        }
+                        if let onFixAgain {
+                            Button("Fix again", action: onFixAgain)
+                                .controlSize(.small)
+                                .help("Ask an agent to fix the failing checks again")
+                        }
                     }
+                    .transition(.opacity)
+                case nil:
+                    if let tab {
+                        let state = tab.state
+                        chip(tint: .syCoral, ink: .syCoralInk, label: nil, help: "Open the agent session", tab: tab) {
+                            if state == .working {
+                                PYLoader(size: 11, label: "Agent working")
+                            } else {
+                                Image(systemName: state == .waiting ? "hand.raised.fill" : "checkmark.circle.fill").font(.syIcon(10))
+                            }
+                        } timed: { now in label(state, since: launch.at, now: now) }
+                        .accessibilityLabel("Agent session: \(state.title)")
+                        .transition(.opacity)
+                    }
+                default:
+                    EmptyView()
                 }
-                .font(.sy(size: 11, weight: .semibold))
-                .foregroundStyle(Color.syCoralInk)
-                .padding(.horizontal, 8)
-                .frame(height: TextZoom.shared.size(20))
-                .background(Capsule().fill(Color.syCoral.opacity(0.12)))
-                .fixedSize()
             }
-            .buttonStyle(.plain)
-            .help("Open the agent session")
-            .accessibilityLabel("Agent session: \(state.title)")
+            .animation(Motion.settle, value: launch.outcome)
         }
+    }
+
+    private func chip<Icon: View>(tint: Color, ink: Color, label: String?, help: String, tab: ClaudeTab?, @ViewBuilder icon: () -> Icon, timed: ((Date) -> String)? = nil) -> some View {
+        Button {
+            guard let tab else { return }
+            app.claude.selectedTabID = tab.id
+            app.section = .claude
+        } label: {
+            HStack(spacing: 5) {
+                icon()
+                if let timed {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(timed(context.date)).lineLimit(1)
+                    }
+                } else if let label {
+                    Text(label).lineLimit(1)
+                }
+            }
+            .font(.sy(size: 11, weight: .semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 8)
+            .frame(height: TextZoom.shared.size(20))
+            .background(Capsule().fill(tint.opacity(0.12)))
+            .fixedSize()
+        }
+        .buttonStyle(PYPress())
+        .disabled(tab == nil)
+        .help(tab == nil ? help : help + " · open the agent session")
+    }
+
+    static func span(from: Date, to: Date) -> String {
+        let minutes = max(1, Int(to.timeIntervalSince(from) / 60))
+        return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
     }
 
     private func label(_ state: ClaudeTabState, since: Date, now: Date) -> String {
         let minutes = max(0, Int(now.timeIntervalSince(since) / 60))
         let age = minutes < 1 ? "just now" : "\(minutes)m"
         switch state {
-        case .working: return "Agent running · \(age)"
+        case .working: return "Agent working · \(age)"
         case .waiting: return "Agent needs you"
         default: return "Agent session · \(age)"
         }

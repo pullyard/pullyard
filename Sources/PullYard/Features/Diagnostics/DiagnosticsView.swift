@@ -130,7 +130,7 @@ struct DiagnosticsView: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        .alert("Couldn't export diagnostics", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+        .alert("Couldn’t export diagnostics", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
             Button("OK") {}
         } message: {
             Text(exportError ?? "")
@@ -199,7 +199,7 @@ struct DiagnosticsView: View {
             Picker("View", selection: $tab) {
                 ForEach(DiagnosticsTab.allCases) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(Color.sySlateFill)
             .labelsHidden()
             .frame(width: 360)
             TextField("Filter by name", text: $filter)
@@ -208,7 +208,7 @@ struct DiagnosticsView: View {
             Spacer()
             Toggle(isHolding && !paused ? "Paused (selection)" : "Pause", isOn: $paused)
                 .toggleStyle(.button)
-            Button("Copy Summary") { copySummary(stats, filtered) }
+            Button("Copy summary") { copySummary(stats, filtered) }
             Button("Export…") { export() }
             Button("Clear", role: .destructive) {
                 Diagnostics.shared.clear()

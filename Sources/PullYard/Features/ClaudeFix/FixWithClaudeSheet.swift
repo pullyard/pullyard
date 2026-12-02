@@ -32,6 +32,8 @@ struct FixWithClaudeSheet: View {
     @State private var ciNonce = CIFixPrompt.nonce()
     @State private var ciStale = false
     @State private var tickets: [JiraIssue] = []
+    @State private var installing = false
+    @State private var claudeInstalled = ClaudeLauncher.claudeBinary != nil
 
     private var allFailing: [CheckContext] { CIFailureCollector.failing(pr.checks) }
     private var failing: [CheckContext] { CIFailureCollector.shown(allFailing, focus: ci?.focus) }
@@ -54,13 +56,39 @@ struct FixWithClaudeSheet: View {
     private var prompt: String { custom ?? generated }
 
     var body: some View {
+        ZStack {
+            form
+                .opacity(installing ? 0 : 1)
+                .allowsHitTesting(!installing)
+                .accessibilityHidden(installing)
+            if installing {
+                ClaudeInstallPane(onBack: { installing = false }, onInstalled: {
+                    claudeInstalled = true
+                    if !target.available { target = .app }
+                    installing = false
+                })
+            }
+        }
+        .padding(20)
+        .frame(width: 780, height: 680)
+        .surface(.panel)
+    }
+
+    private var privacyLine: String {
+        if target == .copy { return "The prompt goes to your clipboard. Nothing passes through PullYard." }
+        let raw = target == .app ? app.claude.mode.rawValue : mode.rawValue
+        let approves = target != .desktop && (raw == "default" || raw == "plan")
+        return "Runs on this Mac with your Claude account." + (approves ? " You approve each step." : "") + " Nothing passes through PullYard."
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 IconTile(systemImage: "wrench.and.screwdriver", color: .syCoral, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Fix with agent").font(.syHeadline).foregroundStyle(Color.syText)
                     HStack(spacing: 6) {
-                        Text("#\(pr.number)").foregroundStyle(Color.syViolet).fontWeight(.semibold)
+                        Text("#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
                         Text(pr.title).foregroundStyle(Color.syMuted).lineLimit(1)
                     }
                     .font(.syCallout)
@@ -73,21 +101,28 @@ struct FixWithClaudeSheet: View {
                 Toggle("Commit", isOn: $options.commit)
                 Toggle("Push", isOn: $options.push)
                 if source != .ci {
-                    Toggle("Reply & resolve threads", isOn: $options.replyAndResolve)
+                    Toggle("Reply and resolve threads", isOn: $options.replyAndResolve)
                         .disabled(!options.push)
                 }
             }
             .toggleStyle(.checkbox)
             .onChange(of: options.push) { _, push in if !push { options.replyAndResolve = false } }
             promptEditor
-            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting)
+            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting, clone: CloneRoot.remote(fromPR: pr.url).map { CloneSource(remote: $0, isGitHub: model.provider.isGitHub) })
+            if !claudeInstalled, target != .copy {
+                ClaudeMissingRow(install: { installing = true }, checked: {
+                    claudeInstalled = true
+                    if !target.available { target = .app }
+                })
+            }
             ClaudeWorktreeRow(folder: folder, number: pr.number, target: target, isolate: $isolate, worktreePath: $worktreePath)
             if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
             ClaudeLaunchRow(target: $target, mode: $mode, profileID: Binding(get: { ClaudeProfiles.shared.profile(id: profileID).map { p in ClaudeProfiles.shared.visible.contains(p) ? p.id : ClaudeProfiles.shared.activeID } ?? ClaudeProfiles.shared.activeID }, set: { profileID = $0 }), canLaunch: !launching && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (target == .copy || folder != nil) && !(source == .ci && (ciLoading || ciSelected.isEmpty)), onLaunch: launch)
+            Text(privacyLine)
+                .font(.syCaption)
+                .foregroundStyle(Color.syMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(20)
-        .frame(width: 780, height: 680)
-        .surface(.panel)
         .onChange(of: source) { custom = nil }
         .onChange(of: custom == nil) { if custom == nil { ciStale = false } }
         .onChange(of: selected) { custom = nil }
@@ -147,10 +182,10 @@ struct FixWithClaudeSheet: View {
                     Text("Failing checks (\(failing.count))").tag(FixSource.ci)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(Color.sySlateFill)
             .labelsHidden()
         } else {
-            Label("No Fix prompt in this PR — built from unresolved comments", systemImage: "info.circle")
+            Label("No fix prompt on this pull request, so the prompt is built from unresolved comments", systemImage: "info.circle")
                 .font(.syCallout)
                 .foregroundStyle(Color.syMuted)
         }
@@ -305,7 +340,7 @@ struct FixWithClaudeSheet: View {
                     Button("Reset") { custom = nil }.buttonStyle(.link).font(.syCaption)
                 }
                 if source == .ci, custom != nil, ciStale || ciLoading {
-                    Label(ciLoading ? "Logs still loading — your edit won't include them" : "Logs loaded after your edit — Reset to include them", systemImage: "exclamationmark.triangle.fill")
+                    Label(ciLoading ? "Logs still loading — your edit won’t include them" : "Logs loaded after your edit — Reset to include them", systemImage: "exclamationmark.triangle.fill")
                         .font(.syCaption)
                         .foregroundStyle(Color.syAmber)
                 }

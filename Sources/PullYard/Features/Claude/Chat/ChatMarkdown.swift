@@ -240,7 +240,7 @@ struct MarkdownView: View {
         switch block {
         case .heading(let level, let s):
             Text(inlineMarkdown(s))
-                .font(level == 1 ? .syTitle2.weight(.bold) : level == 2 ? .syTitle3.weight(.semibold) : .syHeadline)
+                .font(level == 1 ? .syTitle2.weight(.semibold) : level == 2 ? .syTitle3.weight(.semibold) : .syHeadline)
                 .padding(.top, 4)
         case .paragraph(let s):
             Text(inlineMarkdown(s)).fixedSize(horizontal: false, vertical: true)
@@ -291,13 +291,10 @@ struct CodeBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(LinearGradient(colors: [Color.syViolet, Color.syAccent], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 7, height: 7)
                 Text(language.isEmpty ? "code" : language).font(.syCaption.monospaced().weight(.medium)).foregroundStyle(Color.syMuted)
                 Spacer()
                 Button {
-                    copyToPasteboard(code)
+                    copyToPasteboard(code, announce: false)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
                 } label: {

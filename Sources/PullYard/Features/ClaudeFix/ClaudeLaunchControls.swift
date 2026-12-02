@@ -16,10 +16,18 @@ extension ClaudeLauncher {
     }
 }
 
+struct CloneSource {
+    let remote: String
+    let isGitHub: Bool
+}
+
 struct ClaudeFolderRow: View {
     let repo: RepoRef
     @Binding var folder: String?
     let detecting: Bool
+    var clone: CloneSource?
+    @State private var cloner = RepoCloner()
+    @State private var root = CloneRoot.path
 
     private var folderMatches: Bool {
         guard let folder else { return false }
@@ -27,6 +35,24 @@ struct ClaudeFolderRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row
+            if folder == nil, !detecting, clone != nil, cloner.phase != .running {
+                HStack(spacing: 6) {
+                    if case .failed(let message) = cloner.phase {
+                        Text(message).foregroundStyle(Color.syRed).lineLimit(2).textSelection(.enabled)
+                    }
+                    Button("Clone somewhere else…") {
+                        if let picked = CloneRoot.choose() { root = picked }
+                    }
+                    .buttonStyle(.link)
+                }
+                .font(.syCaption)
+            }
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 8) {
             Image(systemName: "folder.fill").foregroundStyle(Color.syTeal)
             if detecting {
@@ -39,25 +65,47 @@ struct ClaudeFolderRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !folderMatches {
-                    Label("remote doesn't match \(repo.full)", systemImage: "exclamationmark.triangle.fill")
+                    Label("This folder’s remote isn’t \(repo.full)", systemImage: "exclamationmark.triangle.fill")
                         .font(.syCaption)
                         .foregroundStyle(Color.syAmber)
                 }
+            } else if cloner.phase == .running {
+                PYLoader(size: 14, label: "Cloning")
+                Text("Cloning into \(CloneRoot.display(root))/\(repo.name)…").font(.syCallout).foregroundStyle(Color.syText).lineLimit(1)
+                Text(cloner.progress).font(.syCaption.monospaced()).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.head)
             } else {
                 Text("No local clone found").font(.syCallout).foregroundStyle(Color.syAmber)
-                Button("Copy “gh repo clone”") { copyToPasteboard("gh repo clone \(repo.full)") }
-                    .buttonStyle(.link)
-                    .font(.syCaption)
+                if clone == nil {
+                    Button("Copy “gh repo clone”") { copyToPasteboard("gh repo clone \(repo.full)") }
+                        .buttonStyle(.link)
+                        .font(.syCaption)
+                }
             }
             Spacer()
-            Button("Choose folder…") {
+            if folder == nil, !detecting, let clone, cloner.phase != .running {
+                Button("Clone into \(CloneRoot.display(root))/\(repo.name)") { startClone(clone) }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.syAccentFill)
+                    .help(clone.isGitHub && GHCLI.binary != nil ? "Runs gh repo clone \(repo.full) on this Mac" : "Runs git clone \(clone.remote) on this Mac")
+            }
+            Button(folder == nil ? "Choose folder…" : "Change…") {
                 if let p = LocalRepoStore.choose(repo) { folder = p }
             }
             .controlSize(.small)
+            .disabled(cloner.phase == .running)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .card(radius: 8)
+    }
+
+    private func startClone(_ clone: CloneSource) {
+        Task {
+            if let path = await cloner.clone(repo: repo, remote: clone.remote, isGitHub: clone.isGitHub, into: root) {
+                folder = path
+            }
+        }
     }
 }
 
@@ -100,7 +148,7 @@ struct ClaudeLaunchRow: View {
         }
         .overlay(alignment: .topLeading) {
             if target == .desktop {
-                Text("Prompt will be copied — paste it into the new session (⌘V)")
+                Text("The prompt gets copied. Paste it into the new session with ⌘V.")
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
                     .offset(y: -18)
@@ -163,7 +211,7 @@ struct ClaudeWorktreeRow: View {
             HStack(spacing: 10) {
                 Image(systemName: icon(choice)).foregroundStyle(Color.syAgentAccent).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("WORKTREE").font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim)
+                    Text("Worktree").font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
                     Text(title(choice)).font(.syCallout.weight(.medium)).foregroundStyle(Color.syText).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
@@ -171,7 +219,7 @@ struct ClaudeWorktreeRow: View {
                     Button(removing ? "Removing…" : "Remove worktree") { remove(existing) }
                         .controlSize(.small)
                         .disabled(removing)
-                        .help("Delete \(existing) and its local branch. Refuses if it has uncommitted changes")
+                        .help("Delete \(existing) and its local branch. Nothing is deleted if it has uncommitted changes.")
                 }
                 Button { open.toggle() } label: {
                     HStack(spacing: 4) {
@@ -203,7 +251,7 @@ struct ClaudeWorktreeRow: View {
             option(.main)
             if !others.isEmpty {
                 Divider().padding(.vertical, 4)
-                Text("EXISTING WORKTREES").font(.syCaption2.weight(.semibold)).tracking(0.6).foregroundStyle(Color.syDim).padding(.horizontal, 10).padding(.bottom, 2)
+                Text("Existing worktrees").font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim).padding(.horizontal, 10).padding(.bottom, 2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(others) { option(.existing($0)) }
@@ -318,7 +366,7 @@ private struct WorktreeOptionRow: View {
                 }
                 Spacer(minLength: 6)
                 if selected {
-                    Image(systemName: "checkmark").font(.syCaption.weight(.bold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
+                    Image(systemName: "checkmark").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syAgentAccent).frame(width: 14)
                 }
             }
             .padding(.horizontal, 8)
@@ -326,7 +374,7 @@ private struct WorktreeOptionRow: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .onScrollSafeHover { hover = $0 }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }

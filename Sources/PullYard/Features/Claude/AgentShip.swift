@@ -86,7 +86,7 @@ struct CreatedPRCard: View {
                 Text(info.repo).font(.syCaption).foregroundStyle(Color.syMuted)
             }
             Spacer(minLength: 8)
-            Button("Copy Link") { copyToPasteboard(url) }.controlSize(.small)
+            Button("Copy link") { copyToPasteboard(url) }.controlSize(.small)
             Button("Open in PullYard") {
                 if let r = GitHubURL.parse(url, allowShort: false) {
                     app.section = .prs(.mine)

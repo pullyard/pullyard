@@ -601,6 +601,7 @@ enum WebChatPage {
 
 enum WebChatCoreModule: WebChatModule {
     static let css = #"""
+    :root { --py-ease: cubic-bezier(.22,1,.36,1); --py-dur-micro: .12s; --py-dur-fast: .18s; --py-dur-base: .24s; --py-dur-slow: .36s; --py-dur-arrive: 1.2s; }
     html, body { margin: 0; padding: 0; background: transparent; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -617,10 +618,10 @@ enum WebChatCoreModule: WebChatModule {
       pointer-events: none; opacity: 0; transition: opacity .2s ease-out; }
     .e.highlighted > .hl { opacity: 1; }
     .e.enter { opacity: 0; transform: translateY(8px); }
-    .e.entered { transition: opacity .45s cubic-bezier(.22,1,.36,1), transform .45s cubic-bezier(.22,1,.36,1); }
+    .e.entered { transition: opacity .45s var(--py-ease), transform .45s var(--py-ease); }
     .reduced .e.enter { transform: none; }
-    .e.leaving { transition: opacity .2s ease-out, transform .25s cubic-bezier(.2,.9,.3,1), height .25s cubic-bezier(.2,.9,.3,1),
-      margin .25s cubic-bezier(.2,.9,.3,1); pointer-events: none; }
+    .e.leaving { transition: opacity .2s ease-out, transform .25s var(--py-ease), height .25s var(--py-ease),
+      margin .25s var(--py-ease); pointer-events: none; }
     .e.leave { opacity: 0; transform: translateY(4px); }
     .sf { display: inline-block; flex: none; vertical-align: -0.15em; background: currentColor;
       -webkit-mask: var(--sf) center / contain no-repeat; mask: var(--sf) center / contain no-repeat; }

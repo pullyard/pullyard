@@ -27,15 +27,19 @@ enum Q {
     """ + itemFragments
 
     static let badgeFragment = """
-    fragment BadgeItem on PullRequest { number title url prState: state isDraft createdAt updatedAt reviewDecision author { login } repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+    fragment BadgeItem on PullRequest { id number title url prState: state isDraft createdAt updatedAt baseRefName headRefOid mergeable reviewDecision autoMergeRequest { enabledAt } lastApproval: reviews(last: 1, states: [APPROVED]) { nodes { author { login } } } threadFlags: reviewThreads(first: 50) { nodes { isResolved isOutdated } } author { login } repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
     """
 
     static let badges = """
     query Badges {
       rr: search(query: "is:pr is:open review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 10) { issueCount nodes { __typename ...BadgeItem } }
-      mine: search(query: "is:pr is:open author:@me archived:false sort:updated-desc", type: ISSUE, first: 10) { issueCount nodes { __typename ...BadgeItem } }
+      mine: search(query: "is:pr is:open author:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { issueCount nodes { __typename ...BadgeItem } }
     }
     """ + badgeFragment
+
+    static let mergedNodes = """
+    query MergedNodes($ids: [ID!]!) { nodes(ids: $ids) { __typename ... on PullRequest { id url number title state merged mergedAt createdAt baseRefName repository { nameWithOwner } } } }
+    """
 
     static let focusCounts = """
     query FocusCounts($rr: String!, $mine: String!) {
@@ -44,7 +48,7 @@ enum Q {
     }
     """
 
-    static let actor = "{ login avatarUrl }"
+    static let actor = "{ __typename login avatarUrl }"
 
     static let commonTimeline = """
     ... on IssueComment { id author \(actor) body bodyHTML createdAt url }

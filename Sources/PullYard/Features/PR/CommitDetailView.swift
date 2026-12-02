@@ -5,6 +5,7 @@ struct CommitDetailView: View {
     let sha: String
     @Environment(AppModel.self) private var app
     @State private var commit: CommitDetailREST?
+    @State private var feedback = CopyFeedback()
     @State private var files: [DiffFile] = []
     @State private var collapsed: Set<String> = []
     @State private var error: String?
@@ -18,7 +19,7 @@ struct CommitDetailView: View {
                     PlainDiffList(files: files, collapsed: $collapsed)
                 }
             } else if let error {
-                ErrorStateView(message: error) { Task { await load() } }
+                ErrorStateView(title: "Couldn’t load this commit", message: error) { Task { await load() } }
             } else {
                 LoadingView()
             }
@@ -26,7 +27,7 @@ struct CommitDetailView: View {
         .detailTitle(String(sha.prefix(7)), subtitle: repo.full)
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { copyToPasteboard(sha) } label: { Label("Copy SHA", systemImage: "doc.on.doc") }
+                Button { feedback.copy(sha) } label: { Label("Copy SHA", systemImage: feedback.copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace)) }
                     .help("Copy commit SHA")
                 if let url = commit?.htmlUrl {
                     Button { openInBrowser(url) } label: { Label("Open in browser", systemImage: "safari") }

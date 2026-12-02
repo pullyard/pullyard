@@ -453,7 +453,7 @@ struct ChatTableJumpToLatest: View {
                 ))
             }
         }
-        .animation(Motion.reduced ? nil : .spring(response: 0.42, dampingFraction: 0.7), value: controller.atBottom)
+        .animation(Motion.reduced ? nil : Motion.curve(0.42), value: controller.atBottom)
         .onChange(of: controller.atBottom) { _, bottom in awayCount = bottom ? nil : chat.items.count }
     }
 }

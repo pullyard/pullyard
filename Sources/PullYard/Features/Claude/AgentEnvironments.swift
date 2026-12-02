@@ -126,7 +126,7 @@ struct AgentEnvironmentSheet: View {
                             .background(RoundedRectangle(cornerRadius: 8).fill(Color.syText.opacity(0.08)))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .help("Choose icon")
                     .accessibilityLabel("Choose icon")
                     .popover(isPresented: $showIcons, arrowEdge: .bottom) { iconGrid }
@@ -200,7 +200,7 @@ struct AgentEnvironmentSheet: View {
                         .background(RoundedRectangle(cornerRadius: 8).fill(symbol == icon ? Color.syAgentAccent.opacity(0.15) : Color.clear))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .accessibilityLabel(symbol)
             }
         }
@@ -232,7 +232,7 @@ struct AgentEnvironmentSheet: View {
                         folders.insert(folder, at: 0)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .font(.syCaption.weight(.medium))
                 .foregroundStyle(Color.syAgentAccent)
             }
@@ -271,7 +271,7 @@ struct AgentEnvironmentSheet: View {
                 .padding(14)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             if showVariables {
                 ClaudeHairline()
                 VStack(alignment: .leading, spacing: 8) {
@@ -291,7 +291,7 @@ struct AgentEnvironmentSheet: View {
                     }
                     HStack {
                         Button { variables.append(Variable()) } label: { Label("Add variable", systemImage: "plus") }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PYPress())
                             .font(.syCaption.weight(.medium))
                             .foregroundStyle(Color.syAgentAccent)
                         Spacer()

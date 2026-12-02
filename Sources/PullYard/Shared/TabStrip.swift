@@ -25,7 +25,7 @@ struct TabStrip<ID: Hashable>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
             .clipped()
             .onChange(of: items.map { "\($0.title)|\($0.badge ?? "")" }) { fullWidth = 0 }
-            .animation(Motion.spring, value: selection)
+            .animation(Motion.smooth, value: selection)
     }
 
     private func strip(titles: Bool) -> some View {
@@ -42,41 +42,34 @@ struct TabStrip<ID: Hashable>: View {
                         }
                         if let badge = item.badge {
                             Text(badge)
+                                .contentTransition(.numericText())
+                                .animation(Motion.count, value: badge)
                                 .font(.syCaption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(item.badgeColor)
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(selected ? Color.syAccent.opacity(0.16) : Color.syLine))
+                                .background(Capsule().fill(Color.syLine))
                         }
                     }
                     .font(.syCallout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected || hovered == item.id ? Color.syText : Color.syMuted)
                     .padding(.horizontal, titles ? 12 : 10)
                     .padding(.vertical, 6)
-                    .background {
-                        if selected {
-                            Capsule()
-                                .fill(Color.syAccent.opacity(0.12))
-                                .matchedGeometryEffect(id: titles ? "pill" : "pill.compact", in: ns)
-                        } else if hovered == item.id {
-                            Capsule().fill(Color.syText.opacity(0.06))
-                        }
-                    }
                     .padding(.vertical, 2)
                     .contentShape(Rectangle())
                     .overlay(alignment: .bottom) {
                         if selected {
-                            Capsule()
-                                .fill(Color.syAccent)
-                                .frame(width: 18, height: 3)
-                                .shadow(color: Color.syAccent.opacity(0.7), radius: 4)
+                            Rectangle()
+                                .fill(Color.sySky)
+                                .frame(height: 2)
+                                .padding(.horizontal, titles ? 12 : 10)
                                 .matchedGeometryEffect(id: titles ? "underline" : "underline.compact", in: ns)
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .onScrollSafeHover { h in withAnimation(Motion.fade) { hovered = h ? item.id : (hovered == item.id ? nil : hovered) } }
                 .modifier(OptionalShortcut(key: shortcuts && index < 9 ? Character("\(index + 1)") : nil))
                 .help(shortcuts && index < 9 ? "\(item.title) (⌥⌘\(index + 1))" : item.title)

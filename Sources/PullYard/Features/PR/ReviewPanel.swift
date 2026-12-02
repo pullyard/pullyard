@@ -51,8 +51,8 @@ struct ReviewPanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Review #\(pr.number)")
-                .font(.system(size: TextZoom.shared.size(16), weight: .semibold, design: .serif))
+            Text("Review \(model.provider.numberPrefix)\(pr.number)")
+                .font(.sy(size: 16, weight: .semibold))
                 .foregroundStyle(Color.syText)
             Spacer()
             Button(action: close) {
@@ -85,11 +85,11 @@ struct ReviewPanel: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.syLineStrong)
-                    Capsule().fill(Color.syCoral).frame(width: total > 0 ? geo.size.width * CGFloat(viewed) / CGFloat(total) : 0)
+                    Capsule().fill(Color.syAccent).frame(width: total > 0 ? geo.size.width * CGFloat(viewed) / CGFloat(total) : 0)
                 }
             }
             .frame(height: 5)
-            .animation(Motion.gentle, value: viewed)
+            .animation(Motion.settle, value: viewed)
             if model.filesLoaded, viewed < total {
                 Button("Next unviewed file") {
                     if let next = model.displayedFiles.first(where: { !model.viewedPaths.contains($0.id) }) {
@@ -116,8 +116,6 @@ struct ReviewPanel: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(plural(model.pending.count, "pending comment", "pending comments"))
                     .font(.sy(size: 10, weight: .semibold))
-                    .textCase(.uppercase)
-                    .tracking(0.5)
                     .foregroundStyle(Color.syMuted)
                 ForEach(grouped, id: \.path) { group in
                     VStack(alignment: .leading, spacing: 4) {
@@ -130,7 +128,7 @@ struct ReviewPanel: View {
                                 .foregroundStyle(Color.syLink)
                                 .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PYPress())
                         .help(group.path)
                         ForEach(group.comments) { c in
                             HStack(alignment: .top, spacing: 6) {
@@ -204,15 +202,11 @@ struct ReviewPanel: View {
     }
 
     private func submit() {
-        let body = text, ev = event, ref = model.ref, number = pr.number
+        let body = text, ev = event, ref = model.ref, number = "\(model.provider.numberPrefix)\(pr.number)"
         Task {
             guard await model.submitReview(event: ev, body: body) else { return }
             close()
-            switch ev {
-            case "APPROVE": app.showToast("Approved #\(number)", kind: .approved, action: app.nextReviewAction(after: ref))
-            case "REQUEST_CHANGES": app.showToast("Requested changes on #\(number)", action: app.nextReviewAction(after: ref))
-            default: app.showToast("Review submitted on #\(number)")
-            }
+            app.announceReview(ev, ref: ref, number: number)
         }
     }
 }

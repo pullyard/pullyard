@@ -44,7 +44,7 @@ struct UpdateView: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syDim)
                 }
-                Button("What's new in all versions") {
+                Button("What’s new in all versions") {
                     openInBrowser(Updater.changelogURL(showsRelease ? updater.release?.version ?? updater.currentVersion : updater.currentVersion))
                 }
                 .buttonStyle(.link)
@@ -60,8 +60,8 @@ struct UpdateView: View {
     private var title: String {
         switch updater.state {
         case .idle, .checking: return "Checking for updates…"
-        case .upToDate: return "You're up to date"
-        case .failed: return updater.release.map { "PullYard \($0.displayVersion) is available" } ?? "Couldn't check for updates"
+        case .upToDate: return "You’re up to date"
+        case .failed: return updater.release.map { "PullYard \($0.displayVersion) is available" } ?? "Couldn’t check for updates"
         case .installing: return "Preparing update…"
         case .readyToRelaunch: return "PullYard \(updater.release?.displayVersion ?? "") is ready to install"
         case .available, .downloading:
@@ -85,7 +85,7 @@ struct UpdateView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(release.name).font(.syHeadline).foregroundStyle(Color.syText)
                         if release.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("No release notes.").foregroundStyle(Color.syMuted)
+                            Text("No release notes").foregroundStyle(Color.syMuted)
                         } else {
                             MarkdownView(text: release.notes)
                         }
@@ -151,13 +151,13 @@ struct UpdateView: View {
                 Spacer()
                 Button("Later") { close() }
                     .keyboardShortcut(.cancelAction)
-                Button("Restart to Update") { Task { await updater.relaunch() } }
+                Button("Restart to update") { Task { await updater.relaunch() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             default:
                 Spacer()
                 if case .failed = updater.state {
-                    Button("Try Again") {
+                    Button("Try again") {
                         Task { await updater.check(userInitiated: true) }
                     }
                 }
@@ -171,7 +171,7 @@ struct UpdateView: View {
 
     @ViewBuilder
     private var installButtons: some View {
-        Button("Skip This Version") {
+        Button("Skip this version") {
             updater.skip()
             close()
         }
@@ -179,7 +179,7 @@ struct UpdateView: View {
         Spacer()
         Button("Later") { close() }
             .keyboardShortcut(.cancelAction)
-        Button("Download & Install") {
+        Button("Download & install") {
             Task { await updater.downloadAndInstall() }
         }
         .buttonStyle(.borderedProminent)
