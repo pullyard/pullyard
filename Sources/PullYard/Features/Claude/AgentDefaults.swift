@@ -22,6 +22,7 @@ final class AgentDefaults {
         static let knownModels = "claude.knownModels"
         static let restoreTabs = "claude.restoreTabs"
         static let confirmQuit = "claude.confirmQuit"
+        static let keepAwake = "claude.keepAwakeWhileWorking"
     }
 
     private let store: UserDefaults
@@ -34,6 +35,12 @@ final class AgentDefaults {
     var rememberComposerChoice: Bool { didSet { store.set(rememberComposerChoice, forKey: Key.remember) } }
     var restoreTabs: Bool { didSet { store.set(restoreTabs, forKey: Key.restoreTabs) } }
     var confirmQuit: Bool { didSet { store.set(confirmQuit, forKey: Key.confirmQuit) } }
+    var keepAwake: Bool {
+        didSet {
+            store.set(keepAwake, forKey: Key.keepAwake)
+            AgentKeepAwake.shared.refresh()
+        }
+    }
     private(set) var knownModels: [AgentModelChoice]
 
     init(store: UserDefaults = .standard) {
@@ -46,6 +53,7 @@ final class AgentDefaults {
         rememberComposerChoice = store.bool(forKey: Key.remember)
         restoreTabs = store.object(forKey: Key.restoreTabs) as? Bool ?? true
         confirmQuit = store.object(forKey: Key.confirmQuit) as? Bool ?? true
+        keepAwake = store.bool(forKey: Key.keepAwake)
         knownModels = (store.data(forKey: Key.knownModels)).flatMap { try? JSONDecoder().decode([AgentModelChoice].self, from: $0) } ?? []
     }
 
@@ -105,6 +113,7 @@ final class AgentDefaults {
         rememberComposerChoice = false
         restoreTabs = true
         confirmQuit = true
+        keepAwake = false
     }
 
     private static func normalizedModel(_ value: String) -> String {

@@ -1643,6 +1643,9 @@ struct ClaudeControlBar: View {
                         Button { ws.idleMinutes = m } label: { checkLabel(m == 0 ? "Never" : "\(m) min", ws.idleMinutes == m) }
                     }
                 }
+                Button { AgentDefaults.shared.keepAwake.toggle() } label: {
+                    checkLabel("Keep Running When Mac Is Locked", AgentDefaults.shared.keepAwake)
+                }
                 Menu("Open New Sessions as") {
                     Button { ws.preferredKind = .chat } label: { checkLabel("Chat", ws.preferredKind == .chat) }
                     Button { ws.preferredKind = .terminal } label: { checkLabel("Terminal", ws.preferredKind == .terminal) }

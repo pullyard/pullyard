@@ -301,12 +301,20 @@ final class ClaudeWorkspace {
 
     @ObservationIgnored private var gits: [String: GitWorkingCopy] = [:]
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var awakeWatch: Task<Void, Never>?
 
     var totalMemory: Int { tabs.reduce(0) { $0 + $1.memoryBytes } }
     var awakeCount: Int { tabs.filter(\.running).count }
 
     func startMonitoring() {
         guard monitor == nil else { return }
+        awakeWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                AgentKeepAwake.shared.update(busy: self.busyTabCount)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)

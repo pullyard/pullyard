@@ -422,6 +422,10 @@ struct AgentSettingsForm: View {
                     .foregroundStyle(Color.syMuted)
                 Toggle("Reopen sessions from last time", isOn: $d.restoreTabs)
                 Toggle("Warn before quitting while agents are working", isOn: $d.confirmQuit)
+                Toggle("Keep agents running when the Mac is locked or the lid is closed", isOn: $d.keepAwake)
+                Text(keepAwakeNote)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
             } header: {
                 SettingsHeader(title: "Running sessions", icon: "moon.zzz.fill", color: .syTeal)
             }
@@ -471,6 +475,17 @@ struct AgentSettingsForm: View {
         } message: {
             Text("Open sessions keep their current settings.")
         }
+    }
+
+    private var keepAwakeNote: String {
+        let awake = AgentKeepAwake.shared
+        let base = "While an agent works or waits for you, the Mac stays awake. The screen can still lock and turn off. With the lid closed, macOS keeps running only on the power adapter."
+        guard AgentDefaults.shared.keepAwake else { return base }
+        if awake.holding {
+            let count = awake.busyCount == 1 ? "1 agent" : "\(awake.busyCount) agents"
+            return "Keeping the Mac awake for \(count) now." + (awake.onBattery ? " On battery: plug in before closing the lid." : "")
+        }
+        return base
     }
 
     private func usageRow(_ title: String, days: Int) -> some View {
