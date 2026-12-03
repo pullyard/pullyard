@@ -830,10 +830,6 @@ struct ItemRow: View {
 
     private var repoTint: Color { Theme.isFleet ? RepoHue.color(for: item.repository.nameWithOwner) : .syMuted }
 
-    private var reference: String {
-        showRepo ? "\(item.repository.nameWithOwner)\(numberPrefix)\(item.number)" : "\(numberPrefix)\(item.number)"
-    }
-
     private var spokenLabel: String {
         var parts = [item.title, "\(item.repository.nameWithOwner)\(numberPrefix)\(item.number)"]
         if let login = item.author?.login, !login.isEmpty { parts.append("by \(login)") }
@@ -886,7 +882,6 @@ struct ItemRow: View {
 
     @ViewBuilder
     private var trailingChips: some View {
-        if item.isPR { StateChip(state: item.visualState) }
         fixChip
         if item.isPR {
             ReviewChip(decision: item.reviewDecision)
@@ -911,7 +906,6 @@ struct ItemRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 6)
-            if item.isPR { StateChip(state: item.visualState) }
             if let toFix, toFix > 0 {
                 Text("\(toFix) to fix").font(.syCaption.weight(.medium)).foregroundStyle(Color.syAmberInk).fixedSize()
             }
@@ -969,7 +963,7 @@ struct ItemRow: View {
                     if Theme.isFleet { RepoSwatch(repo: item.repository.nameWithOwner, size: 7).padding(.trailing, 5) }
                     Text(item.repo.name).lineLimit(1).fixedSize()
                 }
-                Text(verbatim: "\(numberPrefix)\(item.number)").fixedSize()
+                Text(verbatim: "\(numberPrefix)\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : repoTint).fixedSize()
             }
             .font(.syCaption.monospaced())
             .foregroundStyle(repoTint)
@@ -985,7 +979,6 @@ struct ItemRow: View {
                 if fullChips {
                     trailingChips
                 } else {
-                    if item.isPR { StateChip(state: item.visualState) }
                     fixChip
                     if item.isPR {
                         ReviewIcon(decision: item.reviewDecision)
@@ -1012,7 +1005,8 @@ struct ItemRow: View {
                     .lineSpacing(0)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 5) {
-                    Text(reference).lineLimit(1).truncationMode(.middle)
+                    (Text(showRepo ? item.repository.nameWithOwner : "") + Text(verbatim: "\(numberPrefix)\(item.number)").foregroundColor(item.isPR ? item.visualState.color : nil))
+                        .lineLimit(1).truncationMode(.middle)
                     Text("·").foregroundStyle(Color.syDim)
                     Text(Fmt.rel(item.updatedAt)).lineLimit(1).fixedSize()
                     Spacer(minLength: 6)

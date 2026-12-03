@@ -103,6 +103,22 @@ extension GitHubAPI {
         return r.nodes.compactMap { $0 }
     }
 
+    func pullRequestStates(urls: [String]) async throws -> [String: VisualState] {
+        struct Node: Decodable { let state: String?; let isDraft: Bool? }
+        guard !urls.isEmpty else { return [:] }
+        let decls = urls.indices.map { "$u\($0): URI!" }.joined(separator: ", ")
+        let fields = urls.indices.map { "r\($0): resource(url: $u\($0)) { ... on PullRequest { state isDraft } }" }.joined(separator: " ")
+        var vars: [String: Any?] = [:]
+        for (i, url) in urls.enumerated() { vars["u\(i)"] = url }
+        let r: [String: Node?] = try await graphQL("query PRStates(\(decls)) { \(fields) }", vars)
+        var out: [String: VisualState] = [:]
+        for (i, url) in urls.enumerated() {
+            guard let node = r["r\(i)"] ?? nil, let state = node.state else { continue }
+            out[url] = .pr(state: state, draft: node.isDraft ?? false)
+        }
+        return out
+    }
+
     func focusCounts(_ scope: String) async throws -> (reviews: Int, mine: Int) {
         struct Count: Decodable { let issueCount: Int }
         struct R: Decodable { let rr: Count; let mine: Count }

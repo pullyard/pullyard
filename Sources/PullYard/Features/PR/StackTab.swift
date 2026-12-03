@@ -792,7 +792,7 @@ private struct StackListRow: View {
                 .foregroundStyle(onPath ? Color.syIndigo : Color.syDim)
                 .frame(width: 14)
             StateBadge(state: node.visualState, compact: true)
-            Text("#\(node.number)").font(.syCallout.weight(.semibold)).foregroundStyle(Color.syMuted)
+            Text("#\(node.number)").font(.syCallout.weight(.semibold)).foregroundStyle(node.visualState.color)
             Text(node.title)
                 .font(.syCallout.weight(current ? .semibold : .regular))
                 .lineLimit(1)
@@ -803,7 +803,6 @@ private struct StackListRow: View {
             if hasSession {
                 Image(systemName: "terminal").font(.syCaption).foregroundStyle(Color.syMuted).help("Has an agent session").accessibilityLabel("Has an agent session")
             }
-            StateChip(state: node.visualState)
             BranchChip(name: node.headRefName, color: current ? .sySky : .sySlate)
             Button(action: onNote) {
                 if noteCount > 0 {

@@ -344,16 +344,6 @@ struct StateBadge: View {
     }
 }
 
-struct StateChip: View {
-    let state: VisualState
-
-    var body: some View {
-        ChipView(text: state.title, color: state.color)
-            .fixedSize()
-            .animation(Motion.settle, value: state.title)
-    }
-}
-
 struct LabelChip: View {
     let label: LabelInfo
 

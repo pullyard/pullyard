@@ -1090,6 +1090,7 @@ struct SessionRow: View {
     var last = false
     var showAccount = false
     var onToggle: () -> Void = {}
+    @Environment(AppModel.self) private var app
     @State private var expired = false
 
     var body: some View {
@@ -1127,10 +1128,15 @@ struct SessionRow: View {
             }
             Spacer(minLength: 6)
             if let n = session.prNumber {
+                let state = PRStateCache.shared.state(for: session.prURL)
                 Text(verbatim: "#\(n)")
                     .font(.syCaption2.monospaced())
-                    .foregroundStyle(Color.syDim)
-                    .accessibilityLabel("Pull request \(n)")
+                    .foregroundStyle(state?.color ?? Color.syDim)
+                    .animation(Motion.settle, value: state?.title)
+                    .accessibilityLabel(state.map { "Pull request \(n), \($0.title)" } ?? "Pull request \(n)")
+                    .task(id: session.prURL) {
+                        if let url = session.prURL { PRStateCache.shared.want(url, api: app.api) }
+                    }
             }
             if showAccount, let profile = ClaudeProfiles.shared.profile(id: session.profileID) {
                 Circle()
@@ -1165,7 +1171,10 @@ struct SessionRow: View {
         var parts = ["Updated " + Fmt.rel(session.modified)]
         if let b = session.branch { parts.append("Branch: " + b) }
         if let w = session.worktreeName { parts.append("Worktree: " + w) }
-        if let n = session.prNumber { parts.append("PR #\(n)") }
+        if let n = session.prNumber {
+            let state = PRStateCache.shared.state(for: session.prURL).map { " · \($0.title)" } ?? ""
+            parts.append("PR #\(n)\(state)")
+        }
         return parts.joined(separator: "\n")
     }
 }
@@ -2094,9 +2103,8 @@ struct BranchPRPanel: View {
                 Text(item.title).font(.syBody).lineLimit(2).fontWeight(.medium).foregroundStyle(Color.syText)
             }
             HStack(spacing: 6) {
-                Text("#\(item.number)").foregroundStyle(Color.syMuted)
+                Text("#\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : Color.syMuted)
                 Text(item.author?.login ?? "").foregroundStyle(Color.syMuted)
-                if item.isPR { StateChip(state: item.visualState) }
                 CIIcon(state: item.ciState)
                 if let a = item.additions, let d = item.deletions { DiffStat(additions: a, deletions: d) }
                 if let note { Text(note).foregroundStyle(Color.syMuted) }
@@ -2237,9 +2245,8 @@ struct ForgeBranchPanel: View {
                             Text(item.title).font(.syBody).lineLimit(2).fontWeight(.medium).foregroundStyle(Color.syText)
                         }
                         HStack(spacing: 6) {
-                            Text("#\(item.number)").foregroundStyle(Color.syMuted)
+                            Text("#\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : Color.syMuted)
                             Text(item.author?.login ?? "").foregroundStyle(Color.syMuted)
-                            if item.isPR { StateChip(state: item.visualState) }
                             Spacer()
                             Text(Fmt.rel(item.updatedAt)).foregroundStyle(Color.syDim)
                         }

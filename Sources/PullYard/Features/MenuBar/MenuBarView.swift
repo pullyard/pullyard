@@ -160,11 +160,10 @@ struct MenuBarView: View {
                     StateBadge(state: item.visualState, compact: true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.title).fontWeight(.medium).foregroundStyle(Color.syText).lineLimit(1)
-                        Text("\(item.repository.nameWithOwner)\(app.provider.numberPrefix)\(item.number) · \(item.author?.login ?? "") · \(Fmt.rel(item.updatedAt))")
+                        (Text(item.repository.nameWithOwner) + Text(verbatim: "\(app.provider.numberPrefix)\(item.number)").foregroundColor(item.isPR ? item.visualState.color : nil) + Text(" · \(item.author?.login ?? "") · \(Fmt.rel(item.updatedAt))"))
                             .font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
-                    if item.isPR { StateChip(state: item.visualState) }
                     CIIcon(state: item.ciState).font(.syCaption)
                 }
                 .contentShape(Rectangle())
