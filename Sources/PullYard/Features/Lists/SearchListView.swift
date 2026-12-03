@@ -886,6 +886,7 @@ struct ItemRow: View {
 
     @ViewBuilder
     private var trailingChips: some View {
+        if item.isPR { StateChip(state: item.visualState) }
         fixChip
         if item.isPR {
             ReviewChip(decision: item.reviewDecision)
@@ -910,6 +911,7 @@ struct ItemRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 6)
+            if item.isPR { StateChip(state: item.visualState) }
             if let toFix, toFix > 0 {
                 Text("\(toFix) to fix").font(.syCaption.weight(.medium)).foregroundStyle(Color.syAmberInk).fixedSize()
             }
@@ -983,6 +985,7 @@ struct ItemRow: View {
                 if fullChips {
                     trailingChips
                 } else {
+                    if item.isPR { StateChip(state: item.visualState) }
                     fixChip
                     if item.isPR {
                         ReviewIcon(decision: item.reviewDecision)

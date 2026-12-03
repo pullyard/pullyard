@@ -2096,6 +2096,7 @@ struct BranchPRPanel: View {
             HStack(spacing: 6) {
                 Text("#\(item.number)").foregroundStyle(Color.syMuted)
                 Text(item.author?.login ?? "").foregroundStyle(Color.syMuted)
+                if item.isPR { StateChip(state: item.visualState) }
                 CIIcon(state: item.ciState)
                 if let a = item.additions, let d = item.deletions { DiffStat(additions: a, deletions: d) }
                 if let note { Text(note).foregroundStyle(Color.syMuted) }
@@ -2238,6 +2239,7 @@ struct ForgeBranchPanel: View {
                         HStack(spacing: 6) {
                             Text("#\(item.number)").foregroundStyle(Color.syMuted)
                             Text(item.author?.login ?? "").foregroundStyle(Color.syMuted)
+                            if item.isPR { StateChip(state: item.visualState) }
                             Spacer()
                             Text(Fmt.rel(item.updatedAt)).foregroundStyle(Color.syDim)
                         }

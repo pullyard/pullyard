@@ -803,6 +803,7 @@ private struct StackListRow: View {
             if hasSession {
                 Image(systemName: "terminal").font(.syCaption).foregroundStyle(Color.syMuted).help("Has an agent session").accessibilityLabel("Has an agent session")
             }
+            StateChip(state: node.visualState)
             BranchChip(name: node.headRefName, color: current ? .sySky : .sySlate)
             Button(action: onNote) {
                 if noteCount > 0 {

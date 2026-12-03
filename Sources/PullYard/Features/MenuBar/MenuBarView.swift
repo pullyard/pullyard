@@ -164,6 +164,7 @@ struct MenuBarView: View {
                             .font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
+                    if item.isPR { StateChip(state: item.visualState) }
                     CIIcon(state: item.ciState).font(.syCaption)
                 }
                 .contentShape(Rectangle())

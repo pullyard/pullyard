@@ -331,32 +331,19 @@ final class PYLinkServer {
     }
 
     private static func loadSecret(account: String) -> Data? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.pullyard.link", kSecAttrAccount as String: account, kSecReturnData as String: true]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
-        return item as? Data
+        Keychain.loadData(account: account, service: "dev.pullyard.link")
     }
 
     private static func storeSecret(_ data: Data, account: String) {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.pullyard.link", kSecAttrAccount as String: account]
-        let update: [String: Any] = [kSecValueData as String: data]
-        if SecItemUpdate(base as CFDictionary, update as CFDictionary) == errSecItemNotFound {
-            var add = base
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
-        }
+        try? Keychain.saveData(data, account: account, service: "dev.pullyard.link")
     }
 
     private static func loadIdentity() -> Curve25519.KeyAgreement.PrivateKey {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.pullyard.link", kSecAttrAccount as String: "identity", kSecReturnData as String: true]
-        var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data, let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) {
+        if let data = loadSecret(account: "identity"), let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) {
             return key
         }
         let key = Curve25519.KeyAgreement.PrivateKey()
-        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "dev.pullyard.link", kSecAttrAccount as String: "identity", kSecValueData as String: key.rawRepresentation, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        SecItemAdd(add as CFDictionary, nil)
+        storeSecret(key.rawRepresentation, account: "identity")
         return key
     }
 

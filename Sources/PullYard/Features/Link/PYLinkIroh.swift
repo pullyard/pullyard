@@ -51,16 +51,9 @@ final class PYLinkIrohPipe: PYLinkPipe, @unchecked Sendable {
 
 enum PYLinkIrohKeys {
     static func secret(service: String) -> Data {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "iroh"]
-        var query = base
-        query[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data, data.count == 32 { return data }
+        if let data = Keychain.loadData(account: "iroh", service: service), data.count == 32 { return data }
         let data = Data(SecretKey.generate().toBytes())
-        var add = base
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        try? Keychain.saveData(data, account: "iroh", service: service)
         return data
     }
 }
