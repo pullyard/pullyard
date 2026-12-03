@@ -315,8 +315,8 @@ struct WebChatView: View {
     }
 }
 
-/// WKWebView tweaks: no reload/back items in the context menu, and drops fall through to the
-/// SwiftUI chat's own drop handling (attachments) instead of navigating.
+/// WKWebView tweaks: no reload/back items in the context menu, and dropped files or images
+/// attach to the chat instead of navigating the page.
 final class WebChatWebView: WKWebView {
     var onAppearanceChange: (() -> Void)?
 
@@ -336,20 +336,57 @@ final class WebChatWebView: WKWebView {
         onAppearanceChange?()
     }
 
+    weak var dropChat: ChatSession?
+
+    private func carriesAttachment(_ sender: any NSDraggingInfo) -> Bool {
+        guard dropChat != nil else { return false }
+        let pb = sender.draggingPasteboard
+        return pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || pb.canReadItem(withDataConformingToTypes: [UTType.image.identifier])
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        superview?.draggingEntered(sender) ?? []
+        guard carriesAttachment(sender) else { return super.draggingEntered(sender) }
+        dropChat?.setDropHover(true)
+        return .copy
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        superview?.draggingUpdated(sender) ?? []
+        guard carriesAttachment(sender) else { return super.draggingUpdated(sender) }
+        dropChat?.setDropHover(true)
+        return .copy
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        superview?.draggingExited(sender)
+        dropChat?.setDropHover(false)
+        super.draggingExited(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        carriesAttachment(sender) ? true : super.prepareForDragOperation(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        superview?.performDragOperation(sender) ?? false
+        guard carriesAttachment(sender), let chat = dropChat else { return super.performDragOperation(sender) }
+        chat.finishDrop()
+        let pb = sender.draggingPasteboard
+        let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty {
+            chat.droppedItems.append(contentsOf: urls.map { .file($0) })
+            return true
+        }
+        for item in pb.pasteboardItems ?? [] {
+            guard let type = item.availableType(from: [.png, .tiff, NSPasteboard.PasteboardType(UTType.jpeg.identifier), NSPasteboard.PasteboardType(UTType.image.identifier)]),
+                  let data = item.data(forType: type),
+                  let png = ChatDropDelegate.png(from: data) else { continue }
+            chat.droppedItems.append(.image(png, "image/png"))
+        }
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if let sender, carriesAttachment(sender) { return }
+        super.concludeDragOperation(sender)
     }
 }
 
@@ -381,6 +418,7 @@ private struct WebChatRepresentable: NSViewRepresentable {
         web.navigationDelegate = c
         web.uiDelegate = c
         web.onAppearanceChange = { [weak c] in c?.pushTheme(force: true) }
+        web.dropChat = ctx.chat
         c.web = web
         controller.coordinator = c
         let url = WebChatPage.fileURL()
@@ -392,6 +430,7 @@ private struct WebChatRepresentable: NSViewRepresentable {
         let c = context.coordinator
         controller.coordinator = c
         c.controller = controller
+        if web.dropChat !== ctx.chat { web.dropChat = ctx.chat }
         c.update(ctx: ctx, entries: entries, highlight: highlight, zoom: zoom, brand: brand)
     }
 

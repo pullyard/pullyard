@@ -138,7 +138,7 @@ struct ContextUsage {
     let categories: [ContextCategory]
 }
 
-struct RateWindow: Identifiable, Hashable {
+struct RateWindow: Identifiable, Hashable, Codable {
     let key: String
     let utilization: Double
     let resetsAt: Date?
@@ -149,23 +149,56 @@ struct RateWindow: Identifiable, Hashable {
 @MainActor
 final class ClaudeUsageStore {
     static let shared = ClaudeUsageStore()
+    private static let savedKey = "claude.usage.snapshots"
     var windows: [RateWindow] = []
     var subscription: String?
     var overageNote: String?
     var updatedAt: Date?
-    var byAccount: [String: Snapshot] = [:]
+    var byAccount: [String: Snapshot] = [:] {
+        didSet { save() }
+    }
 
-    struct Snapshot {
+    struct Snapshot: Codable {
         var windows: [RateWindow] = []
         var subscription: String?
         var overageNote: String?
         var updatedAt: Date?
     }
 
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.savedKey),
+           let saved = try? JSONDecoder().decode([String: Snapshot].self, from: data) {
+            byAccount = saved
+        }
+    }
+
     static func key(_ configDir: String?) -> String { configDir ?? "default" }
 
     func snapshot(for configDir: String?) -> Snapshot {
         byAccount[Self.key(configDir)] ?? Snapshot(windows: windows, subscription: subscription, overageNote: overageNote, updatedAt: updatedAt)
+    }
+
+    func record(windows newWindows: [RateWindow]?, overageNote note: String?, configDir: String?, at date: Date = Date()) {
+        if let newWindows { windows = Self.sorted(newWindows) }
+        overageNote = note
+        updatedAt = date
+        let key = Self.key(configDir)
+        var snap = byAccount[key] ?? .init()
+        if let newWindows { snap.windows = Self.sorted(newWindows) }
+        snap.overageNote = note
+        snap.updatedAt = date
+        snap.subscription = snap.subscription ?? subscription
+        byAccount[key] = snap
+    }
+
+    static func sorted(_ windows: [RateWindow]) -> [RateWindow] {
+        let order = ["five_hour": 0, "seven_day": 1]
+        return windows.sorted { (order[$0.key] ?? 9, $0.key) < (order[$1.key] ?? 9, $1.key) }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(byAccount) else { return }
+        UserDefaults.standard.set(data, forKey: Self.savedKey)
     }
 }
 
@@ -1061,27 +1094,14 @@ final class ChatSession {
 
     private func handleRateLimit(_ o: [String: Any]) {
         guard let info = o["rate_limit_info"] as? [String: Any] else { return }
-        let store = ClaudeUsageStore.shared
-        if let windows = info["unifiedWindows"] as? [String: [String: Any]] {
-            let order = ["five_hour": 0, "seven_day": 1]
-            store.windows = windows.map { key, w in
+        let windows = (info["unifiedWindows"] as? [String: [String: Any]]).map { windows in
+            windows.map { key, w in
                 RateWindow(key: key, utilization: w["utilization"] as? Double ?? 0, resetsAt: (w["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) })
             }
-            .sorted { (order[$0.key] ?? 9, $0.key) < (order[$1.key] ?? 9, $1.key) }
         }
-        if info["status"] as? String == "rejected" || info["status"] as? String == "allowed_warning" {
-            store.overageNote = info["status"] as? String == "rejected" ? "Limit reached" : "Close to the limit"
-        } else {
-            store.overageNote = nil
-        }
-        store.updatedAt = Date()
-        let key = ClaudeUsageStore.key(configDir)
-        var snap = store.byAccount[key] ?? .init()
-        snap.windows = store.windows
-        snap.overageNote = store.overageNote
-        snap.updatedAt = store.updatedAt
-        snap.subscription = snap.subscription ?? store.subscription
-        store.byAccount[key] = snap
+        let status = info["status"] as? String
+        let note = status == "rejected" ? "Limit reached" : status == "allowed_warning" ? "Close to the limit" : nil
+        ClaudeUsageStore.shared.record(windows: windows, overageNote: note, configDir: configDir)
     }
 
     func refreshContext() {

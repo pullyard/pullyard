@@ -428,16 +428,26 @@ struct SidebarView: View {
             SidebarGroup("") {
                 SidebarItemList(group: "top", items: topItems)
             }
-            SidebarGroup("") {
-                FocusSidebarRow()
+            if !layout.isHidden(Self.focusKey) {
+                SidebarGroup("") {
+                    FocusSidebarRow()
+                        .contextMenu {
+                            Button("Hide \u{201C}Focus\u{201D}") { withAnimation(Motion.smooth) { layout.setHidden(Self.focusKey, true) } }
+                            Divider()
+                            Button("Customize Sidebar\u{2026}") { layout.customizing = true }
+                        }
+                }
             }
-            let keys = layout.arrangedGroups(groupKeys)
+            let keys = layout.arrangedGroups(groupKeys).filter { !layout.isGroupHidden($0) && !layout.visible(items(for: $0), group: $0).isEmpty }
             ForEach(keys, id: \.self) { key in
                 group(key)
             }
             .environment(\.sidebarGroupKeys, keys)
         }
         .listStyle(.sidebar)
+        .sheet(isPresented: Binding(get: { layout.customizing }, set: { layout.customizing = $0 })) {
+            SidebarCustomizeSheet(groups: customizeGroups)
+        }
         .background(SidebarHighlightOff())
         .environment(\.sidebarCompact, compact)
         .task(id: "\(RepoFocus.shared.query(app.cacheAccount))|\(app.cacheAccount ?? "")") { await app.refreshFocusCounts() }
@@ -513,32 +523,52 @@ struct SidebarView: View {
         return keys
     }
 
-    @ViewBuilder
-    private func group(_ key: String) -> some View {
+    static let focusKey = "focus"
+
+    private var prTitle: String { app.forge != nil ? app.provider.requestsTitle : "Pull requests" }
+
+    private func title(for key: String) -> String {
+        switch key {
+        case "prs": return prTitle
+        case "issues": return "Issues"
+        case "code": return "Code"
+        case "jira": return "Jira"
+        default: return key
+        }
+    }
+
+    private func items(for key: String) -> [SidebarItem] {
         switch key {
         case "prs":
-            let title = app.forge != nil ? app.provider.requestsTitle : "Pull requests"
-            SidebarGroup(title, key: key) {
-                SidebarItemList(group: key, items: prItems(title))
-            }
+            return prItems(prTitle)
         case "issues":
-            SidebarGroup("Issues", key: key, collapsible: true, expandedByDefault: false) {
-                SidebarItemList(group: key, items: (app.forge != nil ? app.forgeCaps.issueFilters : IssueFilter.allCases).map {
-                    SidebarItem(section: .issues($0), title: $0.title, icon: $0.tileIcon, color: $0.tint, group: "Issues")
-                })
+            return (app.forge != nil ? app.forgeCaps.issueFilters : IssueFilter.allCases).map {
+                SidebarItem(section: .issues($0), title: $0.title, icon: $0.tileIcon, color: $0.tint, group: "Issues")
             }
         case "code":
-            SidebarGroup("Code", key: key) {
-                SidebarItemList(group: key, items: codeItems)
-            }
+            return codeItems
         case "jira":
-            SidebarGroup("Jira", key: key) {
-                SidebarItemList(group: key, items: [
-                    SidebarItem(section: .jira, title: "Board", icon: "rectangle.split.3x1.fill", color: .sySky, group: "Jira"),
-                ])
-            }
+            return [SidebarItem(section: .jira, title: "Board", icon: "rectangle.split.3x1.fill", color: .sySky, group: "Jira")]
         default:
-            EmptyView()
+            return []
+        }
+    }
+
+    @ViewBuilder
+    private func group(_ key: String) -> some View {
+        SidebarGroup(title(for: key), key: key, collapsible: true, expandedByDefault: key != "issues") {
+            SidebarItemList(group: key, items: items(for: key))
+        }
+    }
+
+    private var customizeGroups: [SidebarCustomizeSheet.Group] {
+        func rows(_ items: [SidebarItem]) -> [SidebarCustomizeSheet.Row] {
+            items.map { .init(id: $0.id, title: layout.title(for: $0.section, default: $0.title), icon: $0.icon) }
+        }
+        let top = SidebarCustomizeSheet.Group(key: "top", title: "General", hideable: false, rows: rows(layout.arranged(topItems, group: "top")))
+        let focus = SidebarCustomizeSheet.Group(key: Self.focusKey, title: "Focus", hideable: false, rows: [.init(id: Self.focusKey, title: "Repository focus", icon: "scope")])
+        return [top, focus] + layout.arrangedGroups(groupKeys).map {
+            SidebarCustomizeSheet.Group(key: $0, title: title(for: $0), hideable: true, rows: rows(layout.arranged(items(for: $0), group: $0)))
         }
     }
 
@@ -675,6 +705,18 @@ struct SidebarGroup<Content: View>: View {
                         title.font(.sySubheadline.weight(.semibold)).padding(6)
                     }
                     .sidebarDropTarget(group: key, keys: groupKeys, row: nil)
+                    .contextMenu {
+                        if collapsible {
+                            Button(expanded ? "Collapse \u{201C}\(rawTitle)\u{201D}" : "Expand \u{201C}\(rawTitle)\u{201D}") {
+                                withAnimation(Motion.smooth) { expanded.toggle() }
+                            }
+                        }
+                        Button("Hide \u{201C}\(rawTitle)\u{201D} Section") {
+                            withAnimation(Motion.smooth) { SidebarLayout.shared.setGroupHidden(key, true) }
+                        }
+                        Divider()
+                        Button("Customize Sidebar\u{2026}") { SidebarLayout.shared.customizing = true }
+                    }
                     .help("Drag to reorder sections")
             } else {
                 label
@@ -748,7 +790,7 @@ struct SidebarItemList: View {
     @Environment(\.sidebarGroupKeys) private var groupKeys
 
     var body: some View {
-        let visible = layout.arranged(items, group: group)
+        let visible = layout.visible(items, group: group)
         ForEach(visible) { item in
             SidebarRow(section: item.section, title: layout.title(for: item.section, default: item.title), icon: item.icon, color: item.color, count: item.count, group: item.group)
                 .contextMenu {
@@ -756,9 +798,13 @@ struct SidebarItemList: View {
                     if layout.hasCustomName(item.section) {
                         Button("Restore \u{201C}\(item.title)\u{201D}") { layout.resetName(item.section) }
                     }
+                    Button("Hide \u{201C}\(layout.title(for: item.section, default: item.title))\u{201D}") {
+                        withAnimation(Motion.smooth) { layout.setHidden(item.id, true) }
+                    }
+                    Divider()
+                    Button("Customize Sidebar\u{2026}") { layout.customizing = true }
                     if layout.isCustomised {
-                        Divider()
-                        Button("Reset Sidebar Order and Names") { withAnimation(Motion.fade) { layout.resetAll() } }
+                        Button("Reset Sidebar") { withAnimation(Motion.fade) { layout.resetAll() } }
                     }
                 }
         }

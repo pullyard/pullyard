@@ -14,8 +14,8 @@ struct SidebarItem: Identifiable {
     var id: String { section.storageKey }
 }
 
-/// The user's sidebar customisation: the order of rows inside each group and
-/// custom names for rows. Stored in UserDefaults, keyed by `SidebarSection.storageKey`
+/// The user's sidebar customisation: the order of rows inside each group, custom
+/// names for rows, and which rows and sections are hidden. Stored in UserDefaults, keyed by `SidebarSection.storageKey`
 /// so it survives filters being added or removed.
 @MainActor
 @Observable
@@ -25,20 +25,56 @@ final class SidebarLayout {
     private static let orderKey = "sidebar.order"
     private static let namesKey = "sidebar.names"
     private static let groupsKey = "sidebar.groupOrder"
+    private static let hiddenKey = "sidebar.hidden"
+    private static let hiddenGroupsKey = "sidebar.hiddenGroups"
 
     private let defaults: UserDefaults
     private(set) var order: [String: [String]]
     private(set) var names: [String: String]
     private(set) var groupOrder: [String]
+    private(set) var hidden: Set<String>
+    private(set) var hiddenGroups: Set<String>
 
     /// The row being renamed; the sidebar shows a rename prompt while it is set.
     var renaming: SidebarItem?
+    var customizing = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         order = defaults.dictionary(forKey: Self.orderKey) as? [String: [String]] ?? [:]
         names = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
         groupOrder = defaults.stringArray(forKey: Self.groupsKey) ?? []
+        hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
+        hiddenGroups = Set(defaults.stringArray(forKey: Self.hiddenGroupsKey) ?? [])
+    }
+
+    // MARK: Visibility
+
+    func isHidden(_ id: String) -> Bool { hidden.contains(id) }
+
+    func setHidden(_ id: String, _ hide: Bool) {
+        if hide { hidden.insert(id) } else { hidden.remove(id) }
+        defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
+    }
+
+    func isGroupHidden(_ key: String) -> Bool { hiddenGroups.contains(key) }
+
+    func setGroupHidden(_ key: String, _ hide: Bool) {
+        if hide { hiddenGroups.insert(key) } else { hiddenGroups.remove(key) }
+        defaults.set(hiddenGroups.sorted(), forKey: Self.hiddenGroupsKey)
+    }
+
+    func visible(_ items: [SidebarItem], group: String) -> [SidebarItem] {
+        arranged(items, group: group).filter { !hidden.contains($0.id) }
+    }
+
+    var hasHidden: Bool { !hidden.isEmpty || !hiddenGroups.isEmpty }
+
+    func showAll() {
+        hidden = []
+        hiddenGroups = []
+        defaults.removeObject(forKey: Self.hiddenKey)
+        defaults.removeObject(forKey: Self.hiddenGroupsKey)
     }
 
     // MARK: Names
@@ -80,7 +116,11 @@ final class SidebarLayout {
     }
 
     func move(in group: String, visible: [SidebarItem], from source: IndexSet, to destination: Int) {
-        var ids = visible.map(\.id)
+        move(in: group, ids: visible.map(\.id), from: source, to: destination)
+    }
+
+    func move(in group: String, ids: [String], from source: IndexSet, to destination: Int) {
+        var ids = ids
         ids.move(fromOffsets: source, toOffset: destination)
         save(ids, group: group)
     }
@@ -146,12 +186,13 @@ final class SidebarLayout {
         defaults.set(groupOrder, forKey: Self.groupsKey)
     }
 
-    var isCustomised: Bool { !order.isEmpty || !names.isEmpty || !groupOrder.isEmpty }
+    var isCustomised: Bool { !order.isEmpty || !names.isEmpty || !groupOrder.isEmpty || hasHidden }
 
     func resetAll() {
         order = [:]
         names = [:]
         groupOrder = []
+        showAll()
         defaults.removeObject(forKey: Self.groupsKey)
         defaults.removeObject(forKey: Self.orderKey)
         defaults.removeObject(forKey: Self.namesKey)

@@ -137,4 +137,29 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(JiraBoardFilter.load("c1", me: "Rafael Azatyan", defaults: defaults), [])
         XCTAssertEqual(JiraBoardFilter.load("c2", me: nil, defaults: defaults), [])
     }
+
+    func testHiddenRowsAndSectionsPersistAndReset() {
+        let layout = SidebarLayout(defaults: defaults)
+        layout.setHidden("stacks", true)
+        layout.setGroupHidden("issues", true)
+        XCTAssertEqual(layout.visible(items(), group: "code").map(\.id), ["repos", "projects"])
+        XCTAssertEqual(layout.arranged(items(), group: "code").count, 3)
+        let reloaded = SidebarLayout(defaults: defaults)
+        XCTAssertTrue(reloaded.isHidden("stacks"))
+        XCTAssertTrue(reloaded.isGroupHidden("issues"))
+        XCTAssertTrue(reloaded.isCustomised)
+        reloaded.resetAll()
+        XCTAssertFalse(reloaded.hasHidden)
+        XCTAssertEqual(SidebarLayout(defaults: defaults).visible(items(), group: "code").count, 3)
+    }
+
+    func testMovingVisibleRowsKeepsHiddenOnes() {
+        let layout = SidebarLayout(defaults: defaults)
+        layout.move(in: "code", ids: ["repos", "projects", "stacks"], from: IndexSet(integer: 2), to: 0)
+        layout.setHidden("repos", true)
+        let visible = layout.visible(items(), group: "code")
+        layout.move(in: "code", visible: visible, from: IndexSet(integer: 1), to: 0)
+        layout.setHidden("repos", false)
+        XCTAssertEqual(layout.arranged(items(), group: "code").map(\.id), ["projects", "stacks", "repos"])
+    }
 }
