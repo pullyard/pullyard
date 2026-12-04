@@ -78,9 +78,10 @@ struct AgentTodoPanel: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .pyGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), fallback: MobileTheme.card)
+        .background(MobileTheme.readingRaised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(MobileTheme.line))
-        .padding(.horizontal, 12).padding(.top, 6)
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+        .background(MobileTheme.readingCanvas)
     }
 }
 
@@ -119,7 +120,6 @@ struct AgentSearchBar: View {
         }
         .font(.system(size: 14, weight: .semibold))
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(.bar)
         .onAppear { focused = true }
     }
 }

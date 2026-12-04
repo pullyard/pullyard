@@ -1050,6 +1050,8 @@ struct AgentChatView: View {
     @State private var searchIndex = 0
     @State private var mentions: [AgentFileSuggestion] = []
     @State private var mentionTask: Task<Void, Never>?
+    @State private var lastHeight: CGFloat = 0
+    @AppStorage("agent.readingSize") private var readingSize = 1
     @State private var showCamera = false
     @StateObject private var dictation = SpeechDictation()
     @State private var dictationBase = ""
@@ -1092,8 +1094,14 @@ struct AgentChatView: View {
                         let all = chat.older + chat.items
                         let marks = AgentTimeSeparator.marks(all)
                         let current = currentMatch
+                        let lastID = all.last?.id
                         ForEach(all) { item in
                             itemView(item, in: chat, mark: marks[item.id], highlighted: current == item.id)
+                                .background {
+                                    if item.id == lastID {
+                                        Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lastHeight = $0 }
+                                    }
+                                }
                         }
                         ForEach(chat.state.pending) { permission in
                             permissionView(permission)
@@ -1150,6 +1158,10 @@ struct AgentChatView: View {
                     if !atBottom { unseen = true }
                     return
                 }
+                if settled, delta == 0, Date() >= followUntil, chat?.items.last?.kind == "text", viewportHeight > 0, lastHeight > viewportHeight * 0.6 {
+                    unseen = true
+                    return
+                }
                 if !settled || atBottom || Date() < followUntil {
                     scrollToEnd(proxy, animated: settled && delta > 0 && delta <= 3)
                 } else {
@@ -1163,6 +1175,7 @@ struct AgentChatView: View {
                 scrollToEnd(proxy, animated: false)
             }
         }
+        .environment(\.markdownStyle, .reading(readingSize))
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .safeAreaInset(edge: .top, spacing: 0) { topPanel }
         .overlay { AgentDropOverlay(active: dropTargeted) }
@@ -1341,6 +1354,7 @@ struct AgentChatView: View {
                     searchQuery = ""
                 }
             }
+            .background(MobileTheme.readingCanvas)
             .transition(.move(edge: .top).combined(with: .opacity))
             .onChange(of: searchQuery) { _, _ in
                 searchIndex = max(matches.count - 1, 0)
@@ -1423,6 +1437,15 @@ struct AgentChatView: View {
     }
 
     @ViewBuilder private var sessionMenuItems: some View {
+        Picker(selection: $readingSize) {
+            Text("Small").tag(0)
+            Text("Medium").tag(1)
+            Text("Large").tag(2)
+        } label: {
+            Label("Text size", systemImage: "textformat.size")
+        }
+        .pickerStyle(.menu)
+        Divider()
         Button { shareConversation() } label: { Label("Share conversation…", systemImage: "square.and.arrow.up") }
             .disabled(chat?.items.isEmpty ?? true)
         Button { forkSession() } label: { Label("Fork session", systemImage: "arrow.triangle.branch") }
@@ -1715,9 +1738,19 @@ struct AgentChatView: View {
             .animation(.spring(response: 0.32, dampingFraction: 0.72), value: showSend)
             .animation(.spring(response: 0.32, dampingFraction: 0.72), value: dictation.isRecording)
         }
-        .pyGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), fallback: MobileTheme.card)
+        .background(MobileTheme.readingRaised, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(focused ? MobileTheme.accent.opacity(0.35) : MobileTheme.line))
         .padding(.horizontal, 12).padding(.vertical, 8)
+        .background {
+            MobileTheme.readingCanvas
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [MobileTheme.readingCanvas.opacity(0), MobileTheme.readingCanvas], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 18)
+                        .offset(y: -18)
+                        .allowsHitTesting(false)
+                }
+        }
         .animation(.snappy, value: attachments.count)
         .animation(.snappy, value: slashQuery == nil)
         .animation(.easeOut(duration: 0.15), value: focused)
@@ -1931,37 +1964,21 @@ private struct ScrollInteraction: ViewModifier {
 private struct JumpToLatestButton: View {
     let unseen: Bool
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                if unseen && !reduceMotion {
-                    PhaseAnimator([false, true]) { expanded in
-                        Circle()
-                            .stroke(MobileTheme.accent.opacity(expanded ? 0 : 0.6), lineWidth: 2)
-                            .frame(width: 42, height: 42)
-                            .scaleEffect(expanded ? 1.5 : 1)
-                    } animation: { expanded in
-                        expanded ? .easeOut(duration: 1.2) : .linear(duration: 0.01)
-                    }
-                }
-                Image(systemName: "arrow.down")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(unseen ? Color.white : MobileTheme.ink)
-                    .phaseAnimator(reduceMotion ? [CGFloat(0)] : [0, 3, 0]) { content, offset in
-                        content.offset(y: offset)
-                    } animation: { _ in .easeInOut(duration: 0.7) }
-                    .frame(width: 42, height: 42)
-                    .contentShape(Circle())
-                    .pyGlass(in: Circle(), tint: unseen ? MobileTheme.accentFill : nil, interactive: true, fallback: unseen ? MobileTheme.accentFill : MobileTheme.card)
-                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-            }
-            .frame(width: 64, height: 64)
-            .contentShape(Circle())
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(unseen ? Color.white : MobileTheme.ink)
+                .frame(width: 42, height: 42)
+                .background(unseen ? MobileTheme.accentFill : MobileTheme.readingRaised, in: Circle())
+                .overlay(Circle().stroke(MobileTheme.line))
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                .frame(width: 64, height: 64)
+                .contentShape(Circle())
         }
         .buttonStyle(.pyPlain)
-        .accessibilityLabel("Scroll to the latest message")
+        .accessibilityLabel(unseen ? "New messages below" : "Scroll to the latest message")
     }
 }
 
@@ -1977,6 +1994,7 @@ private struct AgentItemView: View {
     var onDetail: (() -> Void)? = nil
     var onQueue: ((Bool) -> Void)? = nil
     @State private var expanded = false
+    @Environment(\.markdownStyle) private var style
 
     static let editTools: Set<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"]
 
@@ -2000,7 +2018,7 @@ private struct AgentItemView: View {
                         }
                     }
                     if !item.text.isEmpty {
-                        Text(item.text).mobileFont(size: 15).foregroundStyle(.white)
+                        Text(item.text).mobileFont(size: style.body).lineSpacing(style.lineSpacing * 0.6).foregroundStyle(.white)
                             .padding(.horizontal, 14).padding(.vertical, 10)
                             .background(MobileTheme.accentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .modifier(Flight(id: item.id, namespace: flight))

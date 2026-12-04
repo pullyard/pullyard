@@ -93,6 +93,8 @@ enum MobileTheme {
     static let canvas = token(0xEEEAE1, 0x0A1020, system: .systemGroupedBackground)
     static let readingCanvas = token(0xEBE9E4, 0x1D2026, system: .secondarySystemBackground)
     static let readingSurface = token(0xE0DDD6, 0x272B32, system: .tertiarySystemFill)
+    static let readingRaised = token(0xF6F5F2, 0x292D34, system: .secondarySystemBackground)
+    static let readingInk = token(0x2A303A, 0xD5D9DF, system: .label)
     static let card = token(0xFFFFFF, 0x152038, system: .secondarySystemGroupedBackground)
     static let panel = token(0xFAF8F4, 0x101A2E, system: .secondarySystemGroupedBackground)
     static let sunken = token(0xF2EEE6, 0x070D19, system: .tertiarySystemFill)
@@ -160,6 +162,22 @@ struct BrandBackdrop: View {
         }
         .ignoresSafeArea()
     }
+}
+
+struct MarkdownStyle {
+    var body: CGFloat = 15
+    var lineSpacing: CGFloat = 3
+    var blockSpacing: CGFloat = 10
+    var ink: Color = MobileTheme.ink
+
+    static func reading(_ size: Int) -> MarkdownStyle {
+        let body: CGFloat = size <= 0 ? 15 : size == 1 ? 16 : 18
+        return MarkdownStyle(body: body, lineSpacing: (body * 0.34).rounded(), blockSpacing: (body * 0.9).rounded(), ink: MobileTheme.readingInk)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var markdownStyle = MarkdownStyle()
 }
 
 struct ReadingBackdrop: View {

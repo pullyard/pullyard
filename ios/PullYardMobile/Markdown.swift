@@ -212,11 +212,12 @@ struct MarkdownView: View {
     let markdown: String
     var collapsible = false
     @State private var expanded = false
+    @Environment(\.markdownStyle) private var style
 
     var body: some View {
         let blocks = MarkdownParser.blocks(markdown)
         let long = collapsible && markdown.count > 900 && blocks.count > 4
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: style.blockSpacing) {
             ForEach(Array((long && !expanded ? Array(blocks.prefix(4)) : blocks).enumerated()), id: \.offset) { _, block in
                 MarkdownBlockView(block: block)
             }
@@ -232,17 +233,18 @@ struct MarkdownView: View {
 
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
+    @Environment(\.markdownStyle) private var style
 
     var body: some View {
         switch block {
         case let .heading(level, text):
             Text(MarkdownParser.inline(text))
-                .mobileFont(size: level == 1 ? 21 : level == 2 ? 18 : 16, weight: .semibold)
-                .foregroundStyle(MobileTheme.ink)
+                .mobileFont(size: (level == 1 ? 21 : level == 2 ? 18 : 16) + style.body - 15, weight: .semibold)
+                .foregroundStyle(style.ink)
                 .padding(.top, 4)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
-            Text(MarkdownParser.inline(text)).mobileFont(size: 15).lineSpacing(3).foregroundStyle(MobileTheme.ink).textSelection(.enabled)
+            Text(MarkdownParser.inline(text)).mobileFont(size: style.body).lineSpacing(style.lineSpacing).foregroundStyle(style.ink).textSelection(.enabled)
         case let .bullet(items):
             listView(items) { _, item in item.task == nil ? "•" : nil }
         case let .ordered(items, start):
@@ -250,7 +252,7 @@ private struct MarkdownBlockView: View {
         case let .quote(text):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2).fill(MobileTheme.lineStrong).frame(width: 3)
-                Text(MarkdownParser.inline(text)).mobileFont(size: 15).foregroundStyle(MobileTheme.muted).textSelection(.enabled)
+                Text(MarkdownParser.inline(text)).mobileFont(size: style.body).lineSpacing(style.lineSpacing).foregroundStyle(MobileTheme.muted).textSelection(.enabled)
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, text):
@@ -272,7 +274,7 @@ private struct MarkdownBlockView: View {
                     ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(MarkdownParser.inline(cell)).mobileFont(size: 14, weight: rowIndex == 0 ? .semibold : .regular).foregroundStyle(MobileTheme.ink)
+                                Text(MarkdownParser.inline(cell)).mobileFont(size: style.body - 1, weight: rowIndex == 0 ? .semibold : .regular).foregroundStyle(style.ink)
                             }
                         }
                         if rowIndex == 0 { Divider() }
@@ -299,7 +301,7 @@ private struct MarkdownBlockView: View {
                     ForEach(Array(body.enumerated()), id: \.offset) { _, block in MarkdownBlockView(block: block) }
                 }.padding(.top, 8)
             } label: {
-                Text(MarkdownParser.inline(summary)).mobileFont(size: 15, weight: .semibold).foregroundStyle(MobileTheme.ink)
+                Text(MarkdownParser.inline(summary)).mobileFont(size: style.body, weight: .semibold).foregroundStyle(style.ink)
             }
             .tint(MobileTheme.accent)
         case .rule:
@@ -308,7 +310,7 @@ private struct MarkdownBlockView: View {
     }
 
     private func listView(_ items: [MarkdownBlock.ListItem], marker: @escaping (Int, MarkdownBlock.ListItem) -> String?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: style.lineSpacing + 4) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let task = item.task {
@@ -318,9 +320,9 @@ private struct MarkdownBlockView: View {
                     } else if let symbol = marker(index, item) {
                         Text(symbol).foregroundStyle(MobileTheme.muted).monospacedDigit()
                     }
-                    Text(MarkdownParser.inline(item.text)).foregroundStyle(item.task == true ? MobileTheme.muted : MobileTheme.ink).textSelection(.enabled)
+                    Text(MarkdownParser.inline(item.text)).lineSpacing(style.lineSpacing).foregroundStyle(item.task == true ? MobileTheme.muted : style.ink).textSelection(.enabled)
                 }
-                .mobileFont(size: 15)
+                .mobileFont(size: style.body)
                 .padding(.leading, CGFloat(item.depth) * 16)
             }
         }
@@ -331,6 +333,7 @@ struct CodeBlockView: View {
     let language: String?
     let code: String
     @State private var copied = false
+    @Environment(\.markdownStyle) private var style
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -349,7 +352,7 @@ struct CodeBlockView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider().overlay(MobileTheme.line)
             ScrollView(.horizontal, showsIndicators: false) { Group {
-                Text(CodeHighlighter.highlight(code, language: language)).mobileFont(size: 13, design: .monospaced).foregroundStyle(MobileTheme.ink).textSelection(.enabled).padding(12)
+                Text(CodeHighlighter.highlight(code, language: language)).mobileFont(size: style.body - 2, design: .monospaced).lineSpacing(2).foregroundStyle(style.ink).textSelection(.enabled).padding(12)
             }.background(HorizontalOnly()) }
         }
         .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: PYRadius.small))
