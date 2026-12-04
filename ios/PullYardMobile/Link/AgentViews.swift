@@ -1081,16 +1081,15 @@ struct AgentChatView: View {
                         AgentChatPlaceholder(received: chat.received, running: chat.state.running, connected: link.isConnected)
                     }
                     if let chat {
-                        ForEach(chat.items) { item in
-                            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), onEdit: editAction(item, in: chat), onDiff: item.kind == "tool" ? { diffItem = item } : nil, onDetail: item.kind == "tool" ? { toolItem = item } : nil)
-                                .id(item.id)
-                                .transition(.asymmetric(insertion: item.kind == "user" ? (item.id.hasPrefix("local-") ? .identity : .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity)) : .opacity.combined(with: .offset(y: 16)), removal: .opacity))
+                        if chat.hasOlder {
+                            olderRow(chat, proxy: proxy).id("older")
+                        }
+                        ForEach(chat.older + chat.items) { item in
+                            itemView(item, in: chat)
                         }
                         ForEach(chat.state.pending) { permission in
-                            PermissionCard(permission: permission) { allow, always in
-                                link.respond(permission, allow: allow, always: always, in: session)
-                            }
-                            .id("perm-\(permission.id)")
+                            permissionView(permission)
+                                .id("perm-\(permission.id)")
                         }
                         if chat.state.busy {
                             AgentWorkingCapsule(status: chat.state.status, since: busySince)
@@ -1211,6 +1210,7 @@ struct AgentChatView: View {
                 .disabled(!link.isConnected)
             }
         }
+        .onChange(of: draft) { _, text in saveDraft(text) }
         .onChange(of: dictation.isRecording) { _, recording in
             if recording { dictationBase = draft.trimmingCharacters(in: .whitespaces) }
         }
@@ -1243,7 +1243,94 @@ struct AgentChatView: View {
         .onDisappear(perform: leave)
     }
 
-    private func enter() { link.viewing = session }
+    private func enter() {
+        link.viewing = session
+        if draft.isEmpty, let saved = UserDefaults.standard.string(forKey: draftKey) { draft = saved }
+    }
+
+    private var draftKey: String { "agent.draft.\(session)" }
+
+    private func saveDraft(_ text: String) {
+        guard editingItem == nil else { return }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            UserDefaults.standard.removeObject(forKey: draftKey)
+        } else {
+            UserDefaults.standard.set(text, forKey: draftKey)
+        }
+    }
+
+    private func loadOlder(_ proxy: ScrollViewProxy) {
+        guard let chat, chat.hasOlder, !chat.loadingOlder else { return }
+        let anchor = (chat.older.first ?? chat.items.first)?.id
+        Task {
+            await link.loadOlder(session)
+            guard let anchor else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { proxy.scrollTo(anchor, anchor: .top) }
+        }
+    }
+
+    private func itemView(_ item: PYLinkItem, in chat: AgentChat) -> some View {
+        let isTool = item.kind == "tool"
+        let insertion: AnyTransition
+        if item.kind == "user" {
+            insertion = item.id.hasPrefix("local-") ? .identity : .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity)
+        } else {
+            insertion = .opacity.combined(with: .offset(y: 16))
+        }
+        let diff: (() -> Void)? = isTool ? { diffItem = item } : nil
+        let detail: (() -> Void)? = isTool ? { toolItem = item } : nil
+        return AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail)
+            .id(item.id)
+            .transition(.asymmetric(insertion: insertion, removal: .opacity))
+    }
+
+    @ViewBuilder private func permissionView(_ permission: PYLinkPermission) -> some View {
+        if let questions = permission.questions, !questions.isEmpty {
+            AgentQuestionCard(permission: permission, questions: questions) { answers in
+                link.respond(permission, allow: true, answers: answers, in: session)
+            } skip: {
+                link.respond(permission, allow: false, in: session)
+            }
+        } else if permission.tool == "ExitPlanMode" {
+            AgentPlanCard(permission: permission) { mode in
+                link.respond(permission, allow: true, mode: mode, in: session)
+            } revise: { text in
+                revisePlan(permission, text: text)
+            }
+        } else {
+            PermissionCard(permission: permission) { allow, always in
+                link.respond(permission, allow: allow, always: always, in: session)
+            }
+        }
+    }
+
+    @ViewBuilder private func olderRow(_ chat: AgentChat, proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 8) {
+            Spacer()
+            if chat.loadingOlder {
+                ProgressView().controlSize(.small)
+                Text("Loading earlier messages…").mobileFont(size: 13).foregroundStyle(MobileTheme.muted)
+            } else {
+                Button { loadOlder(proxy) } label: {
+                    Label("Show earlier messages", systemImage: "arrow.up.circle").mobileFont(size: 13, weight: .semibold).foregroundStyle(MobileTheme.accent)
+                }
+                .buttonStyle(.pyPlain)
+            }
+            Spacer()
+        }
+        .frame(minHeight: 36)
+        .onGeometryChange(for: Bool.self) { $0.frame(in: .named("agentChat")).maxY > 0 } action: { visible in
+            if visible, settled, !atBottom { loadOlder(proxy) }
+        }
+    }
+
+    private func revisePlan(_ permission: PYLinkPermission, text: String) {
+        Task {
+            do { try await link.reply(text, to: session, requestID: permission.id) } catch { feedback.error(error, key: "agent-plan") }
+        }
+    }
 
     private func leave() {
         if link.viewing == session { link.viewing = nil }
@@ -1375,7 +1462,7 @@ struct AgentChatView: View {
     }
 
     private var canSend: Bool {
-        link.isConnected && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingItem == nil && !attachments.isEmpty))
+        link.mac != nil && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingItem == nil && !attachments.isEmpty))
     }
 
     private var slashQuery: String? {
@@ -1482,8 +1569,6 @@ struct AgentChatView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.pyPlain)
-                    .disabled(!link.isConnected)
-                    .opacity(link.isConnected ? 1 : 0.5)
                     .accessibilityLabel("Send")
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
@@ -1747,6 +1832,8 @@ private struct AgentItemView: View {
     let session: String
     var flight: Namespace.ID? = nil
     var pending = false
+    var waiting = false
+    var discard: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
     var onDiff: (() -> Void)? = nil
     var onDetail: (() -> Void)? = nil
@@ -1787,7 +1874,19 @@ private struct AgentItemView: View {
                                 ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
                             }
                     }
-                    if pending {
+                    if waiting {
+                        HStack(spacing: 6) {
+                            Image(systemName: "icloud.slash").font(.system(size: 10, weight: .semibold))
+                            Text("Sends when your Mac is back").mobileFont(size: 11)
+                            if let discard {
+                                Button(action: discard) { Text("Cancel").mobileFont(size: 11, weight: .semibold) }
+                                    .buttonStyle(.pyPlain)
+                                    .foregroundStyle(MobileTheme.accent)
+                            }
+                        }
+                        .foregroundStyle(MobileTheme.muted)
+                        .transition(.opacity)
+                    } else if pending {
                         Image(systemName: "clock").font(.system(size: 10, weight: .semibold)).foregroundStyle(MobileTheme.muted)
                             .transition(.opacity)
                     }

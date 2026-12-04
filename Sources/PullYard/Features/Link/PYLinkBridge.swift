@@ -76,6 +76,8 @@ struct PYLinkBridge {
                 client.sentState[session] = nil
             }
             pushUpdates(to: client, only: session)
+        case "older":
+            sendOlder(message, client: client)
         case "unsubscribe":
             if let session = message.session { client.subscriptions.remove(session) }
         case "send":
@@ -105,7 +107,17 @@ struct PYLinkBridge {
             chat.send(prompt, images: images)
         case "permission":
             guard let chat = tab(message.session)?.chat, let request = chat.pendingPermissions.first(where: { $0.id == message.requestID }) else { return }
-            chat.respond(request, allow: message.allow ?? false, always: message.always == true ? request.suggestions.first : nil)
+            let allow = message.allow ?? false
+            if allow, let answers = message.answers, request.toolName == "AskUserQuestion" {
+                var input = request.input
+                input["answers"] = answers
+                chat.respond(request, allow: true, updatedInput: input)
+            } else {
+                chat.respond(request, allow: allow, always: message.always == true ? request.suggestions.first : nil)
+            }
+            if allow, request.toolName == "ExitPlanMode", let mode = message.mode, ClaudeMode(rawValue: mode) != nil {
+                chat.setPermissionMode(mode)
+            }
         case "stop":
             tab(message.session)?.chat?.interrupt()
         case "close":
@@ -540,7 +552,8 @@ struct PYLinkBridge {
             }
             if chat.items.isEmpty && (chat.historyLoading || tab.pendingHistory != nil) { continue }
             let previous = client.sentItems[session] ?? [:]
-            let items = Self.items(chat.items.suffix(previous.isEmpty ? 40 : 200))
+            let window = chat.items.suffix(previous.isEmpty ? 40 : 200)
+            let items = Self.items(window)
             let order = items.map(\.id)
             let changed = items.filter { previous[$0.id] != $0 }
             let state = PYLinkSessionState(running: chat.running, busy: chat.busy, status: chat.status, error: chat.lastError, pending: chat.pendingPermissions.filter { !$0.resolved }.map(Self.permission), config: Self.config(chat))
@@ -550,7 +563,10 @@ struct PYLinkBridge {
             var update = PYLinkMessage(type: previous.isEmpty ? "snapshot" : "update")
             update.session = session
             update.items = changed
-            if orderChanged { update.order = order }
+            if orderChanged {
+                update.order = order
+                update.more = window.startIndex > chat.items.startIndex
+            }
             if stateChanged { update.state = state }
             update.text = tab.title
             client.channel.send(json: update)
@@ -625,7 +641,39 @@ struct PYLinkBridge {
 
     private static func permission(_ request: PermissionRequest) -> PYLinkPermission {
         let detail = (request.input["command"] as? String) ?? (request.input["file_path"] as? String) ?? request.blockedPath
-        return PYLinkPermission(id: request.id, tool: request.toolName, summary: request.description ?? "\(request.toolName) wants to run", detail: detail.map { String($0.prefix(400)) })
+        var result = PYLinkPermission(id: request.id, tool: request.toolName, summary: request.description ?? "\(request.toolName) wants to run", detail: detail.map { String($0.prefix(400)) })
+        switch request.toolName {
+        case "ExitPlanMode":
+            result.plan = (request.input["plan"] as? String).map { String($0.prefix(60_000)) }
+        case "AskUserQuestion":
+            result.questions = (request.input["questions"] as? [[String: Any]] ?? []).map { question in
+                PYLinkQuestion(
+                    question: question["question"] as? String ?? "",
+                    header: question["header"] as? String,
+                    multi: question["multiSelect"] as? Bool ?? false,
+                    options: (question["options"] as? [[String: Any]] ?? []).map { PYLinkOption(label: $0["label"] as? String ?? "", detail: $0["description"] as? String) }
+                )
+            }
+        default:
+            break
+        }
+        return result
+    }
+
+    private func sendOlder(_ message: PYLinkMessage, client: PYLinkClient) {
+        var reply = PYLinkMessage(type: "older")
+        reply.id = message.id
+        guard let chat = tab(message.session)?.chat, let before = message.replacesItem,
+              let end = chat.items.firstIndex(where: { $0.id == before }) else {
+            reply.items = []
+            reply.more = false
+            client.channel.send(json: reply)
+            return
+        }
+        let start = max(chat.items.startIndex, end - 60)
+        reply.items = Self.items(chat.items[start..<end])
+        reply.more = start > chat.items.startIndex
+        client.channel.send(json: reply)
     }
 
     static let attachedMarker = "Files attached from the iPhone:\n"

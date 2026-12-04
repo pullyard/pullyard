@@ -23,6 +23,9 @@ struct AgentChat: Identifiable, Equatable {
     var state = PYLinkSessionState(running: false, busy: false, status: nil, error: nil, pending: [])
     var aliases: [String: String] = [:]
     var received = false
+    var older: [PYLinkItem] = []
+    var hasOlder = false
+    var loadingOlder = false
 
     func remoteID(_ displayID: String) -> String {
         aliases.first { $0.value == displayID }?.key ?? displayID
@@ -68,6 +71,8 @@ final class LinkClient: ObservableObject {
     private let queue = DispatchQueue(label: "pullyard.link.client")
     private var waiting: [String: CheckedContinuation<PYLinkMessage, Error>] = [:]
     private var subscriptions: Set<String> = []
+    private var outbox: [PYLinkMessage] = []
+    @Published private(set) var queued: Set<String> = []
     private var connectTask: Task<Void, Error>?
     private var irohEndpoint: Endpoint?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -357,10 +362,17 @@ final class LinkClient: ObservableObject {
         message.session = session
         message.text = text
         if !attachments.isEmpty { message.attachments = attachments.map(\.payload) }
-        channel?.send(json: message)
+        let id = localID ?? "local-\(UUID().uuidString)"
+        if let channel, isConnected {
+            channel.send(json: message)
+        } else {
+            message.id = id
+            outbox.append(message)
+            queued.insert(id)
+            connectIfNeeded()
+        }
         AgentActivities.track(session)
         do {
-            let id = localID ?? "local-\(UUID().uuidString)"
             if !attachments.isEmpty { AgentMediaStore.shared.remember(attachments, for: id) }
             chats[session]?.items.append(PYLinkItem(id: id, kind: "user", text: text, files: attachments.isEmpty ? nil : attachments.map { $0.isImage ? "image" : $0.name }))
         }
@@ -379,12 +391,14 @@ final class LinkClient: ObservableObject {
         AgentActivities.answered(session)
     }
 
-    func respond(_ permission: PYLinkPermission, allow: Bool, always: Bool = false, in session: String) {
+    func respond(_ permission: PYLinkPermission, allow: Bool, always: Bool = false, answers: [String: String]? = nil, mode: String? = nil, in session: String) {
         var message = PYLinkMessage(type: "permission")
         message.session = session
         message.requestID = permission.id
         message.allow = allow
         message.always = always
+        message.answers = answers
+        message.mode = mode
         channel?.send(json: message)
         chats[session]?.state.pending.removeAll { $0.id == permission.id }
     }
@@ -442,6 +456,44 @@ final class LinkClient: ObservableObject {
         if let error = reply.error { throw LinkError.remote(error) }
         guard let diff = reply.diff else { throw LinkError.remote("Update PullYard on your Mac to see changes.") }
         return diff
+    }
+
+    func discardQueued(_ itemID: String, in session: String) {
+        outbox.removeAll { $0.id == itemID }
+        queued.remove(itemID)
+        chats[session]?.items.removeAll { $0.id == itemID }
+    }
+
+    private func flushOutbox() {
+        guard let channel, !outbox.isEmpty else { return }
+        let pending = outbox
+        outbox = []
+        for var message in pending {
+            if let id = message.id { queued.remove(id) }
+            message.id = nil
+            channel.send(json: message)
+        }
+    }
+
+    func loadOlder(_ session: String) async {
+        guard var chat = chats[session], chat.hasOlder, !chat.loadingOlder, isConnected else { return }
+        guard let first = chat.older.first ?? chat.items.first(where: { !$0.id.hasPrefix("local-") || chat.aliases.values.contains($0.id) }) else { return }
+        chat.loadingOlder = true
+        chats[session] = chat
+        var message = PYLinkMessage(type: "older")
+        message.session = session
+        message.replacesItem = chat.remoteID(first.id)
+        let reply = try? await request(message, timeout: 20)
+        guard var current = chats[session] else { return }
+        current.loadingOlder = false
+        if let reply, reply.type == "older" {
+            let known = Set(current.older.map(\.id) + current.items.map(\.id))
+            current.older = (reply.items ?? []).filter { !known.contains($0.id) } + current.older
+            current.hasOlder = reply.more ?? false
+        } else if reply != nil {
+            current.hasOlder = false
+        }
+        chats[session] = current
     }
 
     func configure(_ session: String, model: String? = nil, effort: String? = nil, mode: String? = nil) {
@@ -528,6 +580,7 @@ final class LinkClient: ObservableObject {
                 if case .internet = route { viaInternet = true } else { viaInternet = false }
                 status = .connected(mac.name)
                 for session in subscriptions { subscribe(session) }
+                flushOutbox()
                 if let reply = try? await request(PYLinkMessage(type: "list")) { sessions = reply.sessions ?? sessions }
                 Task { await loadOptions() }
                 return
@@ -740,6 +793,17 @@ final class LinkClient: ObservableObject {
             }
             let composed: [PYLinkItem]
             if let order = message.order {
+                let kept = Set(order)
+                let remoteBefore = existing
+                let hadOlder = !chat.older.isEmpty
+                if let firstKept = remoteBefore.firstIndex(where: { kept.contains($0) }) {
+                    let dropped = remoteBefore[..<firstKept].compactMap { id in byID[id].map { item in aliases[id].map { item.with(id: $0) } ?? item } }
+                    let known = Set(chat.older.map(\.id))
+                    chat.older += dropped.filter { !known.contains($0.id) }
+                } else if !remoteBefore.isEmpty {
+                    chat.older = []
+                }
+                if let more = message.more, !hadOlder { chat.hasOlder = more }
                 composed = order.compactMap { byID[$0] }
                 aliases = aliases.filter { order.contains($0.key) }
             } else {

@@ -35,6 +35,7 @@
 		506C6041378E535399DE85EA /* IssueDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3087B4E6E836EBC234BDFAF7 /* IssueDetailView.swift */; };
 		54D529617C831F4F08F6FD2E /* DeviceFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBD4F0DC8CF7BE8F81827D8C /* DeviceFlow.swift */; };
 		553B9AF410D2BEF9AAD62485 /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120660E6D50C51E2C99B570E /* Glass.swift */; };
+		55C32068C04E1E0C93029661 /* AgentChatCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3900DA87205AA8E39A43B224 /* AgentChatCards.swift */; };
 		568B3FF6AD57088C3560CEA7 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30670A8D6390E4CF24450643 /* SettingsView.swift */; };
 		5CC63BF72B08F7B2DCDDC958 /* LogoMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960D80A6217273D4ADFA762B /* LogoMark.swift */; };
 		66E80E361C1071B37392E39B /* AgentNotifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A58C0657F1A392CAF31841A /* AgentNotifierTests.swift */; };
@@ -154,6 +155,7 @@
 		30670A8D6390E4CF24450643 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3087B4E6E836EBC234BDFAF7 /* IssueDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssueDetailView.swift; sourceTree = "<group>"; };
 		329755E97598A0FD544404C4 /* AgentChatControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatControls.swift; sourceTree = "<group>"; };
+		3900DA87205AA8E39A43B224 /* AgentChatCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatCards.swift; sourceTree = "<group>"; };
 		39385B92FCC46C6EA680341E /* AgentActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentActivities.swift; sourceTree = "<group>"; };
 		3CF0EA1A483B65C3A656E233 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		4127AF0EAFF3D7141F27CD40 /* JiraStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JiraStore.swift; sourceTree = "<group>"; };
@@ -275,6 +277,7 @@
 			children = (
 				39385B92FCC46C6EA680341E /* AgentActivities.swift */,
 				674809AA8E4123FA4CFAF63B /* AgentAttachments.swift */,
+				3900DA87205AA8E39A43B224 /* AgentChatCards.swift */,
 				329755E97598A0FD544404C4 /* AgentChatControls.swift */,
 				9FB61A105BB03E558C69DE47 /* AgentChatMedia.swift */,
 				DB4C92BC2581DAE0A5BD419C /* AgentDiff.swift */,
@@ -538,6 +541,7 @@
 				499F195ABE538B364E01A5E0 /* AgentActivities.swift in Sources */,
 				2D62B9013668D115E229ED24 /* AgentActivity.swift in Sources */,
 				FF7A2D02F762BA8BCC2827C6 /* AgentAttachments.swift in Sources */,
+				55C32068C04E1E0C93029661 /* AgentChatCards.swift in Sources */,
 				889F724FAD97F683CA6A89C0 /* AgentChatControls.swift in Sources */,
 				81566D463AF6194CA768109A /* AgentChatMedia.swift in Sources */,
 				042EA54DFC173892B0F74399 /* AgentDiff.swift in Sources */,

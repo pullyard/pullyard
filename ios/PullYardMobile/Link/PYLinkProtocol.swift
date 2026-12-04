@@ -71,6 +71,20 @@ struct PYLinkPermission: Codable, Equatable, Identifiable {
     let tool: String
     let summary: String
     var detail: String?
+    var plan: String?
+    var questions: [PYLinkQuestion]?
+}
+
+struct PYLinkQuestion: Codable, Equatable, Hashable {
+    var question: String
+    var header: String?
+    var multi: Bool
+    var options: [PYLinkOption]
+}
+
+struct PYLinkOption: Codable, Equatable, Hashable {
+    var label: String
+    var detail: String?
 }
 
 struct PYLinkItem: Codable, Equatable, Identifiable {
@@ -250,6 +264,8 @@ struct PYLinkMessage: Codable {
     var model: String?
     var effort: String?
     var mode: String?
+    var answers: [String: String]?
+    var more: Bool?
 
     init(type: String) { self.type = type }
 }

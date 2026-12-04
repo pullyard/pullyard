@@ -7316,6 +7316,146 @@
           }
         }
       }
+    },
+    "Loading earlier messages…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загружаю более ранние сообщения…"
+          }
+        }
+      }
+    },
+    "Show earlier messages" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать более ранние сообщения"
+          }
+        }
+      }
+    },
+    "Sends when your Mac is back" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправится, когда Mac снова будет на связи"
+          }
+        }
+      }
+    },
+    "The agent has questions" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У агента есть вопросы"
+          }
+        }
+      }
+    },
+    "The agent has a question" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У агента есть вопрос"
+          }
+        }
+      }
+    },
+    "Send answer" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправить ответ"
+          }
+        }
+      }
+    },
+    "Pick any" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Можно выбрать несколько"
+          }
+        }
+      }
+    },
+    "Other answer…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другой ответ…"
+          }
+        }
+      }
+    },
+    "The agent has a plan" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У агента есть план"
+          }
+        }
+      }
+    },
+    "Start implementing?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Начать реализацию?"
+          }
+        }
+      }
+    },
+    "Yes, auto-accept edits" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Да, принимать правки автоматически"
+          }
+        }
+      }
+    },
+    "Yes, ask before edits" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Да, спрашивать перед правками"
+          }
+        }
+      }
+    },
+    "What to change in the plan…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что изменить в плане…"
+          }
+        }
+      }
+    },
+    "Ask for changes" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попросить изменения"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"
