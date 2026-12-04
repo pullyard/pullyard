@@ -224,3 +224,139 @@ enum AgentDuration {
         return "\(minutes)m \(Int(seconds) % 60)s"
     }
 }
+
+struct AgentTextSelection: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+struct AgentSelectTextSheet: View {
+    let selection: AgentTextSelection
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.markdownStyle) private var style
+    @State private var picked = ""
+    @State private var copied = false
+
+    private var current: String { picked.isEmpty ? selection.text : picked }
+
+    var body: some View {
+        NavigationStack {
+            AgentSelectableText(markdown: selection.text, size: style.body, lineSpacing: style.lineSpacing) { picked = $0 }
+                .padding(.horizontal, 6)
+                .background(ReadingBackdrop())
+                .navigationTitle("Select text")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    HStack(spacing: 10) {
+                        Button {
+                            UIPasteboard.general.string = current
+                            copied = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(0.6))
+                                dismiss()
+                            }
+                        } label: {
+                            Label(copied ? "Copied" : (picked.isEmpty ? "Copy all" : "Copy selection"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                                .mobileFont(size: 15, weight: .semibold)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(MobileTheme.accentFill, in: Capsule())
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        .buttonStyle(.pyPlain)
+                        .sensoryFeedback(.success, trigger: copied) { _, new in new }
+                        ShareLink(item: current) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(MobileTheme.ink)
+                                .frame(width: 46, height: 46)
+                                .background(MobileTheme.readingRaised, in: Circle())
+                                .overlay(Circle().stroke(MobileTheme.line))
+                        }
+                        .accessibilityLabel("Share")
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(MobileTheme.readingCanvas)
+                }
+        }
+    }
+}
+
+struct AgentSelectableText: UIViewRepresentable {
+    let markdown: String
+    let size: CGFloat
+    let lineSpacing: CGFloat
+    let changed: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(changed: changed) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 16, left: 10, bottom: 24, right: 10)
+        view.alwaysBounceVertical = true
+        view.delegate = context.coordinator
+        view.attributedText = Self.render(markdown, size: size, lineSpacing: lineSpacing)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard view.window != nil else { return }
+            view.becomeFirstResponder()
+            view.selectedRange = NSRange(location: 0, length: view.attributedText.length)
+        }
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.changed = changed
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var changed: (String) -> Void
+        init(changed: @escaping (String) -> Void) { self.changed = changed }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            let range = textView.selectedRange
+            let whole = range.location == 0 && range.length == textView.attributedText.length
+            guard range.length > 0, !whole, let text = textView.text, let swiftRange = Range(range, in: text) else {
+                changed("")
+                return
+            }
+            changed(String(text[swiftRange]))
+        }
+    }
+
+    static func render(_ markdown: String, size: CGFloat, lineSpacing: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        paragraph.paragraphSpacing = lineSpacing * 2
+        let base: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: size),
+            .foregroundColor: UIColor(MobileTheme.readingInk),
+            .paragraphStyle: paragraph
+        ]
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard let parsed = try? AttributedString(markdown: markdown, options: options) else {
+            return NSAttributedString(string: markdown, attributes: base)
+        }
+        let result = NSMutableAttributedString(string: String(parsed.characters), attributes: base)
+        var offset = 0
+        for run in parsed.runs {
+            let length = parsed[run.range].characters.count
+            let range = NSRange(location: offset, length: String(parsed[run.range].characters).utf16.count)
+            offset += range.length
+            guard length > 0, let intent = run.inlinePresentationIntent else { continue }
+            if intent.contains(.code) {
+                result.addAttributes([.font: UIFont.monospacedSystemFont(ofSize: size - 1, weight: .regular), .backgroundColor: UIColor(MobileTheme.readingSurface)], range: range)
+            } else if intent.contains(.stronglyEmphasized) {
+                result.addAttribute(.font, value: UIFont.systemFont(ofSize: size, weight: .semibold), range: range)
+            } else if intent.contains(.emphasized) {
+                result.addAttribute(.font, value: UIFont.italicSystemFont(ofSize: size), range: range)
+            }
+        }
+        return result
+    }
+}

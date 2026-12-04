@@ -7696,6 +7696,36 @@
           }
         }
       }
+    },
+    "Select text" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выделить текст"
+          }
+        }
+      }
+    },
+    "Copy all" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать всё"
+          }
+        }
+      }
+    },
+    "Copy selection" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать выделенное"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

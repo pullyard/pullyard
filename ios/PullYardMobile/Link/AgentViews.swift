@@ -1308,7 +1308,7 @@ struct AgentChatView: View {
         let queue: ((Bool) -> Void)? = item.queued == true ? { now in link.queue(item, now: now, in: session) } : nil
         return VStack(alignment: .leading, spacing: 10) {
             if let mark { AgentTimeSeparator(date: mark) }
-            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail, onQueue: queue)
+            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail, onQueue: queue, onSelect: { sheets.select = AgentTextSelection(text: item.text) })
                 .padding(highlighted ? 6 : 0)
                 .background(highlighted ? MobileTheme.amber.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .animation(.easeOut(duration: 0.2), value: highlighted)
@@ -1806,11 +1806,13 @@ struct AgentChatView: View {
 final class AgentChatSheets: ObservableObject {
     @Published var diff: PYLinkItem?
     @Published var tool: PYLinkItem?
+    @Published var select: AgentTextSelection?
 }
 
 private struct AgentChatSheetHost: View {
     @ObservedObject var sheets: AgentChatSheets
     let session: String
+    @Environment(\.markdownStyle) private var style
 
     var body: some View {
         Color.clear
@@ -1820,6 +1822,12 @@ private struct AgentChatSheetHost: View {
             }
             .sheet(item: $sheets.tool) { item in
                 AgentToolSheet(item: item, session: session).pySheetStyle()
+            }
+            .sheet(item: $sheets.select) { selection in
+                AgentSelectTextSheet(selection: selection)
+                    .environment(\.markdownStyle, style)
+                    .pySheetStyle()
+                    .presentationDetents([.medium, .large])
             }
     }
 }
@@ -2010,6 +2018,7 @@ private struct AgentItemView: View {
     var onDiff: (() -> Void)? = nil
     var onDetail: (() -> Void)? = nil
     var onQueue: ((Bool) -> Void)? = nil
+    var onSelect: (() -> Void)? = nil
     @State private var expanded = false
     @Environment(\.markdownStyle) private var style
 
@@ -2042,6 +2051,9 @@ private struct AgentItemView: View {
                             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .contextMenu {
                                 Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                                if let onSelect {
+                                    Button(action: onSelect) { Label("Select text", systemImage: "selection.pin.in.out") }
+                                }
                                 if let onEdit {
                                     Button(action: onEdit) { Label("Edit", systemImage: "pencil") }
                                 }
@@ -2083,6 +2095,9 @@ private struct AgentItemView: View {
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contextMenu {
                     Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    if let onSelect {
+                        Button(action: onSelect) { Label("Select text", systemImage: "selection.pin.in.out") }
+                    }
                     ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
                 } preview: {
                     Text(item.text.count > 600 ? String(item.text.prefix(600)) + "…" : item.text)
