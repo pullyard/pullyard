@@ -76,6 +76,7 @@ final class ClaudeAccountStore {
         }
         if case .unknown = status { status = .checking }
         let env = Self.environment()
+        let checkedID = ClaudeProfiles.shared.activeID
         let result = await Task.detached(priority: .userInitiated) { () -> [String: Any]? in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
@@ -89,13 +90,14 @@ final class ClaudeAccountStore {
             p.waitUntilExit()
             return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         }.value
+        guard checkedID == ClaudeProfiles.shared.activeID else { return }
         lastChecked = Date()
         guard let json = result else {
             status = .loggedOut
             return
         }
         if json["loggedIn"] as? Bool == true {
-            if !Demo.isOn { ClaudeProfiles.shared.updateCachedInfo(email: json["email"] as? String, plan: (json["subscriptionType"] as? String)?.capitalized) }
+            if !Demo.isOn { ClaudeProfiles.shared.updateCachedInfo(email: json["email"] as? String, plan: (json["subscriptionType"] as? String)?.capitalized, org: json["orgName"] as? String) }
             status = .loggedIn(ClaudeAccountInfo(
                 email: Demo.isOn ? Demo.email : json["email"] as? String,
                 orgName: Demo.isOn ? nil : json["orgName"] as? String,
@@ -254,10 +256,10 @@ struct ClaudeAuthView: View {
     static let installCommand = "curl -fsSL https://claude.ai/install.sh | bash"
 
     var body: some View {
-        ScrollView {
+        PYScrollView {
             VStack(spacing: 18) {
                 Image(systemName: "terminal").font(.system(size: 34, weight: .light)).foregroundStyle(Color.syMuted)
-                Text("Agents").font(.syTitle.weight(.bold)).foregroundStyle(Color.syText)
+                Text("Agents").font(.syTitle.weight(.semibold)).foregroundStyle(Color.syText)
                 Text("Runs Claude Code, installed on this Mac").font(.syCallout).foregroundStyle(Color.syMuted)
                 ClaudeProfileSwitcher()
                 switch store.status {
@@ -280,7 +282,7 @@ struct ClaudeAuthView: View {
 
     private var installCard: some View {
         card {
-            Text("Claude Code isn't installed").font(.syHeadline).foregroundStyle(Color.syText)
+            Text("Claude Code isn’t installed").font(.syHeadline).foregroundStyle(Color.syText)
             Text("Install the CLI from Terminal, then press “Check again”.")
                 .font(.syCallout).foregroundStyle(Color.syMuted)
             Text(Self.installCommand)
@@ -293,7 +295,7 @@ struct ClaudeAuthView: View {
                 Button("Copy command") { copyToPasteboard(Self.installCommand) }
                 Button("Docs") { openInBrowser("https://code.claude.com/docs/en/setup") }
                 Spacer()
-                Button("Check again") { Task { await store.refresh(force: true) } }.buttonStyle(.borderedProminent).tint(.syAgentAccent)
+                Button("Check again") { Task { await store.refresh(force: true) } }.buttonStyle(.borderedProminent).tint(.syAgentFill)
             }
         }
     }
@@ -306,11 +308,11 @@ struct ClaudeAuthView: View {
             if store.loggingIn {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
+                        PYLoader(size: 16)
                         Text("Confirm the sign-in in your browser…")
                     }
                     if let url = store.fallbackURL {
-                        Text("Browser didn't open, or the page shows a code? Finish the sign-in in Terminal: the code goes straight to Claude Code, never through PullYard.").font(.syCaption).foregroundStyle(Color.syMuted)
+                        Text("Browser didn’t open, or the page shows a code? Finish the sign-in in Terminal: the code goes straight to Claude Code, never through PullYard.").font(.syCaption).foregroundStyle(Color.syMuted)
                         HStack {
                             Button("Open sign-in link") { LinkBrowser.open(url) }
                             Button("Sign in in Terminal") { store.loginInTerminal(method: method, email: email) }
@@ -336,7 +338,7 @@ struct ClaudeAuthView: View {
                         Label("Sign in with browser", systemImage: "person.badge.key")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.syAgentAccent)
+                    .tint(.syAgentFill)
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
                 }
@@ -404,14 +406,14 @@ struct ClaudeAccountCard: View {
                 ClaudeProfileMenuItems(showAdd: $showAdd, removeTarget: $removeTarget)
                 Divider()
                 if endpoint != nil {
-                    Button("Edit endpoint…") { editEndpoint = profile }
-                    if endpoint?.kind == .openRouter { Button("OpenRouter activity") { openInBrowser("https://openrouter.ai/activity") } }
+                    Button("Edit Endpoint…") { editEndpoint = profile }
+                    if endpoint?.kind == .openRouter { Button("OpenRouter Activity") { openInBrowser("https://openrouter.ai/activity") } }
                 } else {
-                    Button("Sign out of this account…", role: .destructive) { confirmLogout = true }
+                    Button("Sign Out of This Account…", role: .destructive) { confirmLogout = true }
                     Divider()
-                    Button("Usage page") { openInBrowser("https://claude.ai/settings/usage") }
+                    Button("Usage Page") { openInBrowser("https://claude.ai/settings/usage") }
                 }
-                Button("Refresh status") { Task { await store.refresh(force: true) } }
+                Button("Refresh Status") { Task { await store.refresh(force: true) } }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }

@@ -23,13 +23,12 @@ struct ForgeInboxView: View {
                     Button("Copy Link") { copyToPasteboard(n.url) }
                     Button("Mark as Done") { Task { await markDone(n) } }
                 }
-                .listRowSeparator(.visible)
-                .listRowSeparatorTint(Color.syLine)
+                .pyListRow(selected: selection == n.id)
             }
         }
         .overlay {
             if loading && items.isEmpty {
-                PullYardLoader(size: 44)
+                SkeletonRows()
             } else if let error, items.isEmpty {
                 ListErrorNote(message: error, centered: true) { await load() }
             } else if items.isEmpty, !loading {
@@ -44,8 +43,7 @@ struct ForgeInboxView: View {
         .liveRefresh(updated: updated, refreshing: refreshing, error: items.isEmpty ? nil : error) {
             await load()
         }
-        .navigationTitle(app.forgeCaps.inboxTitle ?? "Inbox")
-        .navigationSubtitle(items.isEmpty ? "" : plural(items.count, "item", "items"))
+        .columnTitle(app.forgeCaps.inboxTitle ?? "Inbox", subtitle: items.isEmpty ? "" : plural(items.count, "item", "items"))
         .task(id: app.account?.id) {
             loading = true
             await load()
@@ -118,7 +116,7 @@ struct ForgeNotificationRow: View {
             .opacity(hovering ? 1 : 0.45)
         }
         .padding(.vertical, 5)
-        .onHover { hovering = $0 }
+        .onScrollSafeHover { hovering = $0 }
     }
 }
 
@@ -149,13 +147,12 @@ struct ForgeReposView: View {
                         Button("Copy Link") { copyToPasteboard(repo.url) }
                         Button("Copy Name") { copyToPasteboard(repo.fullName) }
                     }
-                    .listRowSeparator(.visible)
-                    .listRowSeparatorTint(Color.syLine)
+                    .pyListRow(selected: selection == repo.id)
             }
         }
         .overlay {
             if loading && repos.isEmpty {
-                PullYardLoader(size: 44)
+                SkeletonRows(avatar: false)
             } else if let error, repos.isEmpty {
                 ListErrorNote(message: error, centered: true) { await load() }
             } else if visible.isEmpty, !loading {
@@ -171,8 +168,7 @@ struct ForgeReposView: View {
             await load()
         }
         .toolbarSearch(text: $text, prompt: "Filter \(app.provider.repositoriesTitle.lowercased())")
-        .navigationTitle(app.provider.repositoriesTitle)
-        .navigationSubtitle(repos.isEmpty ? "" : plural(repos.count, app.provider == .gitlab ? "project" : "repository", app.provider == .gitlab ? "projects" : "repositories"))
+        .columnTitle(app.provider.repositoriesTitle, subtitle: repos.isEmpty ? "" : plural(repos.count, app.provider == .gitlab ? "project" : "repository", app.provider == .gitlab ? "projects" : "repositories"))
         .task(id: app.account?.id) { await load() }
         .onChange(of: app.refreshTick) { Task { await load() } }
     }
@@ -198,9 +194,11 @@ struct ForgeRepoRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            IconTile(systemImage: repo.isPrivate ? "lock.fill" : "book.closed.fill", color: ProjectPalette.color(for: repo.fullName), size: 24)
             VStack(alignment: .leading, spacing: 3) {
-                Text(repo.fullName).font(.syBody).fontWeight(.medium).lineLimit(1).foregroundStyle(Color.syText)
+                HStack(spacing: 5) {
+                    Text(repo.fullName).font(.syBody).fontWeight(.medium).lineLimit(1).foregroundStyle(Color.syText)
+                    if repo.isPrivate { Image(systemName: "lock.fill").font(.syIcon(10, weight: .medium)).foregroundStyle(Color.syDim).accessibilityLabel("Private") }
+                }
                 if let d = repo.description, !d.isEmpty {
                     Text(d).font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(2)
                 }

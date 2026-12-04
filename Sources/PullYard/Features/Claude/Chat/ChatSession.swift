@@ -50,6 +50,8 @@ final class ChatToolCall: Identifiable {
     var partialInput = ""
     var status: Status = .running
     var resultText: String?
+    var resultImages: [ChatImage] = []
+    var imageFiles: [ChatPreviewItem] = []
     var structured: [String: Any]?
     var permission: PermissionRequest?
     var parentToolUseId: String?
@@ -136,7 +138,7 @@ struct ContextUsage {
     let categories: [ContextCategory]
 }
 
-struct RateWindow: Identifiable, Hashable {
+struct RateWindow: Identifiable, Hashable, Codable {
     let key: String
     let utilization: Double
     let resetsAt: Date?
@@ -147,10 +149,57 @@ struct RateWindow: Identifiable, Hashable {
 @MainActor
 final class ClaudeUsageStore {
     static let shared = ClaudeUsageStore()
+    private static let savedKey = "claude.usage.snapshots"
     var windows: [RateWindow] = []
     var subscription: String?
     var overageNote: String?
     var updatedAt: Date?
+    var byAccount: [String: Snapshot] = [:] {
+        didSet { save() }
+    }
+
+    struct Snapshot: Codable {
+        var windows: [RateWindow] = []
+        var subscription: String?
+        var overageNote: String?
+        var updatedAt: Date?
+    }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.savedKey),
+           let saved = try? JSONDecoder().decode([String: Snapshot].self, from: data) {
+            byAccount = saved
+        }
+    }
+
+    static func key(_ configDir: String?) -> String { configDir ?? "default" }
+
+    func snapshot(for configDir: String?) -> Snapshot {
+        byAccount[Self.key(configDir)] ?? Snapshot(windows: windows, subscription: subscription, overageNote: overageNote, updatedAt: updatedAt)
+    }
+
+    func record(windows newWindows: [RateWindow]?, overageNote note: String?, configDir: String?, at date: Date = Date()) {
+        if let newWindows { windows = Self.sorted(newWindows) }
+        overageNote = note
+        updatedAt = date
+        let key = Self.key(configDir)
+        var snap = byAccount[key] ?? .init()
+        if let newWindows { snap.windows = Self.sorted(newWindows) }
+        snap.overageNote = note
+        snap.updatedAt = date
+        snap.subscription = snap.subscription ?? subscription
+        byAccount[key] = snap
+    }
+
+    static func sorted(_ windows: [RateWindow]) -> [RateWindow] {
+        let order = ["five_hour": 0, "seven_day": 1]
+        return windows.sorted { (order[$0.key] ?? 9, $0.key) < (order[$1.key] ?? 9, $1.key) }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(byAccount) else { return }
+        UserDefaults.standard.set(data, forKey: Self.savedKey)
+    }
 }
 
 struct MCPServerStatus: Identifiable, Hashable {
@@ -165,7 +214,7 @@ struct MCPServerStatus: Identifiable, Hashable {
         case "connected": return "Connected"
         case "pending": return "Connecting…"
         case "needs-auth": return "Needs sign-in"
-        case "failed": return "Failed to connect"
+        case "failed": return "Couldn’t connect"
         case "disabled": return "Disabled"
         default: return status
         }
@@ -184,7 +233,13 @@ final class ChatSession {
     let folder: String
     let configDir: String?
     var sessionId: String?
-    var items: [ChatItem] = []
+    var items: [ChatItem] = [] {
+        didSet {
+            let has = !items.isEmpty
+            if hasItems != has { hasItems = has }
+        }
+    }
+    private(set) var hasItems = false
     var historyLoading = false
     @ObservationIgnored var ledger: AgentUsageLedger? = .shared
     @ObservationIgnored var announceResume = true
@@ -209,12 +264,27 @@ final class ChatSession {
     var createdPR: String?
     var turnStartedAt: Date?
     var sleeping = false
+    /// Called each time the process starts (a new chat, a wake, a resume).
+    @ObservationIgnored var onStart: (() -> Void)?
     @ObservationIgnored var lastActivity = Date()
     var memoryBytes = 0
     var expandedTools: Set<String> = []
     var draftRequest: String?
+    /// The project is a git checkout this new session could branch off into its own worktree.
+    var worktreeAvailable = false
+    /// The user wants the first message to start the session in a fresh worktree.
+    var useWorktree = UserDefaults.standard.object(forKey: "agents.useWorktree") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(useWorktree, forKey: "agents.useWorktree") }
+    }
+    var preparingWorktree = false
+    /// Called with the first message of a new session, before it is sent.
+    @ObservationIgnored var onFirstPrompt: ((String) -> Void)?
+    /// Takes over the first message when the session should move into a worktree.
+    @ObservationIgnored var onWorktreeSend: ((String, [ChatImage]) -> Void)?
+    @ObservationIgnored private var firstPromptSeen = false
     var draftText = ""
     var draftImages: [ChatImage] = []
+    var draftFiles: [URL] = []
     var droppedItems: [ChatDropItem] = []
     var dropTargeted = false
     @ObservationIgnored private var dropExit: DispatchWorkItem?
@@ -231,6 +301,8 @@ final class ChatSession {
     @ObservationIgnored private var messageTexts: [String: [ChatText]] = [:]
     @ObservationIgnored private var queuedPrompts: [(id: String, text: String, images: [ChatImage])] = []
     var queuedIDs: [String] = []
+    @ObservationIgnored private var injectedThisTurn = 0
+    @ObservationIgnored private var settleTurn: DispatchWorkItem?
     @ObservationIgnored private var requestCounter = 0
     @ObservationIgnored private var rollbacks: [String: (label: String, undo: () -> Void)] = [:]
     @ObservationIgnored var transport: (([String: Any]) -> Bool)?
@@ -313,6 +385,9 @@ final class ChatSession {
         return nil
     }
 
+    @ObservationIgnored var extraEnv: [String: String] = [:]
+    @ObservationIgnored var extraDirs: [String] = []
+
     init(folder: String, configDir: String?) {
         self.folder = folder
         self.configDir = configDir
@@ -362,7 +437,7 @@ final class ChatSession {
     func start(resume: String? = nil, fork: Bool = false, model: String?, effort: String?, mode: String?, initialPrompt: String? = nil) {
         guard process == nil, let bin = ClaudeLauncher.claudeBinary else {
             if process != nil { return }
-            if ClaudeLauncher.claudeBinary == nil { lastError = "claude CLI not found" }
+            if ClaudeLauncher.claudeBinary == nil { lastError = "Claude Code isn’t installed. Install it, then try again." }
             return
         }
         costBase = totalCost
@@ -376,6 +451,7 @@ final class ChatSession {
             if fork { args.append("--fork-session") } else { sessionId = resume }
         }
         args += StackNotesMCP.args
+        for dir in extraDirs { args += ["--add-dir", dir] }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
@@ -386,6 +462,7 @@ final class ChatSession {
         ClaudeProfiles.apply(configDir, to: &env)
         env["PATH"] = [(bin as NSString).deletingLastPathComponent, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         if let browser = LinkBrowser.helperScript() { env["BROWSER"] = browser }
+        env.merge(extraEnv) { _, new in new }
         p.environment = env
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
@@ -425,6 +502,7 @@ final class ChatSession {
         stdin = inPipe.fileHandleForWriting
         running = true
         sleeping = false
+        onStart?()
         intentionalStop = false
         lastActivity = Date()
         lastError = nil
@@ -450,6 +528,7 @@ final class ChatSession {
         costBase = totalCost
         rollbacks.removeAll()
         for t in tools.values where t.status == .running { t.status = wasIntentional ? .done : .error }
+        for t in tools.values { Self.retireIfOrphaned(t) }
         if wasIntentional {
             sleeping = sessionId != nil
             pendingPermissions.removeAll()
@@ -492,6 +571,14 @@ final class ChatSession {
     func send(_ text: String, images: [ChatImage] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return }
+        if items.isEmpty, !firstPromptSeen {
+            if worktreeAvailable, useWorktree, let move = onWorktreeSend {
+                move(trimmed, images)
+                return
+            }
+            firstPromptSeen = true
+            onFirstPrompt?(trimmed)
+        }
         lastActivity = Date()
         let id = UUID().uuidString
         items.append(.user(id: id, text: trimmed, images: images))
@@ -503,6 +590,40 @@ final class ChatSession {
         deliver(trimmed, images: images)
     }
 
+    func sendNow(_ id: String) {
+        guard let index = queuedPrompts.firstIndex(where: { $0.id == id }) else { return }
+        if busy, running {
+            let prompt = queuedPrompts.remove(at: index)
+            queuedIDs.removeAll { $0 == id }
+            moveToEnd(prompt.id)
+            guard write(userMessage(prompt.text, images: prompt.images)) else {
+                items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
+                return
+            }
+            injectedThisTurn += 1
+            return
+        }
+        let prompt = queuedPrompts.remove(at: index)
+        queuedPrompts.insert(prompt, at: 0)
+        queuedIDs.removeAll { $0 == id }
+        queuedIDs.insert(id, at: 0)
+        budgetPaused = false
+        flushQueue()
+    }
+
+    private func moveToEnd(_ id: String) {
+        guard let index = items.firstIndex(where: { $0.id == "u" + id }), index != items.count - 1 else { return }
+        items.append(items.remove(at: index))
+    }
+
+    private func userMessage(_ text: String, images: [ChatImage]) -> [String: Any] {
+        var content: [[String: Any]] = images.map {
+            ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType, "data": $0.data.base64EncodedString()]]
+        }
+        if !text.isEmpty { content.append(["type": "text", "text": text]) }
+        return ["type": "user", "message": ["role": "user", "content": content]]
+    }
+
     func cancelQueued(_ id: String) -> String? {
         guard let index = queuedPrompts.firstIndex(where: { $0.id == id }) else { return nil }
         let prompt = queuedPrompts.remove(at: index)
@@ -512,12 +633,8 @@ final class ChatSession {
     }
 
     private func deliver(_ text: String, images: [ChatImage]) {
-        var content: [[String: Any]] = images.map {
-            ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType, "data": $0.data.base64EncodedString()]]
-        }
-        if !text.isEmpty { content.append(["type": "text", "text": text]) }
-        guard write(["type": "user", "message": ["role": "user", "content": content]]) else {
-            items.append(.notice(id: UUID().uuidString, text: "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.", isError: true))
+        guard write(userMessage(text, images: images)) else {
+            items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
             busy = false
             return
         }
@@ -537,10 +654,7 @@ final class ChatSession {
         guard running, !busy, !budgetPaused, !queuedPrompts.isEmpty else { return false }
         let next = queuedPrompts.removeFirst()
         queuedIDs.removeAll { $0 == next.id }
-        if let index = items.firstIndex(where: { $0.id == "u" + next.id }), index != items.count - 1 {
-            let item = items.remove(at: index)
-            items.append(item)
-        }
+        moveToEnd(next.id)
         deliver(next.text, images: next.images)
         return true
     }
@@ -698,6 +812,7 @@ final class ChatSession {
     }
 
     private func handleStream(_ o: [String: Any]) {
+        continueTurnIfSettling()
         guard let ev = o["event"] as? [String: Any], let type = ev["type"] as? String else { return }
         let parent = o["parent_tool_use_id"] as? String
         switch type {
@@ -746,6 +861,7 @@ final class ChatSession {
     }
 
     private func handleAssistant(_ o: [String: Any]) {
+        continueTurnIfSettling()
         guard let msg = o["message"] as? [String: Any], let content = msg["content"] as? [[String: Any]] else { return }
         let parent = o["parent_tool_use_id"] as? String
         let mid = (msg["id"] as? String) ?? "m"
@@ -792,7 +908,9 @@ final class ChatSession {
             guard let id = block["tool_use_id"] as? String, let tool = tools[id] else { continue }
             if tool.status != .denied { tool.status = (block["is_error"] as? Bool == true) ? .error : .done }
             tool.resultText = ChatSession.resultText(block["content"])
+            tool.resultImages = ChatSession.resultImages(block["content"])
             tool.structured = ChatSession.trimmed(o["tool_use_result"] as? [String: Any])
+            scanImageFiles([tool])
             if let bg = tool.structured?["backgroundTaskId"] as? String {
                 tool.taskId = bg
                 tool.backgrounded = true
@@ -876,7 +994,6 @@ final class ChatSession {
     }
 
     private func handleResult(_ o: [String: Any]) {
-        busy = false
         status = nil
         let before = totalCost
         if let c = o["total_cost_usd"] as? Double {
@@ -896,7 +1013,27 @@ final class ChatSession {
         }
         control("get_context_usage", [:])
         trimItems()
+        guard injectedThisTurn > 0 else {
+            finishTurn()
+            return
+        }
+        injectedThisTurn = 0
+        let work = DispatchWorkItem { [weak self] in self?.finishTurn() }
+        settleTurn = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    private func finishTurn() {
+        settleTurn = nil
+        busy = false
         if !flushQueue() { onTurnFinished?() }
+    }
+
+    private func continueTurnIfSettling() {
+        guard let work = settleTurn else { return }
+        work.cancel()
+        settleTurn = nil
+        turnStartedAt = Date()
     }
 
     func trimItems(limit: Int = 2000) {
@@ -952,26 +1089,19 @@ final class ChatSession {
             items.append(.tool(call))
         }
         pendingPermissions.append(p)
-        (NSApp as NSApplication?)?.requestUserAttention(.informationalRequest)
         onNeedsInput?(p)
     }
 
     private func handleRateLimit(_ o: [String: Any]) {
         guard let info = o["rate_limit_info"] as? [String: Any] else { return }
-        let store = ClaudeUsageStore.shared
-        if let windows = info["unifiedWindows"] as? [String: [String: Any]] {
-            let order = ["five_hour": 0, "seven_day": 1]
-            store.windows = windows.map { key, w in
+        let windows = (info["unifiedWindows"] as? [String: [String: Any]]).map { windows in
+            windows.map { key, w in
                 RateWindow(key: key, utilization: w["utilization"] as? Double ?? 0, resetsAt: (w["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) })
             }
-            .sorted { (order[$0.key] ?? 9, $0.key) < (order[$1.key] ?? 9, $1.key) }
         }
-        if info["status"] as? String == "rejected" || info["status"] as? String == "allowed_warning" {
-            store.overageNote = info["status"] as? String == "rejected" ? "Limit reached" : "Close to the limit"
-        } else {
-            store.overageNote = nil
-        }
-        store.updatedAt = Date()
+        let status = info["status"] as? String
+        let note = status == "rejected" ? "Limit reached" : status == "allowed_warning" ? "Close to the limit" : nil
+        ClaudeUsageStore.shared.record(windows: windows, overageNote: note, configDir: configDir)
     }
 
     func refreshContext() {
@@ -990,7 +1120,7 @@ final class ChatSession {
             guard let rollback else { return }
             rollback.undo()
             let reason = (r["error"] as? String).map { ": " + $0 } ?? ""
-            items.append(.notice(id: UUID().uuidString, text: "Couldn't change \(rollback.label)\(reason)", isError: true))
+            items.append(.notice(id: UUID().uuidString, text: "Couldn’t change \(rollback.label)\(reason)", isError: true))
             return
         }
         guard let body = r["response"] as? [String: Any] else { return }
@@ -1001,7 +1131,9 @@ final class ChatSession {
             }
             AgentDefaults.shared.remember(models: models)
             if let sub = (body["account"] as? [String: Any])?["subscriptionType"] as? String {
-                ClaudeUsageStore.shared.subscription = sub.replacingOccurrences(of: "Claude ", with: "")
+                let plan = sub.replacingOccurrences(of: "Claude ", with: "")
+                ClaudeUsageStore.shared.subscription = plan
+                ClaudeUsageStore.shared.byAccount[ClaudeUsageStore.key(configDir), default: .init()].subscription = plan
             }
             commands = (body["commands"] as? [[String: Any]] ?? []).compactMap { c in
                 guard let n = c["name"] as? String else { return nil }
@@ -1041,6 +1173,13 @@ final class ChatSession {
         return (Data(data), true)
     }
 
+    /// Marks a background command or sub-agent whose process has ended as stopped, so it no longer shows as working.
+    static func retireIfOrphaned(_ call: ChatToolCall) {
+        guard taskTools.contains(call.name), ChatTaskState(call).isActive else { return }
+        call.taskStatus = "stopped"
+        if call.status == .running { call.status = .done }
+    }
+
     func loadHistory(from file: URL, limit: Int = 600) {
         guard !historyLoading else { return }
         historyLoading = true
@@ -1053,14 +1192,43 @@ final class ChatSession {
     }
 
     func apply(_ history: ChatHistory) {
-        for case .tool(let c) in history.items { tools[c.id] = c }
+        for case .tool(let c) in history.items {
+            tools[c.id] = c
+            // A background task from an earlier process can't still be running: that process is gone.
+            if !running { Self.retireIfOrphaned(c) }
+        }
         var head = history.items
         if history.partial { head.insert(.notice(id: "older", text: "Showing the latest messages", isError: false), at: 0) }
         if !head.isEmpty, announceResume {
             head.append(.notice(id: "resumed", text: "Session resumed", isError: false))
         }
         items = head + items
+        scanImageFiles(history.items.compactMap { if case .tool(let c) = $0 { return c } else { return nil } })
         DispatchQueue.global(qos: .utility).async { MemoryRelief.release() }
+    }
+
+    func scanImageFiles(_ calls: [ChatToolCall]) {
+        let jobs = calls.compactMap { ToolImageScan($0, folder: folder) }
+        guard !jobs.isEmpty else { return }
+        let byId = Dictionary(calls.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        Task {
+            let found = await Task.detached(priority: .utility) {
+                jobs.compactMap { job -> (String, [ChatPreviewItem])? in
+                    let items = job.run()
+                    return items.isEmpty ? nil : (job.id, items)
+                }
+            }.value
+            for (id, items) in found { byId[id]?.imageFiles = items }
+        }
+    }
+
+    nonisolated static func resultImages(_ content: Any?) -> [ChatImage] {
+        guard let blocks = content as? [[String: Any]] else { return [] }
+        return blocks.prefix(24).compactMap { block -> ChatImage? in
+            guard block["type"] as? String == "image", let source = block["source"] as? [String: Any], source["type"] as? String == "base64",
+                  let encoded = source["data"] as? String, let bytes = Data(base64Encoded: encoded) else { return nil }
+            return ChatImage(data: bytes, mediaType: source["media_type"] as? String ?? "image/png")
+        }
     }
 
     nonisolated static func parseHistory(_ file: URL, limit: Int = 600) -> ChatHistory? {
@@ -1088,6 +1256,7 @@ final class ChatSession {
                         if b["type"] as? String == "tool_result", let id = b["tool_use_id"] as? String, let tool = map[id] {
                             tool.status = (b["is_error"] as? Bool == true) ? .error : .done
                             tool.resultText = ChatSession.resultText(b["content"])
+                            tool.resultImages = ChatSession.resultImages(b["content"])
                             tool.structured = ChatSession.trimmed(o["toolUseResult"] as? [String: Any])
                         } else if b["type"] as? String == "text", let s = b["text"] as? String, !s.hasPrefix("<") {
                             texts.append(s)

@@ -56,16 +56,16 @@ struct ChatDropOverlay: View {
     var body: some View {
         ZStack {
             if active {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 12)
                     .fill(Color.syAccent.opacity(0.07))
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .leading, endPoint: .trailing), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-                Label("Drop images to attach, files to mention", systemImage: "arrow.down.doc")
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.syAccent, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                Label("Drop images or files to attach", systemImage: "arrow.down.doc")
                     .font(.syBody.weight(.medium))
                     .foregroundStyle(Color.syText)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
-                    .background(Capsule().fill(.regularMaterial))
+                    .pyGlassCapsule(outline: false)
             }
         }
         .padding(8)

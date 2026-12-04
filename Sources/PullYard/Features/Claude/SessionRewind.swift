@@ -55,7 +55,7 @@ enum SessionRewind {
         let data = try Data(contentsOf: file)
         let lines = data.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) }
         guard let cut = cutIndex(lines: lines, text: text, occurrenceFromEnd: occurrenceFromEnd) else {
-            throw APIError(message: "Couldn't find this message in the session file")
+            throw APIError(message: "Couldn’t find this message in the session file")
         }
         let newID = UUID().uuidString.lowercased()
         let oldID = file.deletingPathExtension().lastPathComponent

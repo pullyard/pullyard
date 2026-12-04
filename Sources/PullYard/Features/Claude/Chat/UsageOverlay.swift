@@ -57,41 +57,93 @@ struct UsageRingButton: View {
     let chat: ChatSession
     @State private var open = false
 
+    private var limits: [RateWindow] {
+        let windows = ClaudeUsageStore.shared.snapshot(for: chat.configDir).windows
+        return ["five_hour", "seven_day"].compactMap { key in windows.first { $0.key == key } }
+    }
+
     var body: some View {
         let pct = chat.context?.percentage ?? chat.contextPercent ?? 0
+        let limits = limits
         Button {
             chat.refreshContext()
+            ClaudeUsageFetcher.refresh(configDir: chat.configDir)
             open.toggle()
         } label: {
-            ZStack {
-                Circle().stroke(Color.syLineStrong, lineWidth: 2.5)
-                Circle()
-                    .trim(from: 0, to: CGFloat(min(max(pct, 1), 100)) / 100)
-                    .stroke(ringStyle(pct), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+            HStack(spacing: 6) {
+                if !limits.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(limits) { w in
+                            LimitTag(window: w)
+                        }
+                    }
+                    .font(.syCaption2.monospacedDigit())
+                }
+                ZStack {
+                    Circle().stroke(Color.syLineStrong, lineWidth: 2.5)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(min(max(pct, 1), 100)) / 100)
+                        .stroke(ringStyle(pct), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 16, height: 16)
             }
-            .frame(width: 16, height: 16)
             .padding(3)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help("Context \(pct)% — click for usage and limits")
+        .buttonStyle(PYPress())
+        .help(helpText(pct, limits))
         .popover(isPresented: $open, arrowEdge: .top) {
             UsageOverlay(chat: chat)
         }
+        .task(id: chat.configDir) {
+            while !Task.isCancelled {
+                ClaudeUsageFetcher.refresh(configDir: chat.configDir)
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+    }
+
+    private func helpText(_ pct: Int, _ limits: [RateWindow]) -> String {
+        let parts = limits.map { "\(TokenFormat.windowTitle($0.key)) \(Int(($0.utilization * 100).rounded()))%" }
+        return (["Context \(pct)%"] + parts).joined(separator: " · ") + " — click for usage and limits"
     }
 
     private func ringStyle(_ pct: Int) -> AnyShapeStyle {
         if pct >= 85 { return AnyShapeStyle(BrandMark.hullBottom) }
         if pct >= 65 { return AnyShapeStyle(Color.syAmber) }
-        return AnyShapeStyle(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .top, endPoint: .bottom))
+        return AnyShapeStyle(Color.syAccent)
+    }
+}
+
+private struct LimitTag: View {
+    let window: RateWindow
+
+    var body: some View {
+        let value = Int((window.utilization * 100).rounded())
+        HStack(spacing: 2) {
+            Text(window.key == "five_hour" ? "5h" : "wk").foregroundStyle(Color.syDim)
+            Text("\(value)%").foregroundStyle(window.utilization >= 0.9 ? Color.syRed : window.utilization >= 0.7 ? Color.syAmber : Color.syMuted)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(TokenFormat.windowTitle(window.key)) \(value)%")
     }
 }
 
 struct UsageOverlay: View {
     let chat: ChatSession
     @State private var detailed = false
-    private var usage: ClaudeUsageStore { ClaudeUsageStore.shared }
+    private var usage: ClaudeUsageStore.Snapshot { ClaudeUsageStore.shared.snapshot(for: chat.configDir) }
+
+    private var headerTitle: String {
+        var parts = ["Your usage limits"]
+        if let plan = usage.subscription { parts.append(plan) }
+        if ClaudeProfiles.shared.hasSeveral {
+            let label: String = ClaudeProfiles.shared.profile(configDir: chat.configDir)?.label ?? "Main"
+            parts.append(label)
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -112,9 +164,12 @@ struct UsageOverlay: View {
                 }
             }
             if detailed {
-                breakdown
-                    .padding(12)
-                    .card(radius: 10, fill: .sySunken)
+                ScrollView {
+                    breakdown.padding(12)
+                }
+                .frame(maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)
+                .card(radius: 10, fill: .sySunken)
             }
         }
         .padding(12)
@@ -161,7 +216,7 @@ struct UsageOverlay: View {
     private var limitsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Your usage limits" + (usage.subscription.map { " · \($0)" } ?? "")).fontWeight(.medium).foregroundStyle(Color.syText)
+                Text(headerTitle).fontWeight(.medium).foregroundStyle(Color.syText)
                 Spacer()
                 Button { openInBrowser("https://claude.ai/settings/usage") } label: { Image(systemName: "arrow.up.right") }
                     .buttonStyle(.borderless)
@@ -170,7 +225,7 @@ struct UsageOverlay: View {
             }
             .font(.syCallout)
             if usage.windows.isEmpty {
-                Text("Shows up after Claude's first reply").font(.syCaption).foregroundStyle(Color.syDim)
+                Text("Not loaded yet. They also update with every reply.").font(.syCaption).foregroundStyle(Color.syDim)
             }
             ForEach(usage.windows) { w in
                 VStack(alignment: .leading, spacing: 4) {
@@ -187,7 +242,11 @@ struct UsageOverlay: View {
             if let note = usage.overageNote {
                 Label(note, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syAmber)
             }
+            if let updated = usage.updatedAt, !usage.windows.isEmpty {
+                Text("Updated \(updated.formatted(.relative(presentation: .named)))").font(.syCaption2).foregroundStyle(Color.syDim)
+            }
         }
+        .onAppear { ClaudeUsageFetcher.refresh(configDir: chat.configDir) }
     }
 
     @ViewBuilder
@@ -199,7 +258,7 @@ struct UsageOverlay: View {
                         RoundedRectangle(cornerRadius: 2)
                             .fill(c.kind == "free" ? Color.syLineStrong : TokenFormat.color(c.color, kind: c.kind))
                             .frame(width: 10, height: 10)
-                        Text(c.name + (c.kind == "deferred" ? " (deferred)" : ""))
+                        Text(c.kind == "deferred" && !c.name.localizedCaseInsensitiveContains("deferred") ? c.name + " (deferred)" : c.name)
                             .foregroundStyle(c.kind == "used" ? Color.syText : Color.syMuted)
                         Spacer()
                         Text(TokenFormat.short(c.tokens)).monospacedDigit().foregroundStyle(Color.syMuted)

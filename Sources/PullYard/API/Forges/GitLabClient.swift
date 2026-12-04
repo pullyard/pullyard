@@ -261,7 +261,7 @@ final class GitLabClient: ForgeClient {
         case "build_failed": return "Pipeline failed"
         case "marked": return "Added to do"
         case "approval_required": return "Approval required"
-        case "unmergeable": return "Can't merge"
+        case "unmergeable": return "Can’t merge"
         case "merge_train_removed": return "Removed from merge train"
         case "review_requested": return "Review requested"
         case "review_submitted": return "Review submitted"

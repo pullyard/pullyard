@@ -55,7 +55,7 @@ struct PlainDiffList: View {
         return HStack(spacing: 8) {
             Image(systemName: isCollapsed ? "chevron.right" : "chevron.down").frame(width: 12).foregroundStyle(Color.syMuted).accessibilityLabel(isCollapsed ? "Collapsed" : "Expanded")
             Text(f.statusLetter)
-                .font(.syCaption2.weight(.bold).monospaced())
+                .font(.syCaption2.weight(.semibold).monospaced())
                 .foregroundStyle(statusColor(f.status))
             Text(f.previousFilename.map { "\($0) → \(f.id)" } ?? f.id)
                 .font(.syCallout.monospaced().weight(.medium))
@@ -79,8 +79,8 @@ struct PlainDiffList: View {
             withAnimation(Motion.quick) { if isCollapsed { collapsed.remove(f.id) } else { collapsed.insert(f.id) } }
         }
         .contextMenu {
-            Button("Copy path") { copyToPasteboard(f.id) }
-            Toggle("Wrap lines", isOn: $wrap)
+            Button("Copy Path") { copyToPasteboard(f.id) }
+            Toggle("Wrap Lines", isOn: $wrap)
         }
         .padding(.top, 6)
     }

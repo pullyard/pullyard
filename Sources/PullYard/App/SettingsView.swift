@@ -2,10 +2,12 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
+    @AppStorage(SplitAppShell.flagKey) private var nativeSplit = false
     @AppStorage("pollInterval") private var pollInterval = 30.0
     @AppStorage("oauthClientID") private var clientID = ""
     @AppStorage(Theme.styleKey) private var themeStyle = ThemeStyle.pullyard.rawValue
     @AppStorage(Theme.appearanceKey) private var appearance = AppearanceMode.auto.rawValue
+    @AppStorage(Theme.colorModeKey) private var colorMode = ColorMode.graphite.rawValue
     @State private var browserTick = 0
     @State private var confirmClaudeLogout = false
     @State private var loggingOut = false
@@ -18,36 +20,38 @@ struct SettingsView: View {
     @State private var tokenFailed = false
     @State private var refreshingToken = false
     @AppStorage("clipboard.watch") private var watchClipboard = true
+    @AppStorage(ListDensity.key) private var density: ListDensity = ListDensity.defaultValue
     @AppStorage("settings.tab") private var tab = "general"
     @AppStorage(SessionCost.budgetKey) private var sessionBudget = 0.0
     @AppStorage(Updater.autoCheckKey) private var autoCheckUpdates = true
+    @AppStorage(Updater.devChannelKey) private var devUpdates = false
     @AppStorage(Diagnostics.enabledKey) private var diagnosticsEnabled = false
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        TabView(selection: $tab) {
-            generalForm
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag("general")
-            accountsForm
-                .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
-                .tag("accounts")
-            AgentSettingsForm()
-                .tabItem { Label("Agents", systemImage: "terminal") }
-                .tag("agents")
-            integrationsForm
-                .tabItem { Label("Integrations", systemImage: "puzzlepiece.extension") }
-                .tag("integrations")
-            advancedForm
-                .tabItem { Label("Advanced", systemImage: "wrench.and.screwdriver") }
-                .tag("advanced")
+        VStack(spacing: 0) {
+            SettingsTabBar(selection: $tab)
+            Group {
+                switch tab {
+                case "accounts": accountsForm
+                case "agents": AgentSettingsForm()
+                case "integrations": integrationsForm
+                case "iphone": PYLinkSettingsView()
+                case "advanced": advancedForm
+                default: generalForm
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(Theme.isBrand ? Color.syPanel : Color.clear)
+        .background(SettingsWindowChrome())
+        .tint(Color.syAccentFill)
         .task { await ClaudeAccountStore.shared.refresh() }
         .sheet(isPresented: $showAddProfile) { AddClaudeProfileSheet().environment(app) }
         .sheet(isPresented: $showLicenses) { LicensesSheet() }
         .modifier(AccountDialogs(pendingSwitch: $pendingSwitch, confirmSignOut: $confirmSignOut, showAdd: $showAddAccount))
         .confirmationDialog("Sign out of Claude Code?", isPresented: $confirmClaudeLogout) {
-            Button("Sign Out", role: .destructive) {
+            Button("Sign out", role: .destructive) {
                 loggingOut = true
                 Task {
                     app.claude.sleepAll()
@@ -68,20 +72,38 @@ struct SettingsView: View {
                 Picker("Theme", selection: $themeStyle) {
                     ForEach(ThemeStyle.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 Picker("Mode", selection: $appearance) {
                     ForEach(AppearanceMode.allCases) { Text($0.title).tag($0.rawValue) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
+                if themeStyle == ThemeStyle.pullyard.rawValue {
+                    LabeledContent("Colour") {
+                        ColorModePicker(selection: $colorMode)
+                    }
+                    Text((ColorMode(rawValue: colorMode) ?? .graphite).detail)
+                        .font(.syCaption)
+                        .foregroundStyle(Color.syMuted)
+                }
                 Picker("Text size", selection: Binding(get: { Double(TextZoom.shared.scale) }, set: { TextZoom.shared.setScale(CGFloat($0)) })) {
                     ForEach(TextZoom.levels, id: \.self) { level in
                         Text(abs(level - 1) < 0.001 ? "100% (default)" : "\(Int((level * 100).rounded()))%").tag(Double(level))
                     }
                 }
                 .help("Also ⌘+ and ⌘− in the main window")
+                Picker("List density", selection: $density) {
+                    ForEach(ListDensity.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
+                .help("How much each pull request row shows")
                 Toggle("Show PullYard in the menu bar", isOn: Binding(get: { app.showMenuBar }, set: { app.showMenuBar = $0 }))
             } header: {
                 SettingsHeader(title: "Appearance", icon: "paintpalette.fill", color: .syViolet)
+            }
+            Section {
+                LaunchAtLoginToggle()
+            } header: {
+                SettingsHeader(title: "Startup", icon: "power", color: .sySlate)
             }
             Section {
                 Picker("Open links in", selection: Binding(get: { LinkBrowser.selected }, set: { LinkBrowser.selected = $0; browserTick += 1 })) {
@@ -108,13 +130,25 @@ struct SettingsView: View {
                 SettingsHeader(title: "Refresh", icon: "arrow.clockwise", color: .syGreen)
             }
             NotificationSettingsSection()
+            DictationSettingsSection()
             Section {
                 Toggle("Check for updates automatically", isOn: $autoCheckUpdates)
+                Toggle(isOn: $devUpdates) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Dev updates")
+                        Text("For developers: every push to the dev branch is built on GitHub, downloaded in the background and announced with a notification. Dev builds can be unstable.")
+                            .font(.syCaption)
+                            .foregroundStyle(Color.syMuted)
+                    }
+                }
+                .onChange(of: devUpdates) { _, _ in
+                    Task { await Updater.shared.check(userInitiated: false) }
+                }
                 HStack {
-                    Text("Current version \(Updater.shared.currentVersion)")
+                    Text("Current version \(Updater.shared.currentDisplayVersion)")
                         .foregroundStyle(Color.syMuted)
                     Spacer()
-                    Button("Check Now") {
+                    Button("Check now") {
                         openWindow(id: "update")
                         Task { await Updater.shared.check(userInitiated: true) }
                     }
@@ -167,9 +201,9 @@ struct SettingsView: View {
                         }
                         Spacer()
                         if app.canLock {
-                            Button("Lock Now") { app.lockNow() }
+                            Button("Lock now") { app.lockNow() }
                         }
-                        Button("Sign Out…", role: .destructive) { confirmSignOut = true }
+                        Button("Sign out…", role: .destructive) { confirmSignOut = true }
                     }
                     if let tokenStatus {
                         Label(tokenStatus, systemImage: tokenFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
@@ -198,11 +232,11 @@ struct SettingsView: View {
                         HStack {
                             Button("Sign out of Claude Code", role: .destructive) { confirmClaudeLogout = true }
                             Spacer()
-                            if loggingOut { ProgressView().controlSize(.small) }
+                            if loggingOut { PYLoader(size: 16) }
                         }
                         .disabled(loggingOut)
                     case .notInstalled:
-                        Text("claude CLI isn't installed").foregroundStyle(Color.syMuted)
+                        Text("Claude Code isn’t installed").foregroundStyle(Color.syMuted)
                     default:
                         HStack {
                             Text("Not signed in to Claude").foregroundStyle(Color.syMuted)
@@ -221,11 +255,11 @@ struct SettingsView: View {
                             Text(v == 0 ? "No limit" : SessionCost.format(v)).tag(v)
                         }
                     }
-                    Text("When an agent session's reported cost reaches the limit, new messages wait until you continue. Useful with API keys, OpenRouter or another endpoint; with a Claude plan the cost is an estimate.")
+                    Text("When an agent session’s reported cost reaches the limit, new messages wait until you continue. Useful with API keys, OpenRouter or another endpoint; with a Claude plan the cost is an estimate.")
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                 } header: {
-                    SettingsHeader(title: "Claude Code", icon: "terminal.fill", color: .syCoral)
+                    SettingsHeader(title: "Agents", icon: "terminal.fill", color: .syCoral)
                 }
             }
         }
@@ -239,6 +273,11 @@ struct SettingsView: View {
                 JiraConnectForm()
             } header: {
                 SettingsHeader(title: "Jira", icon: "ticket", color: .sySky)
+            }
+            Section {
+                JiraAttachmentCacheSection()
+            } header: {
+                SettingsHeader(title: "Jira attachments", icon: "paperclip", color: .syViolet)
             }
         }
         .formStyle(.grouped)
@@ -255,10 +294,18 @@ struct SettingsView: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                     Spacer()
-                    Button("Open Diagnostics") { openWindow(id: "diagnostics") }
+                    Button("Open diagnostics") { openWindow(id: "diagnostics") }
                 }
             } header: {
                 SettingsHeader(title: "Diagnostics", icon: "gauge.with.dots.needle.33percent", color: .sySky)
+            }
+            Section {
+                Toggle("Native split view", isOn: $nativeSplit)
+                Text("Uses the macOS split view for the sidebar, list and detail. On macOS 26 the sidebar becomes glass. The narrow icon rail is not available in this mode. Experimental.")
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+            } header: {
+                SettingsHeader(title: "Window layout", icon: "sidebar.left", color: .syViolet)
             }
             Section {
                 TextField("Client ID", text: $clientID)
@@ -268,7 +315,7 @@ struct SettingsView: View {
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Buy me a pizza 🍕").foregroundStyle(Color.syText)
+                        Text("Buy me a pizza").foregroundStyle(Color.syText)
                         Text("Pay what you want, from $3. PullYard stays free and open source.")
                             .font(.syCaption)
                             .foregroundStyle(Color.syMuted)
@@ -280,6 +327,21 @@ struct SettingsView: View {
                 SettingsHeader(title: "Support PullYard", icon: "heart.fill", color: .syCoral)
             }
             Section {
+                HStack(spacing: 14) {
+                    DrawnLogoMark(key: "settings-about", size: 56, colored: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PullYard")
+                            .font(.sy(size: 22, weight: .semibold))
+                            .foregroundStyle(Color.syText)
+                        Text("Version \(Updater.shared.currentVersion)")
+                            .font(.syCaption.monospacedDigit())
+                            .foregroundStyle(Color.syMuted)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
                 Text(Legal.disclaimer)
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
@@ -288,7 +350,7 @@ struct SettingsView: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                     Spacer()
-                    Button("Third-Party Licenses…") { showLicenses = true }
+                    Button("Third-party licenses…") { showLicenses = true }
                 }
             } header: {
                 SettingsHeader(title: "About", icon: "info.circle.fill", color: .syMuted)
@@ -311,7 +373,7 @@ struct AgentSettingsForm: View {
                     Text("Chat").tag(ClaudeTabKind.chat)
                     Text("Terminal").tag(ClaudeTabKind.terminal)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 Picker("Model", selection: $d.model) {
                     Text("Default").tag("")
                     ForEach(d.modelChoices) { m in
@@ -355,11 +417,15 @@ struct AgentSettingsForm: View {
                     Text("30 minutes").tag(30)
                     Text("1 hour").tag(60)
                 }
-                Text("A sleeping session uses no memory: the claude process stops, the conversation stays, and the next message resumes it.")
+                Text("A sleeping session uses no memory. The conversation stays, and the next message picks up where it left off.")
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
                 Toggle("Reopen sessions from last time", isOn: $d.restoreTabs)
                 Toggle("Warn before quitting while agents are working", isOn: $d.confirmQuit)
+                Toggle("Keep agents running when the Mac is locked or the lid is closed", isOn: $d.keepAwake)
+                Text(keepAwakeNote)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
             } header: {
                 SettingsHeader(title: "Running sessions", icon: "moon.zzz.fill", color: .syTeal)
             }
@@ -372,7 +438,7 @@ struct AgentSettingsForm: View {
                         .font(.syCaption)
                         .foregroundStyle(Color.syMuted)
                 }
-                Button("Add Prompt") { PromptLibrary.shared.add(text: "Describe what the agent should do", title: "New prompt") }
+                Button("Add prompt") { PromptLibrary.shared.add(text: "Describe what the agent should do", title: "New prompt") }
             } header: {
                 SettingsHeader(title: "Saved prompts", icon: "bookmark.fill", color: .syCoral)
             }
@@ -409,6 +475,17 @@ struct AgentSettingsForm: View {
         } message: {
             Text("Open sessions keep their current settings.")
         }
+    }
+
+    private var keepAwakeNote: String {
+        let awake = AgentKeepAwake.shared
+        let base = "While an agent works or waits for you, the Mac stays awake. The screen can still lock and turn off. With the lid closed, macOS keeps running only on the power adapter."
+        guard AgentDefaults.shared.keepAwake else { return base }
+        if awake.holding {
+            let count = awake.busyCount == 1 ? "1 agent" : "\(awake.busyCount) agents"
+            return "Keeping the Mac awake for \(count) now." + (awake.onBattery ? " On battery: plug in before closing the lid." : "")
+        }
+        return base
     }
 
     private func usageRow(_ title: String, days: Int) -> some View {
@@ -450,7 +527,7 @@ struct LicensesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Third-Party Licenses").font(.syHeadline).foregroundStyle(Color.syText)
-            ScrollView {
+            PYScrollView {
                 Text(Legal.notices ?? "Licenses are bundled with the app. See \(Legal.noticesURL)")
                     .font(.syCaption.monospaced())
                     .foregroundStyle(Color.syText)
@@ -504,5 +581,87 @@ struct SavedPromptRow: View {
         guard !body.isEmpty else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         PromptLibrary.shared.update(SavedPrompt(id: prompt.id, title: name.isEmpty ? PromptLibrary.title(for: body) : name, text: body))
+    }
+}
+
+enum SettingsTab {
+    static let all: [(id: String, title: String, icon: String)] = [
+        ("general", "General", "gearshape"),
+        ("accounts", "Accounts", "person.crop.circle"),
+        ("agents", "Agents", "terminal"),
+        ("integrations", "Integrations", "puzzlepiece.extension"),
+        ("iphone", "iPhone", "iphone"),
+        ("advanced", "Advanced", "wrench.and.screwdriver")
+    ]
+}
+
+struct SettingsTabBar: View {
+    @Binding var selection: String
+    @State private var hovered: String?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(SettingsTab.all, id: \.id) { tab in
+                let selected = selection == tab.id || (tab.id == "general" && !SettingsTab.all.contains { $0.id == selection })
+                Button {
+                    selection = tab.id
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 17, weight: .regular))
+                            .frame(height: 22)
+                        Text(tab.title)
+                            .font(.syCaption.weight(selected ? .semibold : .regular))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(selected ? Color.syAccent : Color.syMuted)
+                    .frame(width: 80)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.syText.opacity(selected ? 0.08 : hovered == tab.id ? 0.04 : 0)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PYPress())
+                .onScrollSafeHover { h in hovered = h ? tab.id : (hovered == tab.id ? nil : hovered) }
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+    }
+}
+
+struct SettingsWindowChrome: NSViewRepresentable {
+    func makeNSView(context: Context) -> ChromeView { ChromeView() }
+    func updateNSView(_ view: ChromeView, context: Context) { view.apply() }
+
+    final class ChromeView: NSView {
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didUpdateNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.apply() }
+                })
+            }
+            apply()
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        func apply() {
+            guard let window else { return }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
+            if window.toolbar != nil { window.toolbar = nil }
+            if Theme.isBrand, window.backgroundColor != .syWindow { window.backgroundColor = .syWindow }
+        }
     }
 }

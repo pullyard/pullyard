@@ -64,6 +64,6 @@ final class InterdiffTests: XCTestCase {
     }
 
     func testTimelineQueryCarriesReviewCommit() {
-        XCTAssertTrue(Q.pullRequest.contains("... on PullRequestReview { id author { login avatarUrl } state body bodyHTML createdAt url commit { oid } }"))
+        XCTAssertTrue(Q.pullRequest.contains("... on PullRequestReview { id author { __typename login avatarUrl } state body bodyHTML createdAt url commit { oid } }"))
     }
 }

@@ -144,8 +144,7 @@ final class ForgeHTTP {
             (data, status) = try await send(target, accept: "text/plain")
         }
         guard (200..<300).contains(status) else {
-            if status == 401 { throw APIError(message: "Token is invalid or revoked (401)", status: 401) }
-            throw APIError(message: "\(service) \(status): \(Self.message(data) ?? HTTPURLResponse.localizedString(forStatusCode: status))", status: status)
+            throw APIError.http(service, status: status, message: Self.message(data))
         }
         return String(decoding: data, as: UTF8.self)
     }
@@ -170,12 +169,11 @@ final class ForgeHTTP {
             guard next.scheme == "https" else { throw APIError(message: "\(service) sent an insecure log address") }
             let (blob, raw) = try await session.data(from: next)
             let code = (raw as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(code) else { throw APIError(message: "\(service) \(code): \(HTTPURLResponse.localizedString(forStatusCode: code))", status: code) }
+            guard (200..<300).contains(code) else { throw APIError.http(service, status: code, message: nil) }
             return String(decoding: blob, as: UTF8.self)
         }
         guard (200..<300).contains(status) else {
-            if status == 401 { throw APIError(message: "Token is invalid or revoked (401)", status: 401) }
-            throw APIError(message: "\(service) \(status): \(Self.message(data) ?? HTTPURLResponse.localizedString(forStatusCode: status))", status: status)
+            throw APIError.http(service, status: status, message: Self.message(data))
         }
         return String(decoding: data, as: UTF8.self)
     }
@@ -195,8 +193,7 @@ final class ForgeHTTP {
             (data, status) = try await send(target, method: method, body: body)
         }
         guard (200..<300).contains(status) else {
-            if status == 401 { throw APIError(message: "Token is invalid or revoked (401)", status: 401) }
-            throw APIError(message: "\(service) \(status): \(Self.message(data) ?? HTTPURLResponse.localizedString(forStatusCode: status))", status: status)
+            throw APIError.http(service, status: status, message: Self.message(data))
         }
         if allowEmpty, let empty = Empty() as? T { return empty }
         do {

@@ -12,6 +12,7 @@ struct NotificationsView: View {
     @State private var checkingCache = false
     @State private var rows = RowAppearTracker.shared("notifications")
     @State private var confirmMarkAll = false
+    @State private var pendingDone: [String: Task<Void, Never>] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,23 +28,24 @@ struct NotificationsView: View {
             List(selection: $selection) {
                 if let error, !items.isEmpty { ListErrorNote(message: error) { await load() } }
                 ForEach(items) { n in
-                    NotificationRow(item: n)
+                    NotificationRow(item: n, onDone: { requestDone(n) })
                         .rowAppear(n.id, rows)
                         .tag(n.id)
-                        .simultaneousGesture(TapGesture(count: 2).onEnded { if n.route == nil { openExternal(n) } })
+                        .pyListRow(selected: selection == n.id, trailing: 12)
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { open(n) })
                         .contextMenu {
-                            if n.unread { Button("Mark as read") { Task { await markRead(n) } } }
-                            Button("Done (remove from inbox)") { Task { await markDone(n) } }
-                            Button("Open in browser") { openInBrowser(n.webURL) }
+                            if n.unread { Button("Mark as Read") { Task { await markRead(n) } } }
+                            Button("Mark as Done") { requestDone(n) }
+                            Button("Open in Browser") { openInBrowser(n.webURL) }
                             if let ref = ShortLink.ref(route: n.route) {
-                                Button("Copy short link") { app.copyShortLink(ref) }
+                                Button("Copy Short Link") { app.copyShortLink(ref) }
                             }
                         }
                 }
             }
             .overlay {
                 if loading && !checkingCache && items.isEmpty {
-                    PullYardLoader(size: 44)
+                    SkeletonRows()
                 } else if let error, items.isEmpty {
                     ListErrorNote(message: error, centered: true) { await load() }
                 } else if items.isEmpty, !loading {
@@ -54,11 +56,16 @@ struct NotificationsView: View {
                 }
             }
             .onKeyPress(.return) {
-                guard let n = selected, n.route == nil else { return .ignored }
-                openExternal(n)
+                guard let n = selected else { return .ignored }
+                open(n)
                 return .handled
             }
-            .liveRefresh(updated: lastUpdated, refreshing: loading, error: items.isEmpty ? nil : error) { await load() }
+            .onKeyPress(characters: CharacterSet(charactersIn: "e")) { _ in
+                guard let n = selected else { return .ignored }
+                requestDone(n)
+                return .handled
+            }
+            .liveRefresh(updated: lastUpdated, refreshing: loading, error: items.isEmpty ? nil : error, delta: rows.lastDelta) { await load() }
             if items.count >= GitHubAPI.notificationPageSize {
                 Text("Showing the latest \(items.count) notifications. Mark some as done to see older ones.")
                     .font(.syCaption)
@@ -79,7 +86,7 @@ struct NotificationsView: View {
                 .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
             }
         }
-        .navigationTitle("Notifications")
+        .columnTitle("Notifications", subtitle: subtitle)
         .panelToolbar {
             ToolbarItem {
                 Button { confirmMarkAll = true } label: { Label("Mark all read", systemImage: "checkmark.circle") }
@@ -94,18 +101,29 @@ struct NotificationsView: View {
             guard let id, let n = items.first(where: { $0.id == id }) else { return }
             guard let route = n.route else { return }
             app.select(route)
-            if n.unread { Task { await markRead(n, quiet: true) } }
         }
         .confirmationDialog("Mark all notifications as read?", isPresented: $confirmMarkAll) {
-            Button("Mark All as Read") { Task { await markAll() } }
+            Button("Mark all as read") { Task { await markAll() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(items.count >= GitHubAPI.notificationPageSize ? "This also marks notifications that aren't loaded in this list." : "Every unread notification in your inbox is marked as read.")
+            Text(items.count >= GitHubAPI.notificationPageSize ? "This also marks notifications that aren’t loaded in this list." : "Every unread notification is marked as read.")
         }
+    }
+
+    private var subtitle: String {
+        let unread = items.filter(\.unread).count
+        if showAll { return items.isEmpty ? "" : plural(items.count, "notification", "notifications") + (unread > 0 ? " · \(unread) unread" : "") }
+        return unread == 0 ? "All caught up" : "\(unread) unread"
     }
 
     private var selected: NotificationThread? {
         selection.flatMap { id in items.first { $0.id == id } }
+    }
+
+    private func open(_ n: NotificationThread) {
+        guard let route = n.route else { return openExternal(n) }
+        app.select(route)
+        if n.unread { Task { await markRead(n, quiet: true) } }
     }
 
     private func openExternal(_ n: NotificationThread) {
@@ -131,7 +149,7 @@ struct NotificationsView: View {
             let snap = await ListCache.load([NotificationThread].self, account: account, key: key)
             checkingCache = false
             if let snap, all == showAll, app.api === api {
-                rows.ingest(snap.value.map(\.id), mode: .silent)
+                rows.ingest(snap.value.map(\.id), mode: .silent, signatures: Dictionary(snap.value.map { ($0.id, "\($0.updatedAt.timeIntervalSince1970)") }, uniquingKeysWith: { a, _ in a }))
                 loadedKey = viewKey
                 items = snap.value
                 lastUpdated = snap.saved
@@ -143,7 +161,7 @@ struct NotificationsView: View {
         do {
             let fetched = try await request
             guard all == showAll, app.api === api else { return }
-            rows.ingest(fetched.map(\.id), mode: loadedKey == viewKey ? .refresh : .cascade)
+            rows.ingest(fetched.map(\.id), mode: loadedKey == viewKey ? .refresh : .cascade, signatures: Dictionary(fetched.map { ($0.id, "\($0.updatedAt.timeIntervalSince1970)") }, uniquingKeysWith: { a, _ in a }))
             loadedKey = viewKey
             items = fetched
             lastUpdated = Date()
@@ -173,14 +191,35 @@ struct NotificationsView: View {
         ListCache.remove(account: account, key: Self.cacheKey(!showAll))
     }
 
-    private func markDone(_ n: NotificationThread) async {
+    private func requestDone(_ n: NotificationThread) {
+        guard pendingDone[n.id] == nil, let index = items.firstIndex(where: { $0.id == n.id }) else { return }
+        let next = items.indices.contains(index + 1) ? items[index + 1].id : (index > 0 ? items[index - 1].id : nil)
+        withAnimation(Motion.quick) { _ = items.remove(at: index) }
+        if selection == n.id { selection = next }
+        if n.unread { app.unreadCount = max(0, app.unreadCount - 1) }
+        pendingDone[n.id] = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            pendingDone[n.id] = nil
+            await commitDone(n, at: index)
+        }
+        app.showToast("Done · \(n.subject.title)", action: ToastAction(title: "Undo") {
+            pendingDone[n.id]?.cancel()
+            pendingDone[n.id] = nil
+            withAnimation(Motion.quick) { items.insert(n, at: min(index, items.count)) }
+            if n.unread { app.unreadCount += 1 }
+        })
+    }
+
+    private func commitDone(_ n: NotificationThread, at index: Int) async {
         guard let api = app.api else { return }
         do { try await api.markNotificationDone(n.id) } catch {
-            if !isCancellation(error) { app.showToast("Couldn’t mark as done: \(error.localizedDescription)", isError: true) }
+            if isCancellation(error) { return }
+            app.showToast("Couldn’t mark as done: \(error.localizedDescription)", isError: true)
+            withAnimation(Motion.quick) { items.insert(n, at: min(index, items.count)) }
+            if n.unread { app.unreadCount += 1 }
             return
         }
-        items.removeAll { $0.id == n.id }
-        if n.unread { app.unreadCount = max(0, app.unreadCount - 1) }
         persistChange()
     }
 
@@ -198,15 +237,20 @@ struct NotificationsView: View {
 
 struct NotificationRow: View {
     let item: NotificationThread
+    var onDone: (() -> Void)?
+    @State private var hovering = false
+
+    private var repoName: String {
+        item.repository.fullName.split(separator: "/").last.map(String.init) ?? item.repository.fullName
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Circle().fill(item.unread ? Color.sySky : .clear).frame(width: 7, height: 7).padding(.top, 7).accessibilityLabel("Unread").accessibilityHidden(!item.unread)
+            Circle().fill(item.unread ? Color.sySky : .clear).frame(width: 7, height: 7).padding(.top, 6).accessibilityLabel("Unread").accessibilityHidden(!item.unread)
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.14)))
+                .font(.syIcon(12, weight: .regular))
+                .foregroundStyle(Color.syMuted)
+                .frame(width: 16, height: 18)
                 .accessibilityLabel(typeTitle)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.subject.title).font(.syBody)
@@ -214,17 +258,36 @@ struct NotificationRow: View {
                     .fontWeight(item.unread ? .semibold : .regular)
                     .foregroundStyle(item.unread ? Color.syText : Color.syMuted)
                 HStack(spacing: 5) {
-                    Avatar(url: item.repository.owner?.avatarUrl, size: 13)
-                    Text(item.repository.fullName).lineLimit(1).foregroundStyle(Color.syMuted)
+                    Text(repoName).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.syMuted)
                     Text("·").foregroundStyle(Color.syDim)
-                    Text(reason).lineLimit(1).foregroundStyle(reasonColor)
+                    Text(reason).lineLimit(1).foregroundStyle(reasonColor).layoutPriority(1)
                     Text("·").foregroundStyle(Color.syDim)
-                    Text(Fmt.rel(item.updatedAt)).lineLimit(1).foregroundStyle(Color.syDim)
+                    Text(Fmt.rel(item.updatedAt)).lineLimit(1).fixedSize().foregroundStyle(Color.syDim)
                 }
                 .font(.syCaption)
+                .help(item.repository.fullName)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .overlay(alignment: .trailing) {
+            if let onDone, hovering {
+                Button(action: onDone) {
+                    Image(systemName: "checkmark")
+                        .font(.syIcon(11))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.syMuted)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.syRaised))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.syLine))
+                .help("Done (E)")
+                .accessibilityLabel("Done")
+            }
+        }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
     }
 
     private var icon: String {

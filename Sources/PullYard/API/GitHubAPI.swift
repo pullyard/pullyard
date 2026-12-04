@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct APIError: LocalizedError {
     let message: String
@@ -8,8 +9,46 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 
     static func unreadable(_ service: String, _ error: Error) -> APIError {
-        APIError(message: "\(service) sent a response PullYard couldn't read. Try again; if it keeps happening, check for an update.", detail: String(describing: error))
+        APIError(message: "\(service) sent a response PullYard couldn’t read. Try again; if it keeps happening, check for an update.", detail: String(describing: error))
     }
+
+    static func http(_ service: String, status: Int, message raw: String?) -> APIError {
+        let server = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let said = server?.isEmpty == false ? server : nil
+        let technical = "HTTP \(status)" + (said.map { " · \($0)" } ?? "")
+        let text: String
+        switch status {
+        case 401:
+            text = "\(service) no longer accepts this account’s token. Sign in again to keep things updating."
+        case 429:
+            text = "\(service) rate limit reached. Try again in a minute."
+        case 403 where said?.lowercased().contains("rate limit") == true:
+            text = "\(service) rate limit reached. Try again in a minute."
+        case 403:
+            text = "\(service) didn’t allow this. The account may not have access, or its token is missing a permission."
+        case 404, 410:
+            text = "\(service) can’t find this. It may have been moved or deleted, or this account can’t see it."
+        case 405:
+            text = "\(service) won’t allow this right now."
+        case 409:
+            text = "\(service) reports a conflict. Refresh and try again."
+        case 500...:
+            text = "\(service) isn’t responding properly right now. Try again in a minute."
+        default:
+            text = said.map { "\(service): \($0)" } ?? "\(service) couldn’t complete the request."
+        }
+        technicalDetails.withLock { cache in
+            if cache.count > 64 { cache.removeAll() }
+            cache[text] = technical
+        }
+        return APIError(message: text, status: status, detail: technical)
+    }
+
+    static func technicalDetail(for message: String) -> String? {
+        technicalDetails.withLock { $0[message] }
+    }
+
+    private static let technicalDetails = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
 }
 
 private struct GraphQLError: Decodable {
@@ -181,11 +220,8 @@ final class GitHubAPI {
     private func check(_ response: URLResponse, _ data: Data) throws {
         guard let http = response as? HTTPURLResponse else { return }
         guard !(200..<300).contains(http.statusCode), http.statusCode != 304 else { return }
-        let msg = (try? JSONDecoder().decode(RESTMessage.self, from: data))?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-        if http.statusCode == 401 {
-            throw APIError(message: "Token is invalid or revoked (401)", status: 401)
-        }
-        throw APIError(message: "GitHub \(http.statusCode): \(msg)", status: http.statusCode)
+        let msg = (try? JSONDecoder().decode(RESTMessage.self, from: data))?.message
+        throw APIError.http("GitHub", status: http.statusCode, message: msg)
     }
 
     func graphQL<T: Decodable>(_ query: String, _ variables: [String: Any?] = [:], strict: Bool = false) async throws -> T {
@@ -221,7 +257,7 @@ final class GitHubAPI {
 
     private static func describe(_ e: GraphQLError) -> String {
         if e.type == "INSUFFICIENT_SCOPES" {
-            return "Insufficient token scopes: \(e.message)"
+            return "This GitHub token is missing a permission. Sign in again with a token that has it. GitHub says: \(e.message)"
         }
         return e.message
     }

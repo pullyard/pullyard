@@ -90,13 +90,11 @@ enum StackViewMode: String {
 
 struct StackTab: View {
     static let modeKey = "stack.view"
-    static let supportAskedKey = "stack.graphSupportShown"
 
     let model: PRDetailModel
     let tree: StackTree
     @Environment(AppModel.self) private var app
     @AppStorage(StackTab.modeKey) private var mode = StackViewMode.list.rawValue
-    @AppStorage(StackTab.supportAskedKey) private var supportAsked = false
     @State private var loading: Int?
     @State private var view: StackViewport?
     @State private var size: CGSize = .zero
@@ -106,6 +104,7 @@ struct StackTab: View {
     @State private var notesFor: Int?
     @State private var refreshingStack = false
     @State private var cache = StackGeometryCache()
+    @State private var action: StackActionRun?
     private let notes = StackNotes.shared
 
     private var geometry: StackGeometry {
@@ -143,6 +142,10 @@ struct StackTab: View {
                     .foregroundStyle(Color.syMuted)
                     .lineLimit(1)
                 Spacer()
+                StackActionsMenu(tree: tree) { op in
+                    withAnimation(Motion.quick) { action = StackActionRun(operation: op, tree: tree) }
+                }
+                .disabled(action?.running == true)
                 Button {
                     Task {
                         refreshingStack = true
@@ -151,7 +154,7 @@ struct StackTab: View {
                     }
                 } label: {
                     if refreshingStack {
-                        PullYardLoader(size: 22)
+                        PYLoader(size: 12, label: "Refreshing")
                     } else {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -180,6 +183,15 @@ struct StackTab: View {
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                Group {
+                    if let action {
+                        StackActionCard(run: action, tree: tree, confirm: { start(action) }, close: { withAnimation(Motion.quick) { self.action = nil } })
+                    }
+                }
+                .padding(12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .onChange(of: tree) { bindInput() }
         .onChange(of: notesFor) { bindInput() }
@@ -188,25 +200,15 @@ struct StackTab: View {
 
     private func switchMode(_ next: StackViewMode) {
         mode = next.rawValue
-        guard next == .graph, !supportAsked else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { askForSupport() }
     }
 
-    private func askForSupport() {
-        guard !supportAsked, isGraph else { return }
-        supportAsked = true
-        let alert = NSAlert()
-        alert.messageText = "Like the stack graph?"
-        alert.informativeText = "PullYard is free and built by one developer. If it saves you time, you can be part of it by buying a pizza that keeps it going. We only ask once."
-        alert.addButton(withTitle: "Buy a Pizza 🍕")
-        alert.addButton(withTitle: "OK")
-        let handle: (NSApplication.ModalResponse) -> Void = { response in
-            if response == .alertFirstButtonReturn { openInBrowser(Support.pizzaURL) }
-        }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            alert.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            handle(alert.runModal())
+    private func start(_ run: StackActionRun) {
+        let base = tree.base
+        guard let api = model.api else { return }
+        Task {
+            await run.run(api: api, repo: model.ref.repo, base: base)
+            await model.loadStack(force: true)
+            app.refresh()
         }
     }
 
@@ -790,7 +792,7 @@ private struct StackListRow: View {
                 .foregroundStyle(onPath ? Color.syIndigo : Color.syDim)
                 .frame(width: 14)
             StateBadge(state: node.visualState, compact: true)
-            Text("#\(node.number)").font(.syCallout.weight(.semibold)).foregroundStyle(Color.syMuted)
+            Text("#\(node.number)").font(.syCallout.weight(.semibold)).foregroundStyle(node.visualState.color)
             Text(node.title)
                 .font(.syCallout.weight(current ? .semibold : .regular))
                 .lineLimit(1)
@@ -799,9 +801,9 @@ private struct StackListRow: View {
                 Text(key).font(.syCaption.monospaced()).foregroundStyle(Color.syMuted)
             }
             if hasSession {
-                Image(systemName: "terminal").font(.syCaption).foregroundStyle(Color.syMuted).help("Has a Claude Code session").accessibilityLabel("Has a Claude Code session")
+                Image(systemName: "terminal").font(.syCaption).foregroundStyle(Color.syMuted).help("Has an agent session").accessibilityLabel("Has an agent session")
             }
-            BranchChip(name: node.headRefName, color: current ? .syViolet : .sySlate)
+            BranchChip(name: node.headRefName, color: current ? .sySky : .sySlate)
             Button(action: onNote) {
                 if noteCount > 0 {
                     Label("\(noteCount)", systemImage: "note.text").labelStyle(.titleAndIcon).foregroundStyle(Color.syAmber)
@@ -809,12 +811,12 @@ private struct StackListRow: View {
                     Image(systemName: "note.text.badge.plus").foregroundStyle(hovered ? Color.syMuted : Color.syDim)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .font(.syCaption.weight(.semibold))
             .help(noteCount > 0 ? plural(noteCount, "note", "notes") + " — click to open" : "Add a note")
             .accessibilityLabel(noteCount > 0 ? plural(noteCount, "note", "notes") : "Add a note")
             if opening {
-                ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                PYLoader(size: 12).frame(width: 14, height: 14)
             }
             StatusPill(status: node.status)
         }
@@ -826,13 +828,13 @@ private struct StackListRow: View {
         )
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(current || opening ? Color.syIndigo.opacity(0.5) : Color.clear))
         .contentShape(Rectangle())
-        .onHover { hovered = $0 }
+        .onScrollSafeHover { hovered = $0 }
         .onTapGesture(perform: onOpen)
         .contextMenu {
             Button("Open #\(node.number)", action: onOpen).disabled(current)
             Button(noteCount > 0 ? "Notes…" : "Add note…", action: onNote)
             Divider()
-            Button("Copy branch name") { copyToPasteboard(node.headRefName) }
+            Button("Copy Branch Name") { copyToPasteboard(node.headRefName) }
         }
     }
 }
@@ -883,12 +885,12 @@ private struct StackCard: View, Equatable {
                         Image(systemName: "note.text.badge.plus").foregroundStyle(Color.syDim)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .font(.syCaption.weight(.semibold))
                 .help(noteCount > 0 ? plural(noteCount, "note", "notes") + " — click to open" : "Add a note")
                 .accessibilityLabel(noteCount > 0 ? plural(noteCount, "note", "notes") : "Add a note")
                 if opening {
-                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                    PYLoader(size: 12).frame(width: 14, height: 14)
                 }
                 StatusPill(status: node.status)
             }
@@ -907,8 +909,8 @@ private struct StackCard: View, Equatable {
                     } label: {
                         Text(session.title).lineLimit(1).truncationMode(.tail).foregroundStyle(Color.syAccent)
                     }
-                    .buttonStyle(.plain)
-                    .help("Resume Claude Code session")
+                    .buttonStyle(PYPress())
+                    .help("Resume agent session")
                 }
                 .font(.syCaption)
             }
@@ -939,7 +941,7 @@ private struct StackCard: View, Equatable {
             Button("Open #\(node.number)", action: onOpen).disabled(current)
             Button(noteCount > 0 ? "Notes…" : "Add note…", action: onNote)
             Divider()
-            Button("Copy branch name") { copyToPasteboard(node.headRefName) }
+            Button("Copy Branch Name") { copyToPasteboard(node.headRefName) }
         }
         .help(current ? "#\(node.number) \(node.title) · \(node.author.map { "@\($0)" } ?? "") — click to center" : "#\(node.number) \(node.title) · \(node.author.map { "@\($0)" } ?? "") — click to open")
     }
@@ -970,7 +972,7 @@ private struct CompactStackCard: View, Equatable {
             Rectangle().fill(status.color).frame(width: 14)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    Text("#\(node.number)").font(.system(size: 40, weight: .bold))
+                    Text("#\(node.number)").font(.system(size: 40, weight: .semibold))
                     if hasNotes {
                         Image(systemName: "note.text").font(.system(size: 30)).foregroundStyle(Color.syAmber)
                     }
