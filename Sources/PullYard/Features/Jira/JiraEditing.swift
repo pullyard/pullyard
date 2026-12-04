@@ -103,6 +103,10 @@ extension JiraClient {
         throw lastError ?? APIError(message: "Couldn’t search Jira people")
     }
 
+    func meUser() async throws -> JiraUser? {
+        JiraUser.parse(try json(try await request("/rest/api/2/myself")))
+    }
+
     func update(_ key: String, fields: [String: Any]) async throws {
         _ = try await request("/rest/api/2/issue/\(key)", method: "PUT", body: ["fields": fields])
     }
@@ -127,5 +131,31 @@ extension JiraClient {
         } else {
             _ = try await request("/rest/agile/1.0/backlog/issue", method: "POST", body: ["issues": [key]])
         }
+    }
+}
+
+@MainActor
+enum JiraMe {
+    private static var cache: [String: JiraUser] = [:]
+    private static var pending: [String: Task<JiraUser?, Never>] = [:]
+
+    static func cached(_ client: JiraClient?) -> JiraUser? {
+        client.flatMap { cache[key($0)] }
+    }
+
+    private static func key(_ client: JiraClient) -> String {
+        client.base.absoluteString + "#" + String(client.authorization.hashValue)
+    }
+
+    static func load(_ client: JiraClient?) async -> JiraUser? {
+        guard let client else { return nil }
+        let id = key(client)
+        if let me = cache[id] { return me }
+        let task = pending[id] ?? Task { try? await client.meUser() }
+        pending[id] = task
+        let me = await task.value
+        pending[id] = nil
+        if let me { cache[id] = me }
+        return me
     }
 }

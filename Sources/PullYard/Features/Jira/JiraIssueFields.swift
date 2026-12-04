@@ -139,6 +139,7 @@ struct JiraIssueFields: View {
 
     private func loadInfo() async {
         guard let client else { return }
+        Task { _ = await JiraMe.load(client) }
         do { info = try await client.editInfo(issue.key) } catch { self.error = error.localizedDescription }
     }
 
@@ -234,8 +235,21 @@ struct JiraPeoplePicker: View {
     let onPick: (JiraUser?) -> Void
     @State private var query = ""
     @State private var people: [JiraUser] = []
+    @State private var me: JiraUser?
     @State private var loading = true
     @State private var error: String?
+
+    private var shownMe: JiraUser? {
+        guard let me else { return nil }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.isEmpty || me.displayName.localizedCaseInsensitiveContains(q) || (me.email?.localizedCaseInsensitiveContains(q) ?? false) else { return nil }
+        return me
+    }
+
+    private var others: [JiraUser] {
+        guard let me else { return people }
+        return people.filter { $0.id != me.id }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -247,6 +261,11 @@ struct JiraPeoplePicker: View {
                 .padding(.bottom, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    if let me = shownMe {
+                        JiraPickRow(selected: me.id == current?.id, title: me.displayName, subtitle: "You") {
+                            Avatar(url: me.avatar, size: 22)
+                        } action: { onPick(me) }
+                    }
                     if allowsNone, query.isEmpty {
                         JiraPickRow(selected: current == nil, title: "Unassigned") {
                             Image(systemName: "person.crop.circle.badge.questionmark").foregroundStyle(Color.syMuted)
@@ -260,14 +279,14 @@ struct JiraPeoplePicker: View {
                         }
                         .padding(10)
                     }
-                    ForEach(people) { p in
+                    ForEach(others) { p in
                         JiraPickRow(selected: p.id == current?.id, title: p.displayName, subtitle: p.email) {
                             Avatar(url: p.avatar, size: 22)
                         } action: { onPick(p) }
                     }
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syRed).padding(10)
-                    } else if !loading && people.isEmpty {
+                    } else if !loading && others.isEmpty && shownMe == nil {
                         Text("Nobody matches").font(.syCaption).foregroundStyle(Color.syMuted).padding(10)
                     }
                 }
@@ -277,6 +296,10 @@ struct JiraPeoplePicker: View {
         }
         .padding(6)
         .frame(width: 300)
+        .task {
+            if me == nil { me = JiraMe.cached(client) }
+            if me == nil { me = await JiraMe.load(client) }
+        }
         .task(id: query) {
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, let client else { return }
