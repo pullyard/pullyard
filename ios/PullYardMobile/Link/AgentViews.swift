@@ -1043,8 +1043,7 @@ struct AgentChatView: View {
     @State private var lastCount = 0
     @State private var confirmClose = false
     @State private var editingItem: PYLinkItem?
-    @State private var diffItem: PYLinkItem?
-    @State private var toolItem: PYLinkItem?
+    @State private var sheets = AgentChatSheets()
     @State private var searching = false
     @State private var searchQuery = ""
     @State private var searchIndex = 0
@@ -1251,12 +1250,7 @@ struct AgentChatView: View {
             if let message { feedback.info(message); dictation.error = nil }
         }
         .onDisappear { if dictation.isRecording { dictation.stop() } }
-        .sheet(item: $diffItem) { item in
-            AgentDiffSheet(item: item, session: session).pySheetStyle()
-        }
-        .sheet(item: $toolItem) { item in
-            AgentToolSheet(item: item, session: session).pySheetStyle()
-        }
+        .background(AgentChatSheetHost(sheets: sheets, session: session))
         .confirmationDialog("Close this session?", isPresented: $confirmClose, titleVisibility: .visible) {
             Button("Close session", role: .destructive) { closeSession() }
             Button("Cancel", role: .cancel) {}
@@ -1308,8 +1302,9 @@ struct AgentChatView: View {
         } else {
             insertion = .opacity.combined(with: .offset(y: 16))
         }
-        let diff: (() -> Void)? = isTool ? { diffItem = item } : nil
-        let detail: (() -> Void)? = isTool ? { toolItem = item } : nil
+        let sheets = sheets
+        let diff: (() -> Void)? = isTool ? { sheets.diff = item } : nil
+        let detail: (() -> Void)? = isTool ? { sheets.tool = item } : nil
         let queue: ((Bool) -> Void)? = item.queued == true ? { now in link.queue(item, now: now, in: session) } : nil
         return VStack(alignment: .leading, spacing: 10) {
             if let mark { AgentTimeSeparator(date: mark) }
@@ -1804,6 +1799,28 @@ struct AgentChatView: View {
                 feedback.error(error, key: "agent-attach")
             }
         }
+    }
+}
+
+@MainActor
+final class AgentChatSheets: ObservableObject {
+    @Published var diff: PYLinkItem?
+    @Published var tool: PYLinkItem?
+}
+
+private struct AgentChatSheetHost: View {
+    @ObservedObject var sheets: AgentChatSheets
+    let session: String
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .sheet(item: $sheets.diff) { item in
+                AgentDiffSheet(item: item, session: session).pySheetStyle()
+            }
+            .sheet(item: $sheets.tool) { item in
+                AgentToolSheet(item: item, session: session).pySheetStyle()
+            }
     }
 }
 

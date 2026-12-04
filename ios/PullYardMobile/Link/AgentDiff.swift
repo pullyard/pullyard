@@ -82,7 +82,7 @@ struct AgentDiffSheet: View {
                     }
                 }
             }
-            .background(BrandBackdrop())
+            .background(ReadingBackdrop())
             .navigationTitle((diff?.path ?? item.text).split(separator: "/").last.map(String.init) ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .top, spacing: 0) {
