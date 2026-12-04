@@ -1,13 +1,13 @@
 import SwiftUI
 
-struct SidebarCustomizeSheet: View {
-    struct Row: Identifiable {
+struct SidebarCustomizeSheet: View, Equatable {
+    struct Row: Identifiable, Equatable {
         let id: String
         let title: String
         let icon: String
     }
 
-    struct Group: Identifiable {
+    struct Group: Identifiable, Equatable {
         let key: String
         let title: String
         let hideable: Bool
@@ -20,6 +20,10 @@ struct SidebarCustomizeSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var sectionKeys: [String] { groups.filter(\.hideable).map(\.key) }
+
+    nonisolated static func == (lhs: SidebarCustomizeSheet, rhs: SidebarCustomizeSheet) -> Bool {
+        lhs.groups == rhs.groups
+    }
 
     var body: some View {
         VStack(spacing: 0) {

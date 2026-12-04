@@ -447,6 +447,7 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .sheet(isPresented: Binding(get: { layout.customizing }, set: { layout.customizing = $0 })) {
             SidebarCustomizeSheet(groups: customizeGroups)
+                .equatable()
         }
         .background(SidebarHighlightOff())
         .environment(\.sidebarCompact, compact)

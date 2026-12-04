@@ -819,7 +819,7 @@ struct PYLinkBridge {
         var mediaType: String
     }
 
-    private static let maxMediaBytes = 20 * 1024 * 1024
+    nonisolated private static let maxMediaBytes = 20 * 1024 * 1024
 
     private func mediaSource(_ message: PYLinkMessage) -> MediaSource? {
         guard let tab = tab(message.session), let chat = tab.chat, let itemID = message.replacesItem, let mediaID = message.media else { return nil }
