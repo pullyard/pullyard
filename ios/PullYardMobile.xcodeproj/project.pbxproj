@@ -90,7 +90,9 @@
 		F2480A6955CCD4AB302227DB /* LogoMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960D80A6217273D4ADFA762B /* LogoMark.swift */; };
 		F3685C0831F795EA5528C863 /* CreatePullView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 127360F43A2B43F3766FC2DA /* CreatePullView.swift */; };
 		F3E1B1E8C0E98071559D75A5 /* PYLinkIroh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9F1FEBE741DDBE8177BA81 /* PYLinkIroh.swift */; };
+		F4E5B27B8B91C123E02D5BDC /* AgentChatExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB76D2BEF96AC691824B6705 /* AgentChatExtras.swift */; };
 		F68C66514A56887F1B265E54 /* CIActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0C66F8D185CD5194B079AE /* CIActivity.swift */; };
+		F9A3D991A274E45A63D40F64 /* CodeHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4726C25F7D2E2A817E9871E6 /* CodeHighlighter.swift */; };
 		FA8B1E3E155FB5CA071BEB10 /* SpeechDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12EA75BC142A779E1B233F7D /* SpeechDictation.swift */; };
 		FE3185933D64017FD5F03977 /* JiraKeyFinderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7ACC95A77417C6758DB98D1 /* JiraKeyFinderTests.swift */; };
 		FE8B3F91653EC44B4BD8D825 /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7656F08929BF5CF832079205 /* ProjectsView.swift */; };
@@ -160,6 +162,7 @@
 		3CF0EA1A483B65C3A656E233 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		4127AF0EAFF3D7141F27CD40 /* JiraStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JiraStore.swift; sourceTree = "<group>"; };
 		435E8F2A21391A7806B96123 /* KeyboardDismisser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDismisser.swift; sourceTree = "<group>"; };
+		4726C25F7D2E2A817E9871E6 /* CodeHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeHighlighter.swift; sourceTree = "<group>"; };
 		492802CE69238D7B67870B90 /* LinkClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkClient.swift; sourceTree = "<group>"; };
 		4E906B2E7B97FCF8016A2F05 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
 		4FEA9E8ED657C416009BF3B6 /* PullYardWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = PullYardWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -209,6 +212,7 @@
 		E371F51D2299F6292593D247 /* AgentDiffBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentDiffBuilderTests.swift; sourceTree = "<group>"; };
 		E7ACC95A77417C6758DB98D1 /* JiraKeyFinderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JiraKeyFinderTests.swift; sourceTree = "<group>"; };
 		E89E11B5D2A4EE80E9B6378A /* JiraViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JiraViews.swift; sourceTree = "<group>"; };
+		EB76D2BEF96AC691824B6705 /* AgentChatExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentChatExtras.swift; sourceTree = "<group>"; };
 		EBD4F0DC8CF7BE8F81827D8C /* DeviceFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFlow.swift; sourceTree = "<group>"; };
 		ECB22B19338EC4FCC87BFDAB /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		EEFDE3973B2CC94C18370636 /* VoyageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoyageTests.swift; sourceTree = "<group>"; };
@@ -279,6 +283,7 @@
 				674809AA8E4123FA4CFAF63B /* AgentAttachments.swift */,
 				3900DA87205AA8E39A43B224 /* AgentChatCards.swift */,
 				329755E97598A0FD544404C4 /* AgentChatControls.swift */,
+				EB76D2BEF96AC691824B6705 /* AgentChatExtras.swift */,
 				9FB61A105BB03E558C69DE47 /* AgentChatMedia.swift */,
 				DB4C92BC2581DAE0A5BD419C /* AgentDiff.swift */,
 				27F6FC6D4BF5F53082FC327C /* AgentLaunchViews.swift */,
@@ -302,6 +307,7 @@
 				4E906B2E7B97FCF8016A2F05 /* AppTheme.swift */,
 				217D8A69A51C4BD4F78683B0 /* Assets.xcassets */,
 				25B274088D0F1FDAC407D400 /* BackgroundSync.swift */,
+				4726C25F7D2E2A817E9871E6 /* CodeHighlighter.swift */,
 				127360F43A2B43F3766FC2DA /* CreatePullView.swift */,
 				AC50A581502EF04854200F81 /* DemoData.swift */,
 				EBD4F0DC8CF7BE8F81827D8C /* DeviceFlow.swift */,
@@ -543,6 +549,7 @@
 				FF7A2D02F762BA8BCC2827C6 /* AgentAttachments.swift in Sources */,
 				55C32068C04E1E0C93029661 /* AgentChatCards.swift in Sources */,
 				889F724FAD97F683CA6A89C0 /* AgentChatControls.swift in Sources */,
+				F4E5B27B8B91C123E02D5BDC /* AgentChatExtras.swift in Sources */,
 				81566D463AF6194CA768109A /* AgentChatMedia.swift in Sources */,
 				042EA54DFC173892B0F74399 /* AgentDiff.swift in Sources */,
 				E58580437C54D029649AC68A /* AgentLaunchViews.swift in Sources */,
@@ -554,6 +561,7 @@
 				C3A92D0D40D42786058EDC4C /* AppTheme.swift in Sources */,
 				A0B2207DDD4EB19A571B3DE2 /* BackgroundSync.swift in Sources */,
 				F68C66514A56887F1B265E54 /* CIActivity.swift in Sources */,
+				F9A3D991A274E45A63D40F64 /* CodeHighlighter.swift in Sources */,
 				F3685C0831F795EA5528C863 /* CreatePullView.swift in Sources */,
 				EA6A54B14DC2A5F6BFB3CCC3 /* CredentialVault.swift in Sources */,
 				2BB15762897716909F534C3C /* DemoData.swift in Sources */,

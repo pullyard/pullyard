@@ -230,18 +230,33 @@ struct AgentSlashSuggestions: View {
 struct AgentToolSheet: View {
     let item: PYLinkItem
     let session: String
-    @ObservedObject private var link = LinkClient.shared
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            AgentToolDetail(item: item, session: session)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
+        }
+    }
+}
+
+struct AgentToolDetail: View {
+    let item: PYLinkItem
+    let session: String
+    @ObservedObject private var link = LinkClient.shared
     @AppStorage("mobile.tool.wrap") private var wrap = true
     @State private var input = ""
     @State private var output = ""
+    @State private var children: [PYLinkItem] = []
+    @State private var child: PYLinkItem?
     @State private var loaded = false
     @State private var error: String?
 
     private static let chunkLines = 120
 
     var body: some View {
-        NavigationStack {
             Group {
                 if let error, !loaded {
                     PYEmptyState(title: "Couldn't load this step", message: error)
@@ -257,6 +272,7 @@ struct AgentToolSheet: View {
                             if !media.isEmpty {
                                 AgentMediaGrid(entries: media, item: item.id, session: session)
                             }
+                            if !children.isEmpty { steps }
                             if !input.isEmpty { block(title: "Input", text: input) }
                             block(title: "Output", text: output.isEmpty ? L("No output.") : output)
                         }
@@ -267,8 +283,10 @@ struct AgentToolSheet: View {
             .background(ReadingBackdrop())
             .navigationTitle(item.tool ?? L("Step"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: Binding(get: { child != nil }, set: { if !$0 { child = nil } })) {
+                if let child { AgentToolDetail(item: child, session: session) }
+            }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { wrap.toggle() } label: { Image(systemName: wrap ? "text.alignleft" : "arrow.left.and.right.text.vertical") }
                         .accessibilityLabel(wrap ? "Don't wrap lines" : "Wrap lines")
@@ -278,16 +296,46 @@ struct AgentToolSheet: View {
                     }
                 }
             }
-        }
         .task {
             do {
                 let detail = try await link.toolDetail(item, in: session)
                 input = detail.input
                 output = detail.output
+                children = detail.children
                 loaded = true
             } catch {
                 self.error = error.localizedDescription
             }
+        }
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(String(format: L("%d steps"), children.count)).mobileFont(size: 13, weight: .semibold).foregroundStyle(MobileTheme.muted).textCase(.uppercase)
+            VStack(spacing: 0) {
+                ForEach(children) { step in
+                    Button { child = step } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: step.status == "error" ? "xmark.circle.fill" : step.status == "running" ? "gearshape.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(step.status == "error" ? MobileTheme.red : step.status == "running" ? MobileTheme.amber : MobileTheme.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(step.tool ?? L("Tool")).mobileFont(size: 13, weight: .semibold).foregroundStyle(MobileTheme.ink)
+                                if !step.text.isEmpty {
+                                    Text(step.text).font(.system(size: 12, design: .monospaced)).foregroundStyle(MobileTheme.muted).lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(MobileTheme.muted).padding(.top, 2)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pyPlain)
+                    if step.id != children.last?.id { Divider().padding(.leading, 34) }
+                }
+            }
+            .background(MobileTheme.readingSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 

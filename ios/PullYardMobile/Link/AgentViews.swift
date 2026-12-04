@@ -1045,6 +1045,11 @@ struct AgentChatView: View {
     @State private var editingItem: PYLinkItem?
     @State private var diffItem: PYLinkItem?
     @State private var toolItem: PYLinkItem?
+    @State private var searching = false
+    @State private var searchQuery = ""
+    @State private var searchIndex = 0
+    @State private var mentions: [AgentFileSuggestion] = []
+    @State private var mentionTask: Task<Void, Never>?
     @State private var showCamera = false
     @StateObject private var dictation = SpeechDictation()
     @State private var dictationBase = ""
@@ -1084,8 +1089,11 @@ struct AgentChatView: View {
                         if chat.hasOlder {
                             olderRow(chat, proxy: proxy).id("older")
                         }
-                        ForEach(chat.older + chat.items) { item in
-                            itemView(item, in: chat)
+                        let all = chat.older + chat.items
+                        let marks = AgentTimeSeparator.marks(all)
+                        let current = currentMatch
+                        ForEach(all) { item in
+                            itemView(item, in: chat, mark: marks[item.id], highlighted: current == item.id)
                         }
                         ForEach(chat.state.pending) { permission in
                             permissionView(permission)
@@ -1156,6 +1164,7 @@ struct AgentChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .safeAreaInset(edge: .top, spacing: 0) { topPanel }
         .overlay { AgentDropOverlay(active: dropTargeted) }
         .onDrop(of: [.image, .fileURL, .data], isTargeted: $dropTargeted) { providers in
             Task { await add(providers) }
@@ -1197,6 +1206,10 @@ struct AgentChatView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if !searching {
+                    Button { withAnimation(.snappy) { searching = true } } label: { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel("Search in chat")
+                }
                 if chat?.state.busy == true {
                     Button { link.stop(session) } label: { Image(systemName: "stop.circle.fill").foregroundStyle(MobileTheme.red) }
                         .accessibilityLabel("Stop")
@@ -1210,7 +1223,10 @@ struct AgentChatView: View {
                 .disabled(!link.isConnected)
             }
         }
-        .onChange(of: draft) { _, text in saveDraft(text) }
+        .onChange(of: draft) { _, text in
+            saveDraft(text)
+            updateMentions(text)
+        }
         .onChange(of: dictation.isRecording) { _, recording in
             if recording { dictationBase = draft.trimmingCharacters(in: .whitespaces) }
         }
@@ -1271,7 +1287,7 @@ struct AgentChatView: View {
         }
     }
 
-    private func itemView(_ item: PYLinkItem, in chat: AgentChat) -> some View {
+    private func itemView(_ item: PYLinkItem, in chat: AgentChat, mark: Date?, highlighted: Bool) -> some View {
         let isTool = item.kind == "tool"
         let insertion: AnyTransition
         if item.kind == "user" {
@@ -1281,9 +1297,78 @@ struct AgentChatView: View {
         }
         let diff: (() -> Void)? = isTool ? { diffItem = item } : nil
         let detail: (() -> Void)? = isTool ? { toolItem = item } : nil
-        return AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail)
-            .id(item.id)
+        let queue: ((Bool) -> Void)? = item.queued == true ? { now in link.queue(item, now: now, in: session) } : nil
+        return VStack(alignment: .leading, spacing: 10) {
+            if let mark { AgentTimeSeparator(date: mark) }
+            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail, onQueue: queue)
+                .padding(highlighted ? 6 : 0)
+                .background(highlighted ? MobileTheme.amber.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .animation(.easeOut(duration: 0.2), value: highlighted)
+        }
+        .id(item.id)
             .transition(.asymmetric(insertion: insertion, removal: .opacity))
+    }
+
+    private var matches: [String] {
+        let q = searchQuery.trimmingCharacters(in: .whitespaces)
+        guard searching, !q.isEmpty, let chat else { return [] }
+        return (chat.older + chat.items).filter { ["user", "text", "tool"].contains($0.kind) && $0.text.localizedCaseInsensitiveContains(q) }.map(\.id)
+    }
+
+    private var currentMatch: String? {
+        let found = matches
+        guard !found.isEmpty else { return nil }
+        return found[min(searchIndex, found.count - 1)]
+    }
+
+    private func moveMatch(_ delta: Int) {
+        let found = matches
+        guard !found.isEmpty else { return }
+        searchIndex = (searchIndex + delta + found.count) % found.count
+        revealMatch()
+    }
+
+    private func revealMatch() {
+        guard let id = currentMatch else { return }
+        withAnimation(.smooth(duration: 0.3)) { chatProxy?.scrollTo(id, anchor: .center) }
+    }
+
+    @ViewBuilder private var topPanel: some View {
+        if searching {
+            AgentSearchBar(query: $searchQuery, count: matches.count, index: min(searchIndex, max(matches.count - 1, 0)), move: moveMatch) {
+                withAnimation(.snappy) {
+                    searching = false
+                    searchQuery = ""
+                }
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .onChange(of: searchQuery) { _, _ in
+                searchIndex = max(matches.count - 1, 0)
+                revealMatch()
+            }
+        } else if let chat {
+            let todos = AgentTodo.parse(chat.older + chat.items)
+            if !todos.isEmpty, todos.contains(where: { $0.state != .done }) || chat.state.busy {
+                AgentTodoPanel(todos: todos)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+    }
+
+    private func updateMentions(_ text: String) {
+        mentionTask?.cancel()
+        guard editingItem == nil, let query = AgentMention.query(in: text) else {
+            if !mentions.isEmpty { mentions = [] }
+            return
+        }
+        let session = session
+        mentionTask = Task {
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            let paths = await link.projectFiles(query, in: session)
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { mentions = paths.map(AgentFileSuggestion.init(path:)) }
+        }
     }
 
     @ViewBuilder private func permissionView(_ permission: PYLinkPermission) -> some View {
@@ -1481,6 +1566,14 @@ struct AgentChatView: View {
                 }
                 .padding(.horizontal, 10).padding(.top, 8)
                 .disabled(!link.isConnected)
+            }
+            if !mentions.isEmpty, AgentMention.query(in: draft) != nil {
+                AgentSuggestionList(items: mentions, title: { "@" + $0.name }, detail: { $0.folder }) { file in
+                    draft = AgentMention.insert(file.path, into: draft)
+                    mentions = []
+                }
+                .padding(.horizontal, 10).padding(.top, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let query = slashQuery, let commands = chat?.state.config?.commands {
                 AgentSlashSuggestions(commands: commands, query: query) { command in
@@ -1837,6 +1930,7 @@ private struct AgentItemView: View {
     var onEdit: (() -> Void)? = nil
     var onDiff: (() -> Void)? = nil
     var onDetail: (() -> Void)? = nil
+    var onQueue: ((Bool) -> Void)? = nil
     @State private var expanded = false
 
     static let editTools: Set<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"]
@@ -1872,9 +1966,19 @@ private struct AgentItemView: View {
                                     Button(action: onEdit) { Label("Edit", systemImage: "pencil") }
                                 }
                                 ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
+                                if let onQueue {
+                                    Divider()
+                                    Button { onQueue(true) } label: { Label("Send now", systemImage: "arrow.up.circle") }
+                                    Button(role: .destructive) { onQueue(false) } label: { Label("Remove from queue", systemImage: "trash") }
+                                }
                             }
                     }
-                    if waiting {
+                    if onQueue != nil {
+                        Label("Queued — sends after the current step", systemImage: "clock.arrow.circlepath")
+                            .mobileFont(size: 11)
+                            .foregroundStyle(MobileTheme.muted)
+                            .transition(.opacity)
+                    } else if waiting {
                         HStack(spacing: 6) {
                             Image(systemName: "icloud.slash").font(.system(size: 10, weight: .semibold))
                             Text("Sends when your Mac is back").mobileFont(size: 11)
@@ -1930,12 +2034,26 @@ private struct AgentItemView: View {
                     }
                     .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.tool ?? "Tool").mobileFont(size: 13, weight: .semibold).foregroundStyle(MobileTheme.ink)
+                        HStack(spacing: 6) {
+                            Text(item.tool ?? "Tool").mobileFont(size: 13, weight: .semibold).foregroundStyle(MobileTheme.ink)
+                            if let steps = item.steps {
+                                Text(String(format: L("%d steps"), steps))
+                                    .mobileFont(size: 11, weight: .medium).foregroundStyle(MobileTheme.accent)
+                                    .padding(.horizontal, 6).padding(.vertical, 1)
+                                    .background(MobileTheme.accent.opacity(0.12), in: Capsule())
+                            }
+                        }
                         if !item.text.isEmpty {
                             Text(item.text).mobileFont(size: 12, design: .monospaced).foregroundStyle(MobileTheme.muted).lineLimit(expanded ? nil : 1)
                         }
                     }
                     Spacer(minLength: 0)
+                    if let duration = item.duration, item.status != "running", duration >= 0.5 {
+                        Text(AgentDuration.text(duration))
+                            .mobileFont(size: 11, weight: .medium).monospacedDigit()
+                            .foregroundStyle(MobileTheme.muted)
+                            .padding(.top, 2)
+                    }
                     if onDiff != nil, item.status != "running", Self.editTools.contains(item.tool ?? "") {
                         Image(systemName: "plusminus").font(.system(size: 12, weight: .semibold)).foregroundStyle(MobileTheme.accent)
                             .padding(.top, 2)

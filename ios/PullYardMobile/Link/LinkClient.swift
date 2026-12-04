@@ -34,7 +34,7 @@ struct AgentChat: Identifiable, Equatable {
 
 extension PYLinkItem {
     func with(id: String) -> PYLinkItem {
-        PYLinkItem(id: id, kind: kind, text: text, tool: tool, status: status, permission: permission, files: files, media: media)
+        PYLinkItem(id: id, kind: kind, text: text, tool: tool, status: status, permission: permission, files: files, media: media, steps: steps, at: at, duration: duration, queued: queued)
     }
 }
 
@@ -458,6 +458,24 @@ final class LinkClient: ObservableObject {
         return diff
     }
 
+    func projectFiles(_ query: String, in session: String) async -> [String] {
+        guard isConnected else { return [] }
+        var message = PYLinkMessage(type: "files")
+        message.session = session
+        message.text = query
+        guard let reply = try? await request(message, timeout: 15), reply.type == "files" else { return [] }
+        return reply.paths ?? []
+    }
+
+    func queue(_ item: PYLinkItem, now: Bool, in session: String) {
+        var message = PYLinkMessage(type: "queue")
+        message.session = session
+        message.replacesItem = chats[session]?.remoteID(item.id) ?? item.id
+        message.kind = now ? "now" : "remove"
+        channel?.send(json: message)
+        if !now { chats[session]?.items.removeAll { $0.id == item.id } }
+    }
+
     func discardQueued(_ itemID: String, in session: String) {
         outbox.removeAll { $0.id == itemID }
         queued.remove(itemID)
@@ -526,7 +544,7 @@ final class LinkClient: ObservableObject {
         return attachment
     }
 
-    func toolDetail(_ item: PYLinkItem, in session: String) async throws -> (input: String, output: String) {
+    func toolDetail(_ item: PYLinkItem, in session: String) async throws -> (input: String, output: String, children: [PYLinkItem]) {
         if !isConnected { try await ensureConnected() }
         var message = PYLinkMessage(type: "tool")
         message.session = session
@@ -534,7 +552,7 @@ final class LinkClient: ObservableObject {
         let reply = try await request(message, timeout: 30)
         if let error = reply.error { throw LinkError.remote(error) }
         guard reply.type == "tool" else { throw LinkError.remote(L("Update PullYard on your Mac to see step details.")) }
-        return (reply.prompt ?? "", reply.text ?? "")
+        return (reply.prompt ?? "", reply.text ?? "", reply.items ?? [])
     }
 
     func transcribe(_ audio: Data, mediaType: String, language: String?) async throws -> String {

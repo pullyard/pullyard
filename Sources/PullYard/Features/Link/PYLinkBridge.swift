@@ -78,6 +78,12 @@ struct PYLinkBridge {
             pushUpdates(to: client, only: session)
         case "older":
             sendOlder(message, client: client)
+        case "files":
+            sendFiles(message, client: client)
+        case "queue":
+            guard let chat = tab(message.session)?.chat, let item = message.replacesItem, item.hasPrefix("u") else { return }
+            let id = String(item.dropFirst())
+            if message.kind == "now" { chat.sendNow(id) } else { _ = chat.cancelQueued(id) }
         case "unsubscribe":
             if let session = message.session { client.subscriptions.remove(session) }
         case "send":
@@ -553,7 +559,7 @@ struct PYLinkBridge {
             if chat.items.isEmpty && (chat.historyLoading || tab.pendingHistory != nil) { continue }
             let previous = client.sentItems[session] ?? [:]
             let window = chat.items.suffix(previous.isEmpty ? 40 : 200)
-            let items = Self.items(window)
+            let items = Self.items(window, queued: Set(chat.queuedIDs))
             let order = items.map(\.id)
             let changed = items.filter { previous[$0.id] != $0 }
             let state = PYLinkSessionState(running: chat.running, busy: chat.busy, status: chat.status, error: chat.lastError, pending: chat.pendingPermissions.filter { !$0.resolved }.map(Self.permission), config: Self.config(chat))
@@ -576,7 +582,7 @@ struct PYLinkBridge {
         }
     }
 
-    private static func items(_ source: ArraySlice<ChatItem>) -> [PYLinkItem] {
+    private static func items(_ source: ArraySlice<ChatItem>, queued: Set<String> = []) -> [PYLinkItem] {
         source.map { item in
             switch item {
             case let .user(id, text, images):
@@ -584,7 +590,7 @@ struct PYLinkBridge {
                 var media = images.enumerated().map { index, image in PYLinkMedia(id: "i\(index)", name: "image", mediaType: image.mediaType) }
                 media += parsed.paths.enumerated().map { index, path in PYLinkMedia(id: "p\(index)", name: (path as NSString).lastPathComponent, mediaType: mediaType(path)) }
                 let files = images.map { _ in "image" } + parsed.paths.map { ($0 as NSString).lastPathComponent }
-                return PYLinkItem(id: "u" + id, kind: "user", text: parsed.text, files: files.isEmpty ? nil : files, media: media.isEmpty ? nil : media)
+                return PYLinkItem(id: "u" + id, kind: "user", text: parsed.text, files: files.isEmpty ? nil : files, media: media.isEmpty ? nil : media, queued: queued.contains(id) ? true : nil)
             case let .text(value):
                 return PYLinkItem(id: "t" + value.id, kind: "text", text: value.text)
             case let .thinking(value):
@@ -604,7 +610,8 @@ struct PYLinkBridge {
                 if let path = filePath(call), !media.contains(where: { $0.name == (path as NSString).lastPathComponent }) {
                     media.append(PYLinkMedia(id: "f", name: (path as NSString).lastPathComponent, mediaType: mediaType(path)))
                 }
-                return PYLinkItem(id: "c" + call.id, kind: "tool", text: summary(call), tool: call.name, status: status, permission: pending, media: media.isEmpty ? nil : media)
+                let duration = call.startedAt.flatMap { start in call.finishedAt.map { $0.timeIntervalSince(start) } }
+                return PYLinkItem(id: "c" + call.id, kind: "tool", text: summary(call), tool: call.name, status: status, permission: pending, media: media.isEmpty ? nil : media, steps: call.children.isEmpty ? nil : call.children.count, at: call.startedAt, duration: duration.map { ($0 * 10).rounded() / 10 })
             case let .notice(id, text, isError):
                 return PYLinkItem(id: "n" + id, kind: isError ? "error" : "notice", text: text)
             }
@@ -634,7 +641,12 @@ struct PYLinkBridge {
         let keys = ["command", "file_path", "path", "pattern", "url", "description", "query", "prompt"]
         for key in keys { if let value = call.string(key), !value.isEmpty { return String(value.prefix(240)) } }
         if call.name == "TodoWrite", let todos = call.input["todos"] as? [[String: Any]] {
-            return todos.compactMap { ($0["status"] as? String == "completed" ? "✓ " : "• ") + (($0["content"] as? String) ?? "") }.joined(separator: "\n")
+            return todos.compactMap { todo in
+                let status = todo["status"] as? String
+                let mark = status == "completed" ? "✓ " : status == "in_progress" ? "▸ " : "• "
+                let text = status == "in_progress" ? (todo["activeForm"] as? String ?? todo["content"] as? String) : todo["content"] as? String
+                return mark + (text ?? "")
+            }.joined(separator: "\n")
         }
         return ""
     }
@@ -658,6 +670,22 @@ struct PYLinkBridge {
             break
         }
         return result
+    }
+
+    private func sendFiles(_ message: PYLinkMessage, client: PYLinkClient) {
+        var reply = PYLinkMessage(type: "files")
+        reply.id = message.id
+        guard let folder = tab(message.session)?.folder else {
+            reply.paths = []
+            client.channel.send(json: reply)
+            return
+        }
+        let query = message.text ?? ""
+        Task { @MainActor in
+            let all = await ProjectFileIndex.shared.files(in: folder)
+            reply.paths = ProjectFileIndex.match(all, query: query, limit: 40)
+            client.channel.send(json: reply)
+        }
     }
 
     private func sendOlder(_ message: PYLinkMessage, client: PYLinkClient) {
@@ -739,7 +767,12 @@ struct PYLinkBridge {
 
     private func mediaSource(_ message: PYLinkMessage) -> MediaSource? {
         guard let tab = tab(message.session), let chat = tab.chat, let itemID = message.replacesItem, let mediaID = message.media else { return nil }
-        for item in chat.items where item.id == itemID {
+        func descendants(_ call: ChatToolCall) -> [ChatItem] { call.children.flatMap { [ChatItem.tool($0)] + descendants($0) } }
+        let nested = chat.items.flatMap { item -> [ChatItem] in
+            if case let .tool(call) = item { return descendants(call) }
+            return []
+        }
+        for item in chat.items + nested where item.id == itemID {
             switch item {
             case let .user(_, text, images):
                 if mediaID.hasPrefix("i"), let index = Int(mediaID.dropFirst()), images.indices.contains(index) {
@@ -836,10 +869,17 @@ struct PYLinkBridge {
         var reply = PYLinkMessage(type: "tool")
         reply.id = message.id
         let callID = message.replacesItem.map { String($0.dropFirst()) }
-        guard let chat = tab(message.session)?.chat, let callID, let call = chat.items.lazy.compactMap({ item -> ChatToolCall? in
-            if case let .tool(call) = item, call.id == callID { return call }
+        func find(_ calls: [ChatToolCall]) -> ChatToolCall? {
+            for call in calls {
+                if call.id == callID { return call }
+                if let found = find(call.children) { return found }
+            }
             return nil
-        }).first else {
+        }
+        guard let chat = tab(message.session)?.chat, callID != nil, let call = find(chat.items.compactMap({ item -> ChatToolCall? in
+            if case let .tool(call) = item { return call }
+            return nil
+        })) else {
             reply.error = "This step isn’t in the chat anymore."
             client.channel.send(json: reply)
             return
@@ -848,6 +888,7 @@ struct PYLinkBridge {
             reply.prompt = String(String(decoding: data, as: UTF8.self).prefix(100_000))
         }
         reply.text = (call.resultText ?? call.agentText).map { String($0.prefix(200_000)) } ?? ""
+        if !call.children.isEmpty { reply.items = Self.items(ArraySlice(call.children.suffix(300).map { ChatItem.tool($0) })) }
         client.channel.send(json: reply)
     }
 }

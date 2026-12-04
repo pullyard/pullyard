@@ -96,6 +96,10 @@ struct PYLinkItem: Codable, Equatable, Identifiable {
     var permission: PYLinkPermission?
     var files: [String]?
     var media: [PYLinkMedia]?
+    var steps: Int?
+    var at: Date?
+    var duration: Double?
+    var queued: Bool?
 }
 
 struct PYLinkMedia: Codable, Equatable, Hashable, Identifiable {
@@ -266,6 +270,7 @@ struct PYLinkMessage: Codable {
     var mode: String?
     var answers: [String: String]?
     var more: Bool?
+    var paths: [String]?
 
     init(type: String) { self.type = type }
 }

@@ -347,7 +347,7 @@ struct CodeBlockView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider().overlay(MobileTheme.line)
             ScrollView(.horizontal, showsIndicators: false) { Group {
-                Text(code).mobileFont(size: 13, design: .monospaced).foregroundStyle(MobileTheme.ink).textSelection(.enabled).padding(12)
+                Text(CodeHighlighter.highlight(code, language: language)).mobileFont(size: 13, design: .monospaced).foregroundStyle(MobileTheme.ink).textSelection(.enabled).padding(12)
             }.background(HorizontalOnly()) }
         }
         .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: PYRadius.small))
