@@ -1308,7 +1308,7 @@ struct AgentChatView: View {
         let queue: ((Bool) -> Void)? = item.queued == true ? { now in link.queue(item, now: now, in: session) } : nil
         return VStack(alignment: .leading, spacing: 10) {
             if let mark { AgentTimeSeparator(date: mark) }
-            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail, onQueue: queue, onSelect: { sheets.select = AgentTextSelection(text: item.text) })
+            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), waiting: link.queued.contains(item.id), discard: { link.discardQueued(item.id, in: session) }, onEdit: editAction(item, in: chat), onDiff: diff, onDetail: detail, onQueue: queue, onSelect: { actions in sheets.select = AgentTextSelection(text: item.text, actions: actions) })
                 .padding(highlighted ? 6 : 0)
                 .background(highlighted ? MobileTheme.amber.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .animation(.easeOut(duration: 0.2), value: highlighted)
@@ -1827,7 +1827,6 @@ private struct AgentChatSheetHost: View {
                 AgentSelectTextSheet(selection: selection)
                     .environment(\.markdownStyle, style)
                     .pySheetStyle()
-                    .presentationDetents([.medium, .large])
             }
     }
 }
@@ -2018,7 +2017,7 @@ private struct AgentItemView: View {
     var onDiff: (() -> Void)? = nil
     var onDetail: (() -> Void)? = nil
     var onQueue: ((Bool) -> Void)? = nil
-    var onSelect: (() -> Void)? = nil
+    var onSelect: (([AgentSelectAction]) -> Void)? = nil
     @State private var expanded = false
     @Environment(\.markdownStyle) private var style
 
@@ -2048,22 +2047,9 @@ private struct AgentItemView: View {
                             .padding(.horizontal, 14).padding(.vertical, 10)
                             .background(MobileTheme.accentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .modifier(Flight(id: item.id, namespace: flight))
-                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .contextMenu {
-                                Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
-                                if let onSelect {
-                                    Button(action: onSelect) { Label("Select text", systemImage: "selection.pin.in.out") }
-                                }
-                                if let onEdit {
-                                    Button(action: onEdit) { Label("Edit", systemImage: "pencil") }
-                                }
-                                ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
-                                if let onQueue {
-                                    Divider()
-                                    Button { onQueue(true) } label: { Label("Send now", systemImage: "arrow.up.circle") }
-                                    Button(role: .destructive) { onQueue(false) } label: { Label("Remove from queue", systemImage: "trash") }
-                                }
-                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in openSelection(userActions) })
+                            .accessibilityAction(named: Text("Select text")) { openSelection(userActions) }
                     }
                     if onQueue != nil {
                         Label("Queued — sends after the current step", systemImage: "clock.arrow.circlepath")
@@ -2092,19 +2078,9 @@ private struct AgentItemView: View {
         case "text":
             VStack(alignment: .leading, spacing: 8) {
             MarkdownView(markdown: item.text)
-                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .contextMenu {
-                    Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
-                    if let onSelect {
-                        Button(action: onSelect) { Label("Select text", systemImage: "selection.pin.in.out") }
-                    }
-                    ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
-                } preview: {
-                    Text(item.text.count > 600 ? String(item.text.prefix(600)) + "…" : item.text)
-                        .mobileFont(size: 14).foregroundStyle(MobileTheme.ink)
-                        .padding(16).frame(width: 320, alignment: .leading)
-                        .background(MobileTheme.card)
-                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in openSelection([]) })
+                .accessibilityAction(named: Text("Select text")) { openSelection([]) }
             let media = AgentMediaEntry.entries(for: item)
             if !media.isEmpty {
                 AgentMediaGrid(entries: media, item: item.id, session: session)
@@ -2177,6 +2153,22 @@ private struct AgentItemView: View {
         default:
             Text(item.text).mobileFont(size: 12).foregroundStyle(MobileTheme.muted)
         }
+    }
+
+    private var userActions: [AgentSelectAction] {
+        var actions: [AgentSelectAction] = []
+        if let onEdit { actions.append(AgentSelectAction(title: "Edit", icon: "pencil", run: onEdit)) }
+        if let onQueue {
+            actions.append(AgentSelectAction(title: "Send now", icon: "arrow.up.circle") { onQueue(true) })
+            actions.append(AgentSelectAction(title: "Remove from queue", icon: "trash", destructive: true) { onQueue(false) })
+        }
+        return actions
+    }
+
+    private func openSelection(_ actions: [AgentSelectAction]) {
+        guard let onSelect else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        onSelect(actions)
     }
 
     @ViewBuilder private var toolMenu: some View {

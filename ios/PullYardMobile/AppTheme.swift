@@ -169,10 +169,11 @@ struct MarkdownStyle {
     var lineSpacing: CGFloat = 3
     var blockSpacing: CGFloat = 10
     var ink: Color = MobileTheme.ink
+    var selectable = true
 
     static func reading(_ size: Int) -> MarkdownStyle {
         let body: CGFloat = size <= 0 ? 15 : size == 1 ? 16 : 18
-        return MarkdownStyle(body: body, lineSpacing: (body * 0.34).rounded(), blockSpacing: (body * 0.9).rounded(), ink: MobileTheme.readingInk)
+        return MarkdownStyle(body: body, lineSpacing: (body * 0.34).rounded(), blockSpacing: (body * 0.9).rounded(), ink: MobileTheme.readingInk, selectable: false)
     }
 }
 

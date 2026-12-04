@@ -225,9 +225,18 @@ enum AgentDuration {
     }
 }
 
+struct AgentSelectAction: Identifiable {
+    let id = UUID()
+    let title: LocalizedStringKey
+    let icon: String
+    var destructive = false
+    let run: () -> Void
+}
+
 struct AgentTextSelection: Identifiable {
     let id = UUID()
     let text: String
+    var actions: [AgentSelectAction] = []
 }
 
 struct AgentSelectTextSheet: View {
@@ -239,6 +248,11 @@ struct AgentSelectTextSheet: View {
 
     private var current: String { picked.isEmpty ? selection.text : picked }
 
+    private func perform(_ action: AgentSelectAction) {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { action.run() }
+    }
+
     var body: some View {
         NavigationStack {
             AgentSelectableText(markdown: selection.text, size: style.body, lineSpacing: style.lineSpacing) { picked = $0 }
@@ -248,6 +262,18 @@ struct AgentSelectTextSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    if !selection.actions.isEmpty {
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu {
+                                ForEach(selection.actions) { action in
+                                    Button(role: action.destructive ? .destructive : nil) { perform(action) } label: { Label(action.title, systemImage: action.icon) }
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                            }
+                            .accessibilityLabel("More")
+                        }
+                    }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     HStack(spacing: 10) {

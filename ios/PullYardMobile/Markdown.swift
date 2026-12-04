@@ -244,7 +244,7 @@ private struct MarkdownBlockView: View {
                 .padding(.top, 4)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
-            Text(MarkdownParser.inline(text)).mobileFont(size: style.body).lineSpacing(style.lineSpacing).foregroundStyle(style.ink).textSelection(.enabled)
+            Text(MarkdownParser.inline(text)).mobileFont(size: style.body).lineSpacing(style.lineSpacing).foregroundStyle(style.ink).modifier(MarkdownSelection(enabled: style.selectable))
         case let .bullet(items):
             listView(items) { _, item in item.task == nil ? "•" : nil }
         case let .ordered(items, start):
@@ -252,7 +252,7 @@ private struct MarkdownBlockView: View {
         case let .quote(text):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2).fill(MobileTheme.lineStrong).frame(width: 3)
-                Text(MarkdownParser.inline(text)).mobileFont(size: style.body).lineSpacing(style.lineSpacing).foregroundStyle(MobileTheme.muted).textSelection(.enabled)
+                Text(MarkdownParser.inline(text)).mobileFont(size: style.body).lineSpacing(style.lineSpacing).foregroundStyle(MobileTheme.muted).modifier(MarkdownSelection(enabled: style.selectable))
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, text):
@@ -320,7 +320,7 @@ private struct MarkdownBlockView: View {
                     } else if let symbol = marker(index, item) {
                         Text(symbol).foregroundStyle(MobileTheme.muted).monospacedDigit()
                     }
-                    Text(MarkdownParser.inline(item.text)).lineSpacing(style.lineSpacing).foregroundStyle(item.task == true ? MobileTheme.muted : style.ink).textSelection(.enabled)
+                    Text(MarkdownParser.inline(item.text)).lineSpacing(style.lineSpacing).foregroundStyle(item.task == true ? MobileTheme.muted : style.ink).modifier(MarkdownSelection(enabled: style.selectable))
                 }
                 .mobileFont(size: style.body)
                 .padding(.leading, CGFloat(item.depth) * 16)
@@ -352,7 +352,7 @@ struct CodeBlockView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider().overlay(MobileTheme.line)
             ScrollView(.horizontal, showsIndicators: false) { Group {
-                Text(CodeHighlighter.highlight(code, language: language)).mobileFont(size: style.body - 2, design: .monospaced).lineSpacing(2).foregroundStyle(style.ink).textSelection(.enabled).padding(12)
+                Text(CodeHighlighter.highlight(code, language: language)).mobileFont(size: style.body - 2, design: .monospaced).lineSpacing(2).foregroundStyle(style.ink).modifier(MarkdownSelection(enabled: style.selectable)).padding(12)
             }.background(HorizontalOnly()) }
         }
         .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: PYRadius.small))
@@ -381,5 +381,13 @@ struct DiffHunkView: View {
         }.background(HorizontalOnly()) }
         .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: PYRadius.small))
         .accessibilityLabel("Code context")
+    }
+}
+
+private struct MarkdownSelection: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.textSelection(.enabled) } else { content }
     }
 }

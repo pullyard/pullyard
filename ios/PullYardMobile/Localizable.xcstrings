@@ -7726,6 +7726,16 @@
           }
         }
       }
+    },
+    "More" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"
