@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,6 +11,7 @@ struct AgentAttachment: Identifiable, Equatable {
     var thumbnail: UIImage?
 
     var isImage: Bool { mediaType.hasPrefix("image/") }
+    var isVideo: Bool { mediaType.hasPrefix("video/") }
     var payload: PYLinkAttachment { PYLinkAttachment(name: name, mediaType: mediaType, data: data) }
 }
 
@@ -19,14 +21,14 @@ enum AgentAttachmentError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case let .tooLarge(name): String(format: L("%@ is larger than 10 MB."), name)
+        case let .tooLarge(name): String(format: L("%@ is larger than 18 MB."), name)
         case let .unreadable(name): String(format: L("Couldn't read %@."), name)
         }
     }
 }
 
 enum AgentAttachmentLoader {
-    static let maxFileBytes = 10 * 1024 * 1024
+    static let maxFileBytes = 18 * 1024 * 1024
     static let maxTotalBytes = 20 * 1024 * 1024
     private static let maxImageSide: CGFloat = 2000
 
@@ -58,9 +60,40 @@ enum AgentAttachmentLoader {
         return AgentAttachment(name: name, mediaType: type?.preferredMIMEType ?? "application/octet-stream", data: data, thumbnail: nil)
     }
 
-    static func photo(_ item: PhotosPickerItem) async -> AgentAttachment? {
+    static func photo(_ item: PhotosPickerItem) async throws -> AgentAttachment? {
+        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            guard let movie = try await item.loadTransferable(type: AgentPickedMovie.self) else { return nil }
+            defer { try? FileManager.default.removeItem(at: movie.url) }
+            return try await video(at: movie.url)
+        }
         guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
         return image(data, name: "photo")
+    }
+
+    static func video(at url: URL) async throws -> AgentAttachment {
+        let asset = AVURLAsset(url: url)
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("video-\(UUID().uuidString.prefix(8)).mp4")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let name = L("Video") + ".mp4"
+        var data: Data?
+        for preset in [AVAssetExportPresetMediumQuality, AVAssetExportPresetLowQuality] {
+            try? FileManager.default.removeItem(at: output)
+            guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
+            session.outputURL = output
+            session.outputFileType = .mp4
+            session.shouldOptimizeForNetworkUse = true
+            await session.export()
+            guard session.status == .completed, let exported = try? Data(contentsOf: output) else { continue }
+            data = exported
+            if exported.count <= maxFileBytes { break }
+        }
+        guard let data else { throw AgentAttachmentError.unreadable(name) }
+        guard data.count <= maxFileBytes else { throw AgentAttachmentError.tooLarge(name) }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 480, height: 480)
+        let frame = try? await generator.image(at: CMTime(seconds: 0.1, preferredTimescale: 600)).image
+        return AgentAttachment(name: name, mediaType: "video/mp4", data: data, thumbnail: frame.map { thumbnail(UIImage(cgImage: $0)) })
     }
 
     static func load(_ provider: NSItemProvider) async throws -> AgentAttachment? {
@@ -108,6 +141,12 @@ struct AgentAttachmentStrip: View {
                         Group {
                             if let thumbnail = attachment.thumbnail {
                                 Image(uiImage: thumbnail).resizable().scaledToFill()
+                                    .overlay {
+                                        if attachment.isVideo {
+                                            Image(systemName: "play.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                                                .frame(width: 24, height: 24).background(.black.opacity(0.45), in: Circle())
+                                        }
+                                    }
                             } else {
                                 VStack(spacing: 4) {
                                     Image(systemName: "doc.fill").font(.system(size: 18)).foregroundStyle(MobileTheme.accent)

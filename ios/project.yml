@@ -45,7 +45,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: PullYard
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSCameraUsageDescription: PullYard uses the camera to scan the pairing code shown by PullYard on your Mac.
+        INFOPLIST_KEY_NSCameraUsageDescription: PullYard uses the camera to scan the pairing code shown by PullYard on your Mac and to take photos and videos for the agent.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: PullYard connects to PullYard on your Mac to start agent fixes and stream the chat.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: PullYard listens while you dictate a message to the agent on your Mac.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: PullYard turns your dictation into text for the agent. Speech is recognized on this iPhone when possible.

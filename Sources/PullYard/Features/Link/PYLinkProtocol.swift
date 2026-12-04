@@ -81,6 +81,38 @@ struct PYLinkItem: Codable, Equatable, Identifiable {
     var status: String?
     var permission: PYLinkPermission?
     var files: [String]?
+    var media: [PYLinkMedia]?
+}
+
+struct PYLinkMedia: Codable, Equatable, Hashable, Identifiable {
+    let id: String
+    var name: String
+    var mediaType: String
+}
+
+struct PYLinkChoice: Codable, Equatable, Hashable, Identifiable {
+    let id: String
+    var name: String
+    var detail: String
+    var efforts: [String]?
+}
+
+struct PYLinkCommand: Codable, Equatable, Hashable, Identifiable {
+    var id: String { name }
+    let name: String
+    var detail: String
+}
+
+struct PYLinkChatConfig: Codable, Equatable {
+    var model: String
+    var modelName: String?
+    var effort: String
+    var mode: String
+    var models: [PYLinkChoice]
+    var modes: [PYLinkChoice]
+    var commands: [PYLinkCommand]
+    var context: Int?
+    var cost: Double?
 }
 
 struct PYLinkAttachment: Codable, Equatable {
@@ -121,6 +153,7 @@ struct PYLinkSessionState: Codable, Equatable {
     var status: String?
     var error: String?
     var pending: [PYLinkPermission]
+    var config: PYLinkChatConfig? = nil
 }
 
 struct PYLinkSession: Codable, Equatable, Identifiable {
@@ -212,6 +245,11 @@ struct PYLinkMessage: Codable {
     var prefs: PYLinkPrefs?
     var audio: PYLinkAttachment?
     var language: String?
+    var media: String?
+    var thumb: Bool?
+    var model: String?
+    var effort: String?
+    var mode: String?
 
     init(type: String) { self.type = type }
 }

@@ -29,7 +29,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>PullYard turns your dictation into text for the agent. Speech is recognized on this iPhone when possible.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>PullYard uses the camera to scan the pairing code shown by PullYard on your Mac.</string>
+	<string>PullYard uses the camera to scan the pairing code shown by PullYard on your Mac and to take photos and videos for the agent.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PullYard connects to PullYard on your Mac to start agent fixes and stream the chat.</string>
 	<key>NSBonjourServices</key>

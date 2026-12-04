@@ -1,4 +1,7 @@
+import AVFoundation
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 @MainActor
 struct PYLinkBridge {
@@ -40,6 +43,12 @@ struct PYLinkBridge {
             client.channel.send(json: reply)
         case "transcribe":
             transcribe(message, client: client)
+        case "configure":
+            configure(message)
+        case "media":
+            sendMedia(message, client: client)
+        case "tool":
+            sendTool(message, client: client)
         case "jira":
             var reply = PYLinkMessage(type: "jira")
             reply.id = message.id
@@ -534,7 +543,7 @@ struct PYLinkBridge {
             let items = Self.items(chat.items.suffix(previous.isEmpty ? 40 : 200))
             let order = items.map(\.id)
             let changed = items.filter { previous[$0.id] != $0 }
-            let state = PYLinkSessionState(running: chat.running, busy: chat.busy, status: chat.status, error: chat.lastError, pending: chat.pendingPermissions.filter { !$0.resolved }.map(Self.permission))
+            let state = PYLinkSessionState(running: chat.running, busy: chat.busy, status: chat.status, error: chat.lastError, pending: chat.pendingPermissions.filter { !$0.resolved }.map(Self.permission), config: Self.config(chat))
             let orderChanged = client.sentOrder[session] != order
             let stateChanged = client.sentState[session] != state
             guard !changed.isEmpty || orderChanged || stateChanged else { continue }
@@ -555,7 +564,11 @@ struct PYLinkBridge {
         source.map { item in
             switch item {
             case let .user(id, text, images):
-                return PYLinkItem(id: "u" + id, kind: "user", text: text, files: images.isEmpty ? nil : images.map { _ in "image" })
+                let parsed = attachedFiles(text)
+                var media = images.enumerated().map { index, image in PYLinkMedia(id: "i\(index)", name: "image", mediaType: image.mediaType) }
+                media += parsed.paths.enumerated().map { index, path in PYLinkMedia(id: "p\(index)", name: (path as NSString).lastPathComponent, mediaType: mediaType(path)) }
+                let files = images.map { _ in "image" } + parsed.paths.map { ($0 as NSString).lastPathComponent }
+                return PYLinkItem(id: "u" + id, kind: "user", text: parsed.text, files: files.isEmpty ? nil : files, media: media.isEmpty ? nil : media)
             case let .text(value):
                 return PYLinkItem(id: "t" + value.id, kind: "text", text: value.text)
             case let .thinking(value):
@@ -569,7 +582,13 @@ struct PYLinkBridge {
                 case .denied: status = "denied"
                 }
                 let pending = call.permission.flatMap { $0.resolved ? nil : permission($0) }
-                return PYLinkItem(id: "c" + call.id, kind: "tool", text: summary(call), tool: call.name, status: status, permission: pending)
+                var media = ToolImages.items([call]).enumerated().map { index, preview in
+                    PYLinkMedia(id: "t\(index)", name: preview.url?.lastPathComponent ?? "image", mediaType: preview.mediaType.isEmpty ? mediaType(preview.url?.path ?? "image.png") : preview.mediaType)
+                }
+                if let path = filePath(call), !media.contains(where: { $0.name == (path as NSString).lastPathComponent }) {
+                    media.append(PYLinkMedia(id: "f", name: (path as NSString).lastPathComponent, mediaType: mediaType(path)))
+                }
+                return PYLinkItem(id: "c" + call.id, kind: "tool", text: summary(call), tool: call.name, status: status, permission: pending, media: media.isEmpty ? nil : media)
             case let .notice(id, text, isError):
                 return PYLinkItem(id: "n" + id, kind: isError ? "error" : "notice", text: text)
             }
@@ -607,5 +626,180 @@ struct PYLinkBridge {
     private static func permission(_ request: PermissionRequest) -> PYLinkPermission {
         let detail = (request.input["command"] as? String) ?? (request.input["file_path"] as? String) ?? request.blockedPath
         return PYLinkPermission(id: request.id, tool: request.toolName, summary: request.description ?? "\(request.toolName) wants to run", detail: detail.map { String($0.prefix(400)) })
+    }
+
+    static let attachedMarker = "Files attached from the iPhone:\n"
+
+    private static func attachedFiles(_ text: String) -> (text: String, paths: [String]) {
+        guard let range = text.range(of: attachedMarker) else { return (text, []) }
+        let paths = text[range.upperBound...].split(separator: "\n").compactMap { line -> String? in
+            line.hasPrefix("- ") ? String(line.dropFirst(2)) : nil
+        }
+        let body = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (body, paths)
+    }
+
+    private static func mediaType(_ path: String) -> String {
+        UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    }
+
+    private static func filePath(_ call: ChatToolCall) -> String? {
+        guard ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"].contains(call.name) else { return nil }
+        guard let path = call.string("file_path") ?? call.string("notebook_path"), !path.isEmpty else { return nil }
+        return path
+    }
+
+    static func config(_ chat: ChatSession) -> PYLinkChatConfig {
+        PYLinkChatConfig(
+            model: chat.modelValue,
+            modelName: chat.model.isEmpty ? nil : chat.model,
+            effort: chat.effort,
+            mode: chat.permissionMode,
+            models: chat.models.map { PYLinkChoice(id: $0.value, name: $0.displayName, detail: $0.description, efforts: $0.efforts) },
+            modes: ClaudeMode.allCases.map { PYLinkChoice(id: $0.rawValue, name: $0.title, detail: $0.detail) },
+            commands: chat.commands.prefix(200).map { PYLinkCommand(name: $0.name, detail: String($0.description.prefix(160))) },
+            context: chat.contextPercent,
+            cost: chat.totalCost > 0 ? (chat.totalCost * 100).rounded() / 100 : nil
+        )
+    }
+
+    private func configure(_ message: PYLinkMessage) {
+        guard let chat = tab(message.session)?.chat else { return }
+        let defaults = AgentDefaults.shared
+        if let model = message.model, chat.models.isEmpty || chat.models.contains(where: { $0.value == model }) {
+            chat.setModel(model)
+            defaults.composerChanged(model: model)
+        }
+        if let effort = message.effort {
+            chat.setEffort(effort)
+            defaults.composerChanged(effort: effort)
+        }
+        if let mode = message.mode, ClaudeMode(rawValue: mode) != nil {
+            chat.setPermissionMode(mode)
+            defaults.composerChanged(mode: mode)
+        }
+    }
+
+    private struct MediaSource {
+        var data: Data?
+        var url: URL?
+        var name: String
+        var mediaType: String
+    }
+
+    private static let maxMediaBytes = 20 * 1024 * 1024
+
+    private func mediaSource(_ message: PYLinkMessage) -> MediaSource? {
+        guard let tab = tab(message.session), let chat = tab.chat, let itemID = message.replacesItem, let mediaID = message.media else { return nil }
+        for item in chat.items where item.id == itemID {
+            switch item {
+            case let .user(_, text, images):
+                if mediaID.hasPrefix("i"), let index = Int(mediaID.dropFirst()), images.indices.contains(index) {
+                    return MediaSource(data: images[index].data, name: "image", mediaType: images[index].mediaType)
+                }
+                let paths = Self.attachedFiles(text).paths
+                if mediaID.hasPrefix("p"), let index = Int(mediaID.dropFirst()), paths.indices.contains(index) {
+                    let path = paths[index]
+                    return MediaSource(url: URL(fileURLWithPath: path), name: (path as NSString).lastPathComponent, mediaType: Self.mediaType(path))
+                }
+            case let .tool(call):
+                if mediaID == "f", let path = Self.filePath(call) {
+                    let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : URL(fileURLWithPath: tab.folder).appendingPathComponent(path)
+                    return MediaSource(url: url, name: url.lastPathComponent, mediaType: Self.mediaType(url.path))
+                }
+                let previews = ToolImages.items([call])
+                if mediaID.hasPrefix("t"), let index = Int(mediaID.dropFirst()), previews.indices.contains(index) {
+                    let preview = previews[index]
+                    return MediaSource(data: preview.data, url: preview.url, name: preview.url?.lastPathComponent ?? "image", mediaType: preview.mediaType.isEmpty ? Self.mediaType(preview.url?.path ?? "image.png") : preview.mediaType)
+                }
+            default:
+                break
+            }
+        }
+        return nil
+    }
+
+    private func sendMedia(_ message: PYLinkMessage, client: PYLinkClient) {
+        var reply = PYLinkMessage(type: "media")
+        reply.id = message.id
+        guard let source = mediaSource(message) else {
+            reply.error = "This file isn’t in the chat anymore."
+            client.channel.send(json: reply)
+            return
+        }
+        let thumb = message.thumb == true
+        let desktop = server.desktopName
+        Task { @MainActor in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<PYLinkAttachment, FixFailure> in
+                Self.load(source, thumb: thumb, desktop: desktop)
+            }.value
+            switch result {
+            case let .success(attachment): reply.attachments = [attachment]
+            case let .failure(error): reply.error = error.localizedDescription
+            }
+            client.channel.send(json: reply)
+        }
+    }
+
+    nonisolated private static func load(_ source: MediaSource, thumb: Bool, desktop: String) -> Result<PYLinkAttachment, FixFailure> {
+        if let url = source.url, source.data == nil {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard FileManager.default.fileExists(atPath: url.path) else { return .failure(.message("\(source.name) isn’t on \(desktop) anymore.")) }
+            if thumb, source.mediaType.hasPrefix("video/") {
+                guard let jpeg = videoThumbnail(url) else { return .failure(.message("No preview.")) }
+                return .success(PYLinkAttachment(name: source.name, mediaType: "image/jpeg", data: jpeg))
+            }
+            if !thumb, size > maxMediaBytes { return .failure(.message("\(source.name) is larger than 20 MB. Open it on \(desktop).")) }
+        }
+        guard let data = source.data ?? source.url.flatMap({ try? Data(contentsOf: $0, options: .mappedIfSafe) }) else {
+            return .failure(.message("Couldn’t read \(source.name) on \(desktop)."))
+        }
+        if thumb {
+            guard let jpeg = downsample(data, side: 640) else { return .failure(.message("No preview.")) }
+            return .success(PYLinkAttachment(name: source.name, mediaType: "image/jpeg", data: jpeg))
+        }
+        guard data.count <= maxMediaBytes else { return .failure(.message("\(source.name) is larger than 20 MB. Open it on \(desktop).")) }
+        return .success(PYLinkAttachment(name: source.name, mediaType: source.mediaType, data: data))
+    }
+
+    nonisolated private static func downsample(_ data: Data, side: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
+        return jpeg(image)
+    }
+
+    nonisolated private static func videoThumbnail(_ url: URL) -> Data? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 640, height: 640)
+        guard let image = try? generator.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil) else { return nil }
+        return jpeg(image)
+    }
+
+    nonisolated private static func jpeg(_ image: CGImage) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
+    private func sendTool(_ message: PYLinkMessage, client: PYLinkClient) {
+        var reply = PYLinkMessage(type: "tool")
+        reply.id = message.id
+        let callID = message.replacesItem.map { String($0.dropFirst()) }
+        guard let chat = tab(message.session)?.chat, let callID, let call = chat.items.lazy.compactMap({ item -> ChatToolCall? in
+            if case let .tool(call) = item, call.id == callID { return call }
+            return nil
+        }).first else {
+            reply.error = "This step isn’t in the chat anymore."
+            client.channel.send(json: reply)
+            return
+        }
+        if JSONSerialization.isValidJSONObject(call.input), let data = try? JSONSerialization.data(withJSONObject: call.input, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+            reply.prompt = String(String(decoding: data, as: UTF8.self).prefix(100_000))
+        }
+        reply.text = (call.resultText ?? call.agentText).map { String($0.prefix(200_000)) } ?? ""
+        client.channel.send(json: reply)
     }
 }

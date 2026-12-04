@@ -31,7 +31,7 @@ struct AgentChat: Identifiable, Equatable {
 
 extension PYLinkItem {
     func with(id: String) -> PYLinkItem {
-        PYLinkItem(id: id, kind: kind, text: text, tool: tool, status: status, permission: permission, files: files)
+        PYLinkItem(id: id, kind: kind, text: text, tool: tool, status: status, permission: permission, files: files, media: media)
     }
 }
 
@@ -360,7 +360,9 @@ final class LinkClient: ObservableObject {
         channel?.send(json: message)
         AgentActivities.track(session)
         do {
-            chats[session]?.items.append(PYLinkItem(id: localID ?? "local-\(UUID().uuidString)", kind: "user", text: text, files: attachments.isEmpty ? nil : attachments.map { $0.isImage ? "image" : $0.name }))
+            let id = localID ?? "local-\(UUID().uuidString)"
+            if !attachments.isEmpty { AgentMediaStore.shared.remember(attachments, for: id) }
+            chats[session]?.items.append(PYLinkItem(id: id, kind: "user", text: text, files: attachments.isEmpty ? nil : attachments.map { $0.isImage ? "image" : $0.name }))
         }
     }
 
@@ -440,6 +442,47 @@ final class LinkClient: ObservableObject {
         if let error = reply.error { throw LinkError.remote(error) }
         guard let diff = reply.diff else { throw LinkError.remote("Update PullYard on your Mac to see changes.") }
         return diff
+    }
+
+    func configure(_ session: String, model: String? = nil, effort: String? = nil, mode: String? = nil) {
+        var message = PYLinkMessage(type: "configure")
+        message.session = session
+        message.model = model
+        message.effort = effort
+        message.mode = mode
+        channel?.send(json: message)
+        guard var config = chats[session]?.state.config else { return }
+        if let model {
+            config.model = model
+            if let efforts = config.models.first(where: { $0.id == model })?.efforts, !config.effort.isEmpty, !efforts.contains(config.effort) { config.effort = "" }
+        }
+        if let effort { config.effort = effort }
+        if let mode { config.mode = mode }
+        chats[session]?.state.config = config
+    }
+
+    func media(_ media: PYLinkMedia, item: String, in session: String, thumb: Bool) async throws -> PYLinkAttachment {
+        if !isConnected { try await ensureConnected() }
+        var message = PYLinkMessage(type: "media")
+        message.session = session
+        message.replacesItem = chats[session]?.remoteID(item) ?? item
+        message.media = media.id
+        message.thumb = thumb
+        let reply = try await request(message, timeout: thumb ? 30 : 120)
+        if let error = reply.error { throw LinkError.remote(error) }
+        guard let attachment = reply.attachments?.first else { throw LinkError.remote(L("Update PullYard on your Mac to open files from the chat.")) }
+        return attachment
+    }
+
+    func toolDetail(_ item: PYLinkItem, in session: String) async throws -> (input: String, output: String) {
+        if !isConnected { try await ensureConnected() }
+        var message = PYLinkMessage(type: "tool")
+        message.session = session
+        message.replacesItem = item.id
+        let reply = try await request(message, timeout: 30)
+        if let error = reply.error { throw LinkError.remote(error) }
+        guard reply.type == "tool" else { throw LinkError.remote(L("Update PullYard on your Mac to see step details.")) }
+        return (reply.prompt ?? "", reply.text ?? "")
     }
 
     func transcribe(_ audio: Data, mediaType: String, language: String?) async throws -> String {

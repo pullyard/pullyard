@@ -1044,6 +1044,8 @@ struct AgentChatView: View {
     @State private var confirmClose = false
     @State private var editingItem: PYLinkItem?
     @State private var diffItem: PYLinkItem?
+    @State private var toolItem: PYLinkItem?
+    @State private var showCamera = false
     @StateObject private var dictation = SpeechDictation()
     @State private var dictationBase = ""
     @State private var outgoingID = "local-\(UUID().uuidString)"
@@ -1080,7 +1082,7 @@ struct AgentChatView: View {
                     }
                     if let chat {
                         ForEach(chat.items) { item in
-                            AgentItemView(item: item, flight: flight, pending: isPending(item, in: chat), onEdit: editAction(item, in: chat), onDiff: item.kind == "tool" ? { diffItem = item } : nil)
+                            AgentItemView(item: item, session: session, flight: flight, pending: isPending(item, in: chat), onEdit: editAction(item, in: chat), onDiff: item.kind == "tool" ? { diffItem = item } : nil, onDetail: item.kind == "tool" ? { toolItem = item } : nil)
                                 .id(item.id)
                                 .transition(.asymmetric(insertion: item.kind == "user" ? (item.id.hasPrefix("local-") ? .identity : .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity)) : .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                         }
@@ -1160,15 +1162,26 @@ struct AgentChatView: View {
             Task { await add(providers) }
             return true
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photoSelection, maxSelectionCount: 10, matching: .images)
+        .photosPicker(isPresented: $showPhotos, selection: $photoSelection, maxSelectionCount: 10, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
         .onChange(of: photoSelection) { _, items in
             guard !items.isEmpty else { return }
             photoSelection = []
             Task {
                 for item in items {
-                    if let attachment = await AgentAttachmentLoader.photo(item) { append(attachment) }
+                    do {
+                        if let attachment = try await AgentAttachmentLoader.photo(item) { append(attachment) }
+                    } catch {
+                        feedback.error(error, key: "agent-attach")
+                    }
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            AgentCameraPicker { attachment in
+                showCamera = false
+                if let attachment { append(attachment) }
+            }
+            .ignoresSafeArea()
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case let .success(urls) = result else { return }
@@ -1211,6 +1224,9 @@ struct AgentChatView: View {
         .onDisappear { if dictation.isRecording { dictation.stop() } }
         .sheet(item: $diffItem) { item in
             AgentDiffSheet(item: item, session: session).pySheetStyle()
+        }
+        .sheet(item: $toolItem) { item in
+            AgentToolSheet(item: item, session: session).pySheetStyle()
         }
         .confirmationDialog("Close this session?", isPresented: $confirmClose, titleVisibility: .visible) {
             Button("Close session", role: .destructive) { closeSession() }
@@ -1362,8 +1378,30 @@ struct AgentChatView: View {
         link.isConnected && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (editingItem == nil && !attachments.isEmpty))
     }
 
+    private var slashQuery: String? {
+        guard editingItem == nil, let commands = chat?.state.config?.commands, !commands.isEmpty else { return nil }
+        guard let query = AgentSlashSuggestions.query(in: draft), !AgentSlashSuggestions.matches(commands, query: query).isEmpty else { return nil }
+        return query
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let config = chat?.state.config, editingItem == nil {
+                AgentConfigBar(config: config) { model, effort, mode in
+                    link.configure(session, model: model, effort: effort, mode: mode)
+                } command: { text in
+                    link.send(text, to: session)
+                }
+                .padding(.horizontal, 10).padding(.top, 8)
+                .disabled(!link.isConnected)
+            }
+            if let query = slashQuery, let commands = chat?.state.config?.commands {
+                AgentSlashSuggestions(commands: commands, query: query) { command in
+                    draft = "/" + command.name + " "
+                }
+                .padding(.horizontal, 10).padding(.top, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let editingItem {
                 HStack(spacing: 10) {
                     Capsule().fill(MobileTheme.accent).frame(width: 3, height: 30)
@@ -1398,8 +1436,14 @@ struct AgentChatView: View {
             HStack(alignment: .bottom, spacing: 6) {
                 if editingItem == nil {
                 Menu {
-                    Button { showPhotos = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
+                    }
+                    Button { showPhotos = true } label: { Label("Photos & Videos", systemImage: "photo.on.rectangle") }
                     Button { showFiles = true } label: { Label("Files", systemImage: "folder") }
+                    if UIPasteboard.general.hasImages {
+                        Button { pasteImage() } label: { Label("Paste Image", systemImage: "doc.on.clipboard") }
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))
@@ -1452,6 +1496,7 @@ struct AgentChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(focused ? MobileTheme.accent.opacity(0.35) : MobileTheme.line))
         .padding(.horizontal, 12).padding(.vertical, 8)
         .animation(.snappy, value: attachments.count)
+        .animation(.snappy, value: slashQuery == nil)
         .animation(.easeOut(duration: 0.15), value: focused)
         .animation(.snappy, value: editingItem?.id)
     }
@@ -1470,6 +1515,7 @@ struct AgentChatView: View {
         followUntil = Date().addingTimeInterval(0.6)
         atBottom = true
         unseen = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) {
             link.send(text, attachments: attachments, localID: id, to: session)
             draft = ""
@@ -1478,6 +1524,11 @@ struct AgentChatView: View {
             chatProxy?.scrollTo("bottom", anchor: .bottom)
         }
         lastCount = chat?.items.count ?? lastCount
+    }
+
+    private func pasteImage() {
+        guard let image = UIPasteboard.general.image, let data = image.pngData(), let attachment = AgentAttachmentLoader.image(data, name: "pasted") else { return }
+        append(attachment)
     }
 
     private func append(_ attachment: AgentAttachment) {
@@ -1693,10 +1744,12 @@ private struct JumpToLatestButton: View {
 
 private struct AgentItemView: View {
     let item: PYLinkItem
+    let session: String
     var flight: Namespace.ID? = nil
     var pending = false
     var onEdit: (() -> Void)? = nil
     var onDiff: (() -> Void)? = nil
+    var onDetail: (() -> Void)? = nil
     @State private var expanded = false
 
     static let editTools: Set<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"]
@@ -1707,7 +1760,10 @@ private struct AgentItemView: View {
             HStack {
                 Spacer(minLength: 40)
                 VStack(alignment: .trailing, spacing: 6) {
-                    if let files = item.files, !files.isEmpty {
+                    let media = AgentMediaEntry.entries(for: item)
+                    if !media.isEmpty {
+                        AgentMediaGrid(entries: media, item: item.id, session: session, trailing: true)
+                    } else if let files = item.files, !files.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(Array(files.enumerated()), id: \.offset) { _, name in
                                 Label(name == "image" ? L("Photo") : name, systemImage: name == "image" || name.hasSuffix(".jpg") ? "photo" : "doc")
@@ -1728,6 +1784,7 @@ private struct AgentItemView: View {
                                 if let onEdit {
                                     Button(action: onEdit) { Label("Edit", systemImage: "pencil") }
                                 }
+                                ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
                             }
                     }
                     if pending {
@@ -1739,6 +1796,16 @@ private struct AgentItemView: View {
             }
         case "text":
             MarkdownView(markdown: item.text)
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contextMenu {
+                    Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
+                } preview: {
+                    Text(item.text.count > 600 ? String(item.text.prefix(600)) + "…" : item.text)
+                        .mobileFont(size: 14).foregroundStyle(MobileTheme.ink)
+                        .padding(16).frame(width: 320, alignment: .leading)
+                        .background(MobileTheme.card)
+                }
         case "thinking":
             Button { withAnimation(.snappy) { expanded.toggle() } } label: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1748,8 +1815,11 @@ private struct AgentItemView: View {
             }
             .buttonStyle(.pyPlain)
         case "tool":
+            VStack(alignment: .leading, spacing: 6) {
             Button {
-                if let onDiff, item.status != "running", Self.editTools.contains(item.tool ?? "") { onDiff() } else { withAnimation(.snappy) { expanded.toggle() } }
+                if let onDiff, item.status != "running", Self.editTools.contains(item.tool ?? "") { onDiff() }
+                else if let onDetail, item.status != "running" { onDetail() }
+                else { withAnimation(.snappy) { expanded.toggle() } }
             } label: {
                 HStack(alignment: .top, spacing: 8) {
                     Group {
@@ -1774,13 +1844,34 @@ private struct AgentItemView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.pyPlain)
+            .contextMenu { toolMenu }
+            let images = AgentMediaEntry.entries(for: item).filter(\.isVisual)
+            if !images.isEmpty {
+                AgentMediaGrid(entries: images, item: item.id, session: session, compact: true)
+                    .padding(.leading, 26)
+            }
+            }
         case "error":
             Label(item.text, systemImage: "exclamationmark.triangle.fill").mobileFont(size: 13).foregroundStyle(MobileTheme.red)
         default:
             Text(item.text).mobileFont(size: 12).foregroundStyle(MobileTheme.muted)
         }
+    }
+
+    @ViewBuilder private var toolMenu: some View {
+        if !item.text.isEmpty {
+            Button { UIPasteboard.general.string = item.text } label: { Label(item.tool == "Bash" ? "Copy command" : "Copy", systemImage: "doc.on.doc") }
+        }
+        if let onDetail, item.status != "running" {
+            Button(action: onDetail) { Label("Show details", systemImage: "text.magnifyingglass") }
+        }
+        if let onDiff, item.status != "running", Self.editTools.contains(item.tool ?? "") {
+            Button(action: onDiff) { Label("Show changes", systemImage: "plusminus") }
+        }
+        Button { withAnimation(.snappy) { expanded.toggle() } } label: { Label(expanded ? "Collapse" : "Expand", systemImage: expanded ? "chevron.up" : "chevron.down") }
     }
 
     private var icon: String {
