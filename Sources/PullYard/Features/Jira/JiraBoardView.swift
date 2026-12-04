@@ -245,7 +245,7 @@ final class JiraBoardModel {
                   description: u.description, url: u.url, updated: Date(),
                   parentKey: u.parentKey, parentSummary: u.parentSummary,
                   attachments: u.attachments, connectionID: u.connectionID,
-                  statusID: statusID, labels: u.labels)
+                  statusID: statusID, labels: u.labels, parentType: u.parentType, subtasks: u.subtasks)
     }
 
     /// Local, optimistic reorder so the card lands where it was dropped before Jira answers.
@@ -775,9 +775,10 @@ struct JiraBoardView: View {
                 }
                 PYScrollView(.horizontal) {
                     let groups = model.grouped(visibleIssues)
+                    let progress = JiraChildProgress.map(model.issues)
                     HStack(alignment: .top, spacing: 14) {
                         ForEach(Array(groups.enumerated()), id: \.element.column.id) { index, entry in
-                            JiraBoardColumnView(column: entry.column, issues: entry.issues, tint: JiraStyle.columnTint(index: index, count: groups.count, issues: entry.issues), moving: model.moving, outcomes: model.outcomes, canDrop: !model.columns.isEmpty, hiddenAssignee: onlyMe) { opened = $0 } onDrop: { key, before in
+                            JiraBoardColumnView(column: entry.column, issues: entry.issues, tint: JiraStyle.columnTint(index: index, count: groups.count, issues: entry.issues), moving: model.moving, outcomes: model.outcomes, canDrop: !model.columns.isEmpty, hiddenAssignee: onlyMe, childProgress: progress.filter { item in entry.issues.contains { $0.key == item.key } }) { opened = $0 } onDrop: { key, before in
                                 Task { await model.move(key, to: entry.column, before: before) }
                             }
                             .equatable()
@@ -872,6 +873,7 @@ struct JiraBoardColumnView: View, Equatable {
     var outcomes: [String: JiraMoveOutcome] = [:]
     let canDrop: Bool
     var hiddenAssignee: String?
+    var childProgress: [String: JiraChildProgress] = [:]
     let onOpen: (JiraIssue) -> Void
     /// Dragged key, and the card it was dropped on (nil: the column's empty space, i.e. the end).
     let onDrop: (String, String?) -> Void
@@ -885,6 +887,7 @@ struct JiraBoardColumnView: View, Equatable {
 
     static func == (a: Self, b: Self) -> Bool {
         a.column == b.column && a.issues == b.issues && a.tint == b.tint && a.canDrop == b.canDrop && a.hiddenAssignee == b.hiddenAssignee
+            && a.childProgress == b.childProgress
             && a.moving.filter { key in a.issues.contains { $0.key == key } } == b.moving.filter { key in b.issues.contains { $0.key == key } }
             && a.outcomes.filter { entry in a.issues.contains { $0.key == entry.key } } == b.outcomes.filter { entry in b.issues.contains { $0.key == entry.key } }
     }
@@ -909,7 +912,7 @@ struct JiraBoardColumnView: View, Equatable {
                     if issues.isEmpty { emptySlot }
                     ForEach(issues) { issue in
                         if targetCard == issue.key { dropPlaceholder }
-                        JiraBoardCard(issue: issue, busy: moving.contains(issue.key), hidesAssignee: issue.assignee != nil && issue.assignee == hiddenAssignee) { onOpen(issue) }
+                        JiraBoardCard(issue: issue, busy: moving.contains(issue.key), hidesAssignee: issue.assignee != nil && issue.assignee == hiddenAssignee, children: childProgress[issue.key]) { onOpen(issue) }
                             .draggable(issue.key) {
                                 JiraBoardCard(issue: issue) {}.frame(width: 268)
                             }
@@ -975,6 +978,7 @@ struct JiraBoardCard: View {
     let issue: JiraIssue
     var busy = false
     var hidesAssignee = false
+    var children: JiraChildProgress?
     let onOpen: () -> Void
     @State private var hover = false
     @Environment(\.colorScheme) private var scheme
@@ -1025,11 +1029,30 @@ struct JiraBoardCard: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            if let parent = issue.parentKey {
+                HStack(spacing: 4) {
+                    Image(systemName: JiraStyle.typeIcon(issue.parentType)).foregroundStyle(JiraStyle.typeColor(issue.parentType))
+                    Text(parent).font(.syCaption2.weight(.semibold).monospaced())
+                    if let summary = issue.parentSummary { Text(summary).lineLimit(1) }
+                }
+                .font(.syCaption2)
+                .foregroundStyle(Color.syDim)
+                .help("Parent: \(parent)\(issue.parentSummary.map { " · \($0)" } ?? "")")
+            }
             HStack(alignment: .bottom, spacing: 6) {
                 if !issue.labels.isEmpty {
                     FlowLabels(labels: issue.labels)
                 }
                 Spacer(minLength: 4)
+                if let children, children.total > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "list.bullet.indent")
+                        Text("\(children.done)/\(children.total)").monospacedDigit()
+                    }
+                    .font(.syCaption2.weight(.medium))
+                    .foregroundStyle(children.done == children.total ? Color.syGreen : Color.syMuted)
+                    .help("\(children.done) of \(children.total) subtasks done")
+                }
                 if hidesAssignee {
                     EmptyView()
                 } else if issue.assignee != nil {
@@ -1196,9 +1219,16 @@ struct JiraIssueOverlay: View {
     let issue: JiraIssue
     let onClose: () -> Void
     let onChange: (JiraIssue) -> Void
-    @State private var full: JiraIssue?
-    @State private var error: String?
+    @State private var trail: [JiraIssue] = []
+    @State private var current: JiraIssue?
+    @State private var details: [String: JiraIssue] = [:]
+    @State private var parents: [String: JiraIssue] = [:]
+    @State private var children: [String: [JiraIssue]] = [:]
+    @State private var errors: [String: String] = [:]
     @State private var implementing = false
+
+    private var shown: JiraIssue { current ?? issue }
+    private var full: JiraIssue? { details[shown.key] }
 
     var body: some View {
         GeometryReader { geo in
@@ -1220,24 +1250,68 @@ struct JiraIssueOverlay: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background {
-            Button("Close", action: onClose).keyboardShortcut(.cancelAction).hidden()
+            Button("Close") { trail.isEmpty ? onClose() : back() }.keyboardShortcut(.cancelAction).hidden()
         }
-        .task {
-            guard let client = JiraConnections.shared.client(for: issue.connectionID) else { return }
-            do {
-                var loaded = try await client.issue(issue.key)
-                loaded.connectionID = issue.connectionID
-                full = loaded
-            } catch {
-                self.error = error.localizedDescription
+        .task(id: shown.key) { await load(shown) }
+    }
+
+    private func load(_ target: JiraIssue) async {
+        let key = target.key
+        guard details[key] == nil || children[key] == nil,
+              let client = JiraConnections.shared.client(for: target.connectionID ?? issue.connectionID) else { return }
+        let connection = target.connectionID ?? issue.connectionID
+        async let detail = client.issueWithParent(key)
+        async let kids = client.children(of: key)
+        do {
+            var (loaded, parent) = try await detail
+            loaded.connectionID = connection
+            details[key] = loaded
+            if var parent {
+                parent.connectionID = connection
+                parents[key] = parent
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errors[key] = error.localizedDescription
+        }
+        let found = (try? await kids) ?? []
+        var merged = found
+        for sub in details[key]?.subtasks ?? [] where !merged.contains(where: { $0.key == sub.key }) { merged.append(sub) }
+        withAnimation(Motion.fade) {
+            children[key] = merged.map { child in
+                var c = child
+                c.connectionID = connection
+                return c
             }
         }
+    }
+
+    private func open(_ key: String) {
+        guard key != shown.key else { return }
+        let connection = shown.connectionID ?? issue.connectionID
+        let target = details[key]
+            ?? children[shown.key]?.first { $0.key == key }
+            ?? parents[shown.key].flatMap { $0.key == key ? $0 : nil }
+            ?? JiraBoardModel.shared.snap.issues.first { $0.key == key && $0.connectionID == connection }
+            ?? JiraIssue(key: key, summary: shown.parentKey == key ? shown.parentSummary ?? "" : "", status: "", statusCategory: "",
+                         type: shown.parentKey == key ? shown.parentType : nil, priority: nil, assignee: nil, assigneeAvatar: nil,
+                         reporter: nil, description: "", url: shown.siteBase + "/browse/" + key, updated: nil)
+        var next = target
+        next.connectionID = connection
+        trail.append(full ?? shown)
+        current = next
+    }
+
+    private func back() {
+        guard let previous = trail.popLast() else { return }
+        current = trail.isEmpty && previous.key == issue.key ? nil : previous
     }
 
     @ViewBuilder
     private func panel(maxHeight: CGFloat) -> some View {
         if implementing {
-            JiraImplementForm(issue: full ?? issue) {
+            JiraImplementForm(issue: full ?? shown) {
                 withAnimation(Motion.fade) { implementing = false }
             } onStarted: {
                 onClose()
@@ -1248,18 +1322,26 @@ struct JiraIssueOverlay: View {
             FitHeightLayout(maxHeight: maxHeight) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
+                        if let previous = trail.last {
+                            JiraBackLink(issue: previous, action: back)
+                                .padding(.horizontal, 18)
+                                .padding(.top, 12)
+                        }
                         JiraIssueCard(
-                            issue: full ?? issue,
+                            issue: full ?? shown,
                             flat: true,
                             onImplement: { withAnimation(Motion.fade) { implementing = true } },
                             onClose: onClose,
-                            loadingDetails: full == nil && error == nil,
-                            editable: true
+                            loadingDetails: full == nil && errors[shown.key] == nil,
+                            editable: true,
+                            onOpenRelated: open,
+                            children: children[shown.key]
                         ) { updated in
-                            full = updated
+                            details[updated.key] = updated
                             onChange(updated)
                         }
-                        if let error {
+                        .id(shown.key)
+                        if let error = errors[shown.key] {
                             Label(error, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syRed)
                                 .padding(.horizontal, 18).padding(.bottom, 12)
                         }
@@ -1268,6 +1350,32 @@ struct JiraIssueOverlay: View {
                 }
             }
         }
+    }
+}
+
+private struct JiraBackLink: View {
+    let issue: JiraIssue
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left").font(.syCaption.weight(.semibold))
+                Text("Back to")
+                Text(issue.key).font(.syCaption.weight(.semibold).monospaced())
+                if !issue.summary.isEmpty { Text(issue.summary).lineLimit(1) }
+            }
+            .font(.syCaption)
+            .foregroundStyle(hover ? Color.syText : Color.syMuted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.syText.opacity(hover ? 0.08 : 0.05)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PYPress())
+        .onScrollSafeHover { hover = $0 }
+        .help("Back to \(issue.key) (Esc)")
     }
 }
 

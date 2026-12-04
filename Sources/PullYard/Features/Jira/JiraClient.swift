@@ -22,6 +22,8 @@ struct JiraIssue: Identifiable, Equatable, Codable {
     var labels: [String] = []
     var created: Date? = nil
     var reporterAvatar: String? = nil
+    var parentType: String? = nil
+    var subtasks: [JiraIssue]? = nil
 
     var siteBase: String {
         guard let r = url.range(of: "/browse/") else { return url }
@@ -471,9 +473,30 @@ struct JiraClient: Sendable {
     }
 
     func issue(_ key: String) async throws -> JiraIssue {
-        let fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,attachment"
+        try await issueWithParent(key).issue
+    }
+
+    func issueWithParent(_ key: String) async throws -> (issue: JiraIssue, parent: JiraIssue?) {
+        let fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,attachment,subtasks"
         let o = try json(try await request("/rest/api/2/issue/\(key)?fields=\(fields)&expand=renderedFields"))
-        return Self.parseIssue(o, base: base)
+        let parent = ((o["fields"] as? [String: Any])?["parent"] as? [String: Any]).map { Self.parseIssue($0, base: base) }
+        return (Self.parseIssue(o, base: base), parent)
+    }
+
+    static let childIssueFields = "summary,status,issuetype,priority,assignee,updated,parent"
+
+    func children(of key: String) async throws -> [JiraIssue] {
+        let jql = Self.encode("parent = \(key) ORDER BY created ASC")
+        let query = "jql=\(jql)&fields=\(Self.childIssueFields)&maxResults=100"
+        let o: [String: Any]
+        do {
+            o = try json(try await request("/rest/api/3/search/jql?\(query)"))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            o = try json(try await request("/rest/api/2/search?\(query)"))
+        }
+        return (o["issues"] as? [[String: Any]] ?? []).map { Self.parseIssue($0, base: base) }
     }
 
     func transitions(_ key: String) async throws -> [JiraTransition] {
@@ -555,7 +578,9 @@ struct JiraClient: Sendable {
             statusID: status?["id"] as? String,
             labels: f["labels"] as? [String] ?? [],
             created: (f["created"] as? String).flatMap(parseDate),
-            reporterAvatar: ((f["reporter"] as? [String: Any])?["avatarUrls"] as? [String: Any])?["48x48"] as? String
+            reporterAvatar: ((f["reporter"] as? [String: Any])?["avatarUrls"] as? [String: Any])?["48x48"] as? String,
+            parentType: (((f["parent"] as? [String: Any])?["fields"] as? [String: Any])?["issuetype"] as? [String: Any])?["name"] as? String,
+            subtasks: (f["subtasks"] as? [[String: Any]]).map { $0.map { parseIssue($0, base: base) } }
         )
     }
 
@@ -655,7 +680,7 @@ struct JiraSprint: Identifiable, Hashable, Sendable, Codable {
 }
 
 extension JiraClient {
-    static let boardIssueFields = "summary,status,issuetype,priority,assignee,updated,labels,parent"
+    static let boardIssueFields = "summary,status,issuetype,priority,assignee,updated,labels,parent,subtasks"
 
     func boards() async throws -> [JiraBoard] {
         var out: [JiraBoard] = []

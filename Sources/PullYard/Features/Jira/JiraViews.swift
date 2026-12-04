@@ -650,6 +650,8 @@ struct JiraIssueCard: View {
     var onUnlink: () -> Void = {}
     var onHide: (() -> Void)?
     var onCollapse: (() -> Void)?
+    var onOpenRelated: ((String) -> Void)?
+    var children: [JiraIssue]?
     let onChange: (JiraIssue) -> Void
     @State private var transitions: [JiraTransition] = []
     @State private var loadingTransitions = false
@@ -666,18 +668,9 @@ struct JiraIssueCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let parent = issue.parentKey {
-                Button {
-                    openInBrowser(issue.siteBase + "/browse/" + parent)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.turn.left.up").font(.syCaption2)
-                        Text(parent).font(.syCaption.weight(.semibold).monospaced())
-                        if let summary = issue.parentSummary { Text(summary).font(.syCaption).lineLimit(1) }
-                    }
-                    .foregroundStyle(Color.syMuted)
+                JiraParentLink(key: parent, summary: issue.parentSummary, type: issue.parentType, inApp: onOpenRelated != nil) {
+                    if let onOpenRelated { onOpenRelated(parent) } else { openInBrowser(issue.siteBase + "/browse/" + parent) }
                 }
-                .buttonStyle(PYPress())
-                .help("Parent work item. Opens in Jira.")
             }
             HStack(alignment: .center, spacing: 10) {
                 IconTile(systemImage: JiraStyle.typeIcon(issue.type), color: JiraStyle.typeColor(issue.type), size: 24)
@@ -694,7 +687,7 @@ struct JiraIssueCard: View {
                         .help(c.host)
                 }
                 Spacer()
-                statusMenu
+                if !issue.status.isEmpty { statusMenu }
                 if let onOpen {
                     Button(action: onOpen) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                         .buttonStyle(.borderless)
@@ -737,6 +730,9 @@ struct JiraIssueCard: View {
             } else if editable {
                 Button { withAnimation(Motion.fade) { editingDescription = true } } label: { Label("Add description", systemImage: "text.badge.plus") }
                     .buttonStyle(JiraChipButtonStyle())
+            }
+            if let children, !children.isEmpty {
+                JiraChildrenSection(children: children) { onOpenRelated?($0.key) }
             }
             if !issue.attachments.isEmpty {
                 JiraAttachmentsSection(attachments: issue.attachments, connectionID: issue.connectionID)
