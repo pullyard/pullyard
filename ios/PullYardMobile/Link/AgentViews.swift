@@ -1123,7 +1123,7 @@ struct AgentChatView: View {
                 viewportHeight = height
                 if follow { scrollToEnd(proxy, animated: false) }
             }
-            .background(BrandBackdrop())
+            .background(ReadingBackdrop())
             .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottom) {
                 if settled && !atBottom {
@@ -1942,7 +1942,7 @@ private struct AgentItemView: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(MobileTheme.readingSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.pyPlain)

@@ -91,6 +91,8 @@ extension ThemeStore {
 
 enum MobileTheme {
     static let canvas = token(0xEEEAE1, 0x0A1020, system: .systemGroupedBackground)
+    static let readingCanvas = token(0xEBE9E4, 0x1D2026, system: .secondarySystemBackground)
+    static let readingSurface = token(0xE0DDD6, 0x272B32, system: .tertiarySystemFill)
     static let card = token(0xFFFFFF, 0x152038, system: .secondarySystemGroupedBackground)
     static let panel = token(0xFAF8F4, 0x101A2E, system: .secondarySystemGroupedBackground)
     static let sunken = token(0xF2EEE6, 0x070D19, system: .tertiarySystemFill)
@@ -157,6 +159,12 @@ struct BrandBackdrop: View {
             }
         }
         .ignoresSafeArea()
+    }
+}
+
+struct ReadingBackdrop: View {
+    var body: some View {
+        MobileTheme.readingCanvas.ignoresSafeArea()
     }
 }
 

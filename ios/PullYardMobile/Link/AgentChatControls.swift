@@ -264,7 +264,7 @@ struct AgentToolSheet: View {
                     }
                 }
             }
-            .background(BrandBackdrop())
+            .background(ReadingBackdrop())
             .navigationTitle(item.tool ?? L("Step"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
