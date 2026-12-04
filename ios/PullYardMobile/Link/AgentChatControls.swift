@@ -3,6 +3,7 @@ import SwiftUI
 struct AgentConfigBar: View {
     let config: PYLinkChatConfig
     let change: (_ model: String?, _ effort: String?, _ mode: String?) -> Void
+    var worktree: ((Bool) -> Void)? = nil
     let command: (String) -> Void
 
     private var currentModel: PYLinkChoice? { config.models.first { $0.id == config.model } }
@@ -16,6 +17,15 @@ struct AgentConfigBar: View {
                     modelMenu
                     if !efforts.isEmpty { effortMenu }
                     modeMenu
+                    if let enabled = config.worktree, let worktree {
+                        Button { worktree(!enabled) } label: {
+                            AgentConfigChip(icon: "arrow.triangle.branch", title: L("Worktree"), tint: enabled ? MobileTheme.green : nil, trailing: enabled ? "checkmark" : nil)
+                        }
+                        .buttonStyle(.pyPlain)
+                        .accessibilityLabel("Start in its own worktree")
+                        .accessibilityValue(enabled ? L("On") : L("Off"))
+                    }
+                    if let servers = config.mcp, !servers.isEmpty { mcpMenu(servers) }
                 }
                 .padding(.horizontal, 2)
             }
@@ -107,6 +117,33 @@ struct AgentConfigBar: View {
         .accessibilityValue(config.context.map { String(format: L("%d%% used"), $0) } ?? "")
     }
 
+    private func mcpMenu(_ servers: [PYLinkChoice]) -> some View {
+        let broken = servers.filter { $0.detail != "connected" && $0.detail != "pending" }
+        return Menu {
+            Section("MCP servers") {
+                ForEach(servers) { server in
+                    Label(server.name + " — " + Self.mcpStatus(server.detail), systemImage: server.detail == "connected" ? "checkmark.circle" : server.detail == "pending" ? "clock" : "exclamationmark.triangle")
+                }
+            }
+            if !broken.isEmpty {
+                Text("Sign in or fix a server with /mcp in a terminal on your Mac.")
+            }
+        } label: {
+            AgentConfigChip(icon: broken.isEmpty ? "puzzlepiece.extension" : "exclamationmark.triangle", title: "MCP \(servers.count)", tint: broken.isEmpty ? nil : MobileTheme.amberInk)
+        }
+        .accessibilityLabel("MCP servers")
+    }
+
+    private static func mcpStatus(_ status: String) -> String {
+        switch status {
+        case "connected": L("connected")
+        case "pending": L("connecting")
+        case "needs-auth": L("needs sign-in")
+        case "failed": L("failed")
+        default: status
+        }
+    }
+
     static func modeIcon(_ mode: String) -> String {
         switch mode {
         case "plan": "list.bullet.clipboard"
@@ -130,12 +167,13 @@ private struct AgentConfigChip: View {
     let icon: String
     let title: String
     var tint: Color?
+    var trailing: String? = "chevron.down"
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: icon).font(.system(size: 11, weight: .semibold))
             Text(title).mobileFont(size: 12, weight: .semibold).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).opacity(0.6)
+            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.6) }
         }
         .foregroundStyle(tint ?? MobileTheme.ink.opacity(0.8))
         .padding(.horizontal, 10)

@@ -80,6 +80,8 @@ struct PYLinkBridge {
             sendOlder(message, client: client)
         case "files":
             sendFiles(message, client: client)
+        case "fork":
+            fork(message, client: client)
         case "queue":
             guard let chat = tab(message.session)?.chat, let item = message.replacesItem, item.hasPrefix("u") else { return }
             let id = String(item.dropFirst())
@@ -592,7 +594,10 @@ struct PYLinkBridge {
                 let files = images.map { _ in "image" } + parsed.paths.map { ($0 as NSString).lastPathComponent }
                 return PYLinkItem(id: "u" + id, kind: "user", text: parsed.text, files: files.isEmpty ? nil : files, media: media.isEmpty ? nil : media, queued: queued.contains(id) ? true : nil)
             case let .text(value):
-                return PYLinkItem(id: "t" + value.id, kind: "text", text: value.text)
+                let media = textMedia(value.text).enumerated().map { index, path in
+                    PYLinkMedia(id: "m\(index)", name: (path as NSString).lastPathComponent, mediaType: mediaType(path))
+                }
+                return PYLinkItem(id: "t" + value.id, kind: "text", text: value.text, media: media.isEmpty ? nil : media)
             case let .thinking(value):
                 return PYLinkItem(id: "k" + value.id, kind: "thinking", text: String(value.text.prefix(600)))
             case let .tool(call):
@@ -672,6 +677,27 @@ struct PYLinkBridge {
         return result
     }
 
+    private func fork(_ message: PYLinkMessage, client: PYLinkClient) {
+        guard let app, let source = tab(message.session), !source.sessionId.isEmpty else {
+            return reply(message, error: "This session can’t be forked until the agent has answered once.", client: client)
+        }
+        let id = source.sessionId
+        Task { @MainActor in
+            if app.claude.sessionsByID[id] == nil { await app.claude.reloadProjects(force: true) }
+            guard let info = app.claude.sessionsByID[id] else {
+                return reply(message, error: "This session isn’t saved on \(server.desktopName) yet.", client: client)
+            }
+            let tab = app.claude.resume(info, fork: true, kind: .chat, asleep: false)
+            var started = PYLinkMessage(type: "started")
+            started.id = message.id
+            started.session = tab.id.uuidString
+            started.sessions = sessions()
+            client.channel.send(json: started)
+            client.subscriptions.insert(tab.id.uuidString)
+            pushUpdates(to: client, only: tab.id.uuidString)
+        }
+    }
+
     private func sendFiles(_ message: PYLinkMessage, client: PYLinkClient) {
         var reply = PYLinkMessage(type: "files")
         reply.id = message.id
@@ -719,6 +745,31 @@ struct PYLinkBridge {
         UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     }
 
+    private static let textMediaPattern = try? NSRegularExpression(pattern: #"(?:^|[\s(`'"])(/[^\s)`'"]+\.(?:png|jpe?g|gif|webp|heic|mp4|mov|m4v|pdf))(?=$|[\s)`'".,;:])"#, options: [.caseInsensitive])
+
+    private static var textMediaCache: [String: [String]] = [:]
+
+    private static func textMedia(_ text: String) -> [String] {
+        guard text.contains("/") else { return [] }
+        if let hit = textMediaCache[text] { return hit }
+        let found = scanTextMedia(text)
+        if textMediaCache.count > 400 { textMediaCache.removeAll() }
+        textMediaCache[text] = found
+        return found
+    }
+
+    private static func scanTextMedia(_ text: String) -> [String] {
+        guard let pattern = textMediaPattern else { return [] }
+        let ns = text as NSString
+        var out: [String] = []
+        for match in pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) where match.numberOfRanges > 1 {
+            let path = ns.substring(with: match.range(at: 1))
+            if !out.contains(path), FileManager.default.fileExists(atPath: path) { out.append(path) }
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
     private static func filePath(_ call: ChatToolCall) -> String? {
         guard ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"].contains(call.name) else { return nil }
         guard let path = call.string("file_path") ?? call.string("notebook_path"), !path.isEmpty else { return nil }
@@ -735,7 +786,9 @@ struct PYLinkBridge {
             modes: ClaudeMode.allCases.map { PYLinkChoice(id: $0.rawValue, name: $0.title, detail: $0.detail) },
             commands: chat.commands.prefix(200).map { PYLinkCommand(name: $0.name, detail: String($0.description.prefix(160))) },
             context: chat.contextPercent,
-            cost: chat.totalCost > 0 ? (chat.totalCost * 100).rounded() / 100 : nil
+            cost: chat.totalCost > 0 ? (chat.totalCost * 100).rounded() / 100 : nil,
+            mcp: chat.mcpServers.isEmpty ? nil : chat.mcpServers.map { PYLinkChoice(id: $0.name, name: $0.name, detail: $0.status) },
+            worktree: chat.worktreeAvailable && chat.items.isEmpty ? chat.useWorktree : nil
         )
     }
 
@@ -753,6 +806,9 @@ struct PYLinkBridge {
         if let mode = message.mode, ClaudeMode(rawValue: mode) != nil {
             chat.setPermissionMode(mode)
             defaults.composerChanged(mode: mode)
+        }
+        if let worktree = message.worktree, chat.worktreeAvailable, chat.items.isEmpty {
+            chat.useWorktree = worktree
         }
     }
 
@@ -780,6 +836,12 @@ struct PYLinkBridge {
                 }
                 let paths = Self.attachedFiles(text).paths
                 if mediaID.hasPrefix("p"), let index = Int(mediaID.dropFirst()), paths.indices.contains(index) {
+                    let path = paths[index]
+                    return MediaSource(url: URL(fileURLWithPath: path), name: (path as NSString).lastPathComponent, mediaType: Self.mediaType(path))
+                }
+            case let .text(value):
+                let paths = Self.textMedia(value.text)
+                if mediaID.hasPrefix("m"), let index = Int(mediaID.dropFirst()), paths.indices.contains(index) {
                     let path = paths[index]
                     return MediaSource(url: URL(fileURLWithPath: path), name: (path as NSString).lastPathComponent, mediaType: Self.mediaType(path))
                 }

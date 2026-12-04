@@ -281,7 +281,7 @@ private struct MarkdownBlockView: View {
                 .padding(12)
             }.background(HorizontalOnly()) }
             .background(MobileTheme.sunken, in: RoundedRectangle(cornerRadius: PYRadius.small))
-        case let .image(alt, url):
+        case let .image(alt, url) where url.scheme == "http" || url.scheme == "https":
             AsyncImage(url: url) { phase in
                 switch phase {
                 case let .success(image): image.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: PYRadius.small))
@@ -291,6 +291,8 @@ private struct MarkdownBlockView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        case .image:
+            EmptyView()
         case let .details(summary, body):
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {

@@ -293,6 +293,20 @@ final class LinkClient: ObservableObject {
         }
     }
 
+    func fork(_ id: String) async throws -> String {
+        if !isConnected { try await ensureConnected() }
+        var message = PYLinkMessage(type: "fork")
+        message.session = id
+        let reply = try await request(message, timeout: 60)
+        if let error = reply.error { throw LinkError.remote(error) }
+        guard reply.type == "started", let session = reply.session else { throw LinkError.remote(L("Update PullYard on your Mac to fork sessions.")) }
+        sessions = reply.sessions ?? sessions
+        subscriptions.insert(session)
+        AgentActivities.track(session)
+        if chats[session] == nil { chats[session] = AgentChat(id: session, title: chats[id]?.title ?? "Agent") }
+        return session
+    }
+
     func resume(_ id: String) async throws -> String {
         if !isConnected { try await ensureConnected() }
         var message = PYLinkMessage(type: "resume")
@@ -514,12 +528,13 @@ final class LinkClient: ObservableObject {
         chats[session] = current
     }
 
-    func configure(_ session: String, model: String? = nil, effort: String? = nil, mode: String? = nil) {
+    func configure(_ session: String, model: String? = nil, effort: String? = nil, mode: String? = nil, worktree: Bool? = nil) {
         var message = PYLinkMessage(type: "configure")
         message.session = session
         message.model = model
         message.effort = effort
         message.mode = mode
+        message.worktree = worktree
         channel?.send(json: message)
         guard var config = chats[session]?.state.config else { return }
         if let model {
@@ -528,6 +543,7 @@ final class LinkClient: ObservableObject {
         }
         if let effort { config.effort = effort }
         if let mode { config.mode = mode }
+        if let worktree, config.worktree != nil { config.worktree = worktree }
         chats[session]?.state.config = config
     }
 

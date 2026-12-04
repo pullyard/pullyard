@@ -1423,6 +1423,10 @@ struct AgentChatView: View {
     }
 
     @ViewBuilder private var sessionMenuItems: some View {
+        Button { shareConversation() } label: { Label("Share conversation…", systemImage: "square.and.arrow.up") }
+            .disabled(chat?.items.isEmpty ?? true)
+        Button { forkSession() } label: { Label("Fork session", systemImage: "arrow.triangle.branch") }
+        Divider()
         if let info {
             if link.canPin(info) {
                 let pinned = link.isPinned(info)
@@ -1433,6 +1437,47 @@ struct AgentChatView: View {
                 renaming = true
             } label: { Label("Rename…", systemImage: "pencil") }
             Divider()
+        }
+    }
+
+    private func shareConversation() {
+        guard let chat else { return }
+        let title = navigationTitle
+        var lines = ["# " + title, ""]
+        for item in chat.older + chat.items {
+            switch item.kind {
+            case "user":
+                lines.append("**" + L("You") + ":** " + item.text)
+            case "text":
+                lines.append(item.text)
+            case "tool":
+                let summary = item.text.split(separator: "\n").first.map(String.init) ?? ""
+                lines.append("> `" + (item.tool ?? "Tool") + "` " + summary)
+            case "error":
+                lines.append("> ⚠︎ " + item.text)
+            default:
+                continue
+            }
+            lines.append("")
+        }
+        let safe = title.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|")).joined(separator: "-").prefix(60)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent((safe.isEmpty ? "Conversation" : String(safe)) + ".md")
+        do {
+            try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+            AgentMediaPresenter.share([url])
+        } catch {
+            feedback.error(error, key: "agent-share")
+        }
+    }
+
+    private func forkSession() {
+        Task {
+            do {
+                let next = try await link.fork(session)
+                router.open(.agent(next), in: model.selectedTab)
+            } catch {
+                feedback.error(error, key: "agent-fork")
+            }
         }
     }
 
@@ -1559,9 +1604,9 @@ struct AgentChatView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let config = chat?.state.config, editingItem == nil {
-                AgentConfigBar(config: config) { model, effort, mode in
+                AgentConfigBar(config: config, change: { model, effort, mode in
                     link.configure(session, model: model, effort: effort, mode: mode)
-                } command: { text in
+                }, worktree: { link.configure(session, worktree: $0) }) { text in
                     link.send(text, to: session)
                 }
                 .padding(.horizontal, 10).padding(.top, 8)
@@ -1998,6 +2043,7 @@ private struct AgentItemView: View {
                 .opacity(pending ? 0.8 : 1)
             }
         case "text":
+            VStack(alignment: .leading, spacing: 8) {
             MarkdownView(markdown: item.text)
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contextMenu {
@@ -2009,6 +2055,11 @@ private struct AgentItemView: View {
                         .padding(16).frame(width: 320, alignment: .leading)
                         .background(MobileTheme.card)
                 }
+            let media = AgentMediaEntry.entries(for: item)
+            if !media.isEmpty {
+                AgentMediaGrid(entries: media, item: item.id, session: session)
+            }
+            }
         case "thinking":
             Button { withAnimation(.snappy) { expanded.toggle() } } label: {
                 VStack(alignment: .leading, spacing: 4) {

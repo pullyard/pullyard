@@ -131,6 +131,8 @@ struct PYLinkChatConfig: Codable, Equatable {
     var commands: [PYLinkCommand]
     var context: Int?
     var cost: Double?
+    var mcp: [PYLinkChoice]?
+    var worktree: Bool?
 }
 
 struct PYLinkAttachment: Codable, Equatable {
@@ -271,6 +273,7 @@ struct PYLinkMessage: Codable {
     var answers: [String: String]?
     var more: Bool?
     var paths: [String]?
+    var worktree: Bool?
 
     init(type: String) { self.type = type }
 }
