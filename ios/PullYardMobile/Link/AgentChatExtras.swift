@@ -328,7 +328,7 @@ struct AgentSelectableText: UIViewRepresentable {
         view.alwaysBounceVertical = true
         view.delegate = context.coordinator
         view.attributedText = Self.render(markdown, size: size, lineSpacing: lineSpacing)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             guard view.window != nil else { return }
             view.becomeFirstResponder()
             view.selectedRange = NSRange(location: 0, length: view.attributedText.length)

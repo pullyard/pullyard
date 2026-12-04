@@ -2048,7 +2048,7 @@ private struct AgentItemView: View {
                             .background(MobileTheme.accentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .modifier(Flight(id: item.id, namespace: flight))
                             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in openSelection(userActions) })
+                            .simultaneousGesture(LongPressGesture(minimumDuration: 0.25, maximumDistance: 12).onEnded { _ in openSelection(userActions) })
                             .accessibilityAction(named: Text("Select text")) { openSelection(userActions) }
                     }
                     if onQueue != nil {
@@ -2079,7 +2079,7 @@ private struct AgentItemView: View {
             VStack(alignment: .leading, spacing: 8) {
             MarkdownView(markdown: item.text)
                 .contentShape(Rectangle())
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in openSelection([]) })
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.25, maximumDistance: 12).onEnded { _ in openSelection([]) })
                 .accessibilityAction(named: Text("Select text")) { openSelection([]) }
             let media = AgentMediaEntry.entries(for: item)
             if !media.isEmpty {
