@@ -836,11 +836,21 @@ struct SidebarRow: View {
         return selected ? .syText : .syMuted
     }
 
+    /// Agents swaps its terminal icon for a rocking sailboat while any agent is working.
+    @ViewBuilder
+    private func icon(_ selected: Bool) -> some View {
+        if section == .claude, app.claude.tabs.contains(where: { $0.state == .working }) {
+            AgentShipIcon(color: iconColor(selected))
+        } else {
+            SidebarIcon(systemImage: icon, color: iconColor(selected))
+        }
+    }
+
     var body: some View {
         let selected = app.section == section || (section == .prs(.mine) && app.section == .myPRsByRepo)
         Group {
                 if compact {
-                    SidebarIcon(systemImage: icon, color: iconColor(selected))
+                    icon(selected)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, Space.xs)
                         .overlay(alignment: .topTrailing) {
@@ -858,7 +868,7 @@ struct SidebarRow: View {
                         }
                 } else {
                     HStack(spacing: 8) {
-                        SidebarIcon(systemImage: icon, color: iconColor(selected))
+                        icon(selected)
                         Text(title)
                             .font(.syBody)
                             .foregroundStyle(selected ? Color.syText : Color.syText.opacity(0.86))

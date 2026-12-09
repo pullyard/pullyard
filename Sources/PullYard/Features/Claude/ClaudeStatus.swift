@@ -562,3 +562,93 @@ final class AgentSessionPrefs {
         UserDefaults.standard.set(pinned, forKey: "agents.pinned")
     }
 }
+
+/// A soft band of colour that keeps sweeping across a working session's title, so a busy agent
+/// reads as alive at a glance. Off when the agent is idle or Reduce Motion is on.
+struct WorkingWave: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let period = 2.4
+
+    func body(content: Content) -> some View {
+        if active && !reduceMotion {
+            content.overlay {
+                TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let phase = t.truncatingRemainder(dividingBy: Self.period) / Self.period
+                    // Ease the sweep so the band glides in, crosses and drifts out like a wave.
+                    let eased = 0.5 - cos(phase * .pi) / 2
+                    GeometryReader { g in
+                        let band = max(70, g.size.width * 0.55)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: Color.syCoral.opacity(0.55), location: 0.25),
+                                .init(color: Color.white.opacity(0.95), location: 0.5),
+                                .init(color: Color.syViolet.opacity(0.55), location: 0.75),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: band, height: g.size.height)
+                        .offset(x: -band + (g.size.width + band) * eased)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .mask(content)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func workingWave(_ active: Bool) -> some View { modifier(WorkingWave(active: active)) }
+}
+
+/// The Agents sidebar icon while any agent is working: a little sailboat rocking on a moving wave.
+struct AgentShipIcon: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let side = TextZoom.shared.size(21)
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+            let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+            ZStack(alignment: .bottom) {
+                Image(systemName: "sailboat.fill")
+                    .font(.syIcon(12, weight: .regular))
+                    .foregroundStyle(color)
+                    .rotationEffect(.degrees(sin(t * 2.2) * 9), anchor: .bottom)
+                    .offset(y: -3.5 + sin(t * 2.2 + 1.2) * 1.2)
+                AgentWaveLine(phase: t * 3.2)
+                    .stroke(Color.sySky.opacity(0.9), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                    .frame(width: side - 3, height: 4)
+                    .padding(.bottom, 1)
+            }
+            .frame(width: side, height: side)
+        }
+        .frame(width: side, height: side)
+        .help("Agents are working")
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AgentWaveLine: Shape {
+    var phase: Double
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let mid = rect.midY
+        let amp = rect.height / 2
+        let steps = 24
+        for i in 0...steps {
+            let x = rect.minX + rect.width * CGFloat(i) / CGFloat(steps)
+            let y = mid + amp * CGFloat(sin(Double(i) / Double(steps) * .pi * 3 - phase))
+            if i == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        return p
+    }
+}

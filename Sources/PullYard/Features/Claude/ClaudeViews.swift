@@ -1127,6 +1127,7 @@ struct SessionRow: View {
                 .fontWeight(open ? .medium : .regular)
                 .foregroundStyle(depth > 0 ? Color.syMuted : Color.syText)
                 .lineLimit(1)
+                .workingWave(indicator == .working && !expired)
             if childCount > 0 {
                 Button(action: onToggle) {
                     HStack(spacing: 2) {
@@ -1209,6 +1210,7 @@ struct OpenTabRow: View {
                 .fontWeight(selected ? .semibold : .regular)
                 .foregroundStyle(Color.syText)
                 .lineLimit(1)
+                .workingWave(tab.state == .working)
             Spacer(minLength: 6)
             if pinned {
                 Image(systemName: "pin.fill").font(.syCaption2).foregroundStyle(Color.syDim)
