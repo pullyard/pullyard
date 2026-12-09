@@ -904,6 +904,9 @@ final class ClaudeWorkspace {
         let tab = ClaudeTab(folder: folder, kind: kind, title: title, sessionId: sessionId, git: git(for: folder), configDir: configDir)
         tab.applyEnvironment(environmentID)
         ClaudeTrust.mirror(folder: folder, configDir: tab.configDir)
+        // A tab that opens asleep (restored or peeked) wakes with whatever mode the chat holds,
+        // so seed it from Settings rather than the "default" (Ask) placeholder.
+        tab.chat?.permissionMode = mode.rawValue
         tab.restartChat = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.restart(tab)

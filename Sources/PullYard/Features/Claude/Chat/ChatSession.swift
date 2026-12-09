@@ -426,10 +426,11 @@ final class ChatSession {
 
     func wake() {
         guard !running, let sid = sessionId, !sid.isEmpty else { return }
+        let defaults = AgentDefaults.shared
         start(
             resume: sid,
-            model: modelValue == "default" || modelValue.isEmpty ? nil : modelValue,
-            effort: effort.isEmpty ? nil : effort,
+            model: modelValue == "default" || modelValue.isEmpty ? defaults.modelArgument : modelValue,
+            effort: effort.isEmpty ? defaults.effortArgument : effort,
             mode: permissionMode == "default" ? nil : permissionMode
         )
     }
