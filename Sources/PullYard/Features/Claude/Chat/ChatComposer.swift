@@ -317,6 +317,14 @@ struct ChatComposer: View {
                 .foregroundStyle(Color.syMuted)
                 .fixedSize()
                 .help("Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees")
+            } else if !chat.items.isEmpty {
+                Toggle(isOn: Binding(get: { chat.autoSendNow }, set: { chat.autoSendNow = $0 })) {
+                    Label("Auto send now", systemImage: "bolt")
+                }
+                .toggleStyle(.checkbox)
+                .foregroundStyle(Color.syMuted)
+                .fixedSize()
+                .help("Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end")
             }
             if !chat.mcpServers.isEmpty {
                 let broken = chat.mcpServers.filter { !$0.healthy && !$0.pending }

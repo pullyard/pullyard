@@ -277,6 +277,11 @@ final class ChatSession {
         didSet { UserDefaults.standard.set(useWorktree, forKey: "agents.useWorktree") }
     }
     var preparingWorktree = false
+    /// Messages typed while Claude is working go straight into the running turn (as "Send now")
+    /// instead of waiting in the queue.
+    var autoSendNow = UserDefaults.standard.bool(forKey: "agents.autoSendNow") {
+        didSet { UserDefaults.standard.set(autoSendNow, forKey: "agents.autoSendNow") }
+    }
     /// Called with the first message of a new session, before it is sent.
     @ObservationIgnored var onFirstPrompt: ((String) -> Void)?
     /// Takes over the first message when the session should move into a worktree.
@@ -586,6 +591,7 @@ final class ChatSession {
         guard running, !busy, !budgetPaused else {
             queuedPrompts.append((id, trimmed, images))
             queuedIDs.append(id)
+            if autoSendNow, running, busy { sendNow(id) }
             return
         }
         deliver(trimmed, images: images)
@@ -597,7 +603,7 @@ final class ChatSession {
             let prompt = queuedPrompts.remove(at: index)
             queuedIDs.removeAll { $0 == id }
             moveToEnd(prompt.id)
-            guard write(userMessage(prompt.text, images: prompt.images)) else {
+            guard write(userMessage(Self.midTurnNote + prompt.text, images: prompt.images)) else {
                 items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
                 return
             }
@@ -611,6 +617,10 @@ final class ChatSession {
         budgetPaused = false
         flushQueue()
     }
+
+    /// Prefixed to a message handed to Claude in the middle of a turn, so it gives the message
+    /// priority at its next step without abandoning the task. Not shown in the transcript.
+    static let midTurnNote = "[The user sent this while you were working. It is high priority: read it now and apply it from your very next step. Keep going with the task unless it tells you to stop or change course.]\n\n"
 
     private func moveToEnd(_ id: String) {
         guard let index = items.firstIndex(where: { $0.id == "u" + id }), index != items.count - 1 else { return }
