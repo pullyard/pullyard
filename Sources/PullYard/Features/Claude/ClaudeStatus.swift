@@ -197,7 +197,7 @@ enum SessionIndicator {
 
     @MainActor init(closed session: ClaudeSessionInfo, now: Date = Date()) {
         if now.timeIntervalSince(session.modified) < 15 { self = .working; return }
-        self = SessionSeen.shared.isUnread(session.id, modified: session.modified) ? .done : .none
+        self = SessionSeen.shared.isUnread(session.id, modified: session.replied ?? session.modified) ? .done : .none
     }
 
     var help: String {
