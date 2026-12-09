@@ -246,7 +246,10 @@ final class ClaudeTab: Identifiable {
 
     /// The repository the session belongs to: a worktree under
     /// `.claude/worktrees/` reports its parent project, not its own folder.
-    var projectName: String { (ProjectRoot.of(folder) as NSString).lastPathComponent }
+    var projectName: String {
+        let root = ProjectRoot.of(folder)
+        return AgentSessionPrefs.shared.projectName(root) ?? (root as NSString).lastPathComponent
+    }
     /// Set once the session has (or is getting) a generated title.
     @ObservationIgnored var titled = false
     /// A generated title waiting for the session id so it can be saved.

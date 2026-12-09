@@ -458,6 +458,8 @@ final class AgentSessionPrefs {
     private(set) var archived: Set<String>
     private(set) var projectOrder: [String]
     private(set) var detached: Set<String>
+    /// PullYard-only display names for project folders, keyed by path.
+    private(set) var projectNames: [String: String]
     var grouping: AgentGrouping {
         didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "agents.grouping") }
     }
@@ -469,6 +471,7 @@ final class AgentSessionPrefs {
         archived = Set(d.stringArray(forKey: "agents.archived") ?? [])
         projectOrder = d.stringArray(forKey: "agents.projectOrder") ?? []
         detached = Set(d.stringArray(forKey: "agents.detached") ?? [])
+        projectNames = (d.dictionary(forKey: "agents.projectNames") as? [String: String]) ?? [:]
         grouping = AgentGrouping(rawValue: d.string(forKey: "agents.grouping") ?? "") ?? .folder
     }
 
@@ -541,6 +544,14 @@ final class AgentSessionPrefs {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         titles[id] = t.isEmpty ? nil : t
         UserDefaults.standard.set(titles, forKey: "agents.titles")
+    }
+
+    func projectName(_ path: String) -> String? { projectNames[path] }
+
+    func renameProject(_ path: String, to name: String?) {
+        let t = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        projectNames[path] = t.isEmpty || t == (path as NSString).lastPathComponent ? nil : t
+        UserDefaults.standard.set(projectNames, forKey: "agents.projectNames")
     }
 
     func isArchived(_ s: ClaudeSessionInfo) -> Bool { archived.contains(s.id) || s.archived }

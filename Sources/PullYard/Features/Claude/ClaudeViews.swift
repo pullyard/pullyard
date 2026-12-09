@@ -502,6 +502,14 @@ struct ClaudeProjectsColumn: View {
             .disabled(!project.exists)
         Button("Save as Environment…") { envDraft = AgentEnvironmentDraft(name: project.name, folders: [project.path]) }
             .disabled(!project.exists)
+        Button("Change name in PullYard…") {
+            if let name = AgentRename.ask(title: "Rename project", info: "The new name is only shown in PullYard. The folder “\(project.name)” is not renamed.", current: prefs.projectName(project.path) ?? project.name) {
+                prefs.renameProject(project.path, to: name)
+            }
+        }
+        if prefs.projectName(project.path) != nil {
+            Button("Restore original name") { prefs.renameProject(project.path, to: nil) }
+        }
         if ClaudeProfiles.shared.hasSeveral {
             Menu("New Session as") {
                 ForEach(ClaudeProfiles.shared.visible) { p in
@@ -990,6 +998,8 @@ struct ProjectHeader: View {
     let onNew: () -> Void
     @State private var hover = false
 
+    private var alias: String? { AgentSessionPrefs.shared.projectName(project.path) }
+
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
@@ -998,10 +1008,17 @@ struct ProjectHeader: View {
                 .rotationEffect(.degrees(expanded ? 90 : 0))
                 .frame(width: 10)
             if Theme.isFleet { RepoSwatch(repo: project.name) }
-            Text(project.name)
+            Text(alias ?? project.name)
                 .font(.sySubheadline.weight(.semibold))
                 .foregroundStyle(!project.exists ? Color.syDim : Theme.isFleet ? RepoHue.color(for: project.name) : Color.syMuted)
                 .lineLimit(1)
+            if alias != nil {
+                Text(verbatim: "(\(project.name))")
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syDim)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+            }
             Text(verbatim: "\(project.sessions.count)")
                 .font(.syCaption2.monospacedDigit())
                 .foregroundStyle(Color.syDim)
@@ -1030,7 +1047,7 @@ struct ProjectHeader: View {
         .textCase(nil)
         .padding(.top, 4)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(project.name), \(project.sessions.count) sessions, \(expanded ? "expanded" : "collapsed")")
+        .accessibilityLabel("\(alias ?? project.name), \(project.sessions.count) sessions, \(expanded ? "expanded" : "collapsed")")
     }
 }
 
