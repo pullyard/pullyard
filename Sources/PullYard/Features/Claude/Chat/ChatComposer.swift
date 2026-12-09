@@ -324,7 +324,9 @@ struct ChatComposer: View {
                 .toggleStyle(.checkbox)
                 .foregroundStyle(Color.syMuted)
                 .fixedSize()
-                .help("Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end")
+                .help(AgentDefaults.shared.sendNowMode == .fork
+                      ? "Messages you send while Claude is working are answered right away by a parallel copy of the chat, while Claude keeps working"
+                      : "Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end")
             }
             if !chat.mcpServers.isEmpty {
                 let broken = chat.mcpServers.filter { !$0.healthy && !$0.pending }

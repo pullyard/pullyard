@@ -307,6 +307,8 @@ final class ChatSession {
     @ObservationIgnored private var queuedPrompts: [(id: String, text: String, images: [ChatImage])] = []
     var queuedIDs: [String] = []
     @ObservationIgnored private var injectedThisTurn = 0
+    /// Forked copies of the chat answering messages sent while Claude works (Send now → fork).
+    @ObservationIgnored private var sideQuestions: [ChatSideQuestion] = []
     @ObservationIgnored private var settleTurn: DispatchWorkItem?
     @ObservationIgnored private var requestCounter = 0
     @ObservationIgnored private var rollbacks: [String: (label: String, undo: () -> Void)] = [:]
@@ -463,13 +465,7 @@ final class ChatSession {
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
         p.currentDirectoryURL = URL(fileURLWithPath: folder)
-        var env = ProcessInfo.processInfo.environment
-        for key in env.keys where key == "PULLYARD_TOKEN" || key == "CLAUDECODE" || key.hasPrefix("CLAUDE_CODE_") { env.removeValue(forKey: key) }
-        ClaudeProfiles.apply(configDir, to: &env)
-        env["PATH"] = [(bin as NSString).deletingLastPathComponent, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
-        if let browser = LinkBrowser.helperScript() { env["BROWSER"] = browser }
-        env.merge(extraEnv) { _, new in new }
-        p.environment = env
+        p.environment = processEnvironment(bin: bin)
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe
@@ -516,9 +512,26 @@ final class ChatSession {
         if let initialPrompt, !initialPrompt.isEmpty { send(initialPrompt) }
     }
 
+    /// The environment every Claude process for this chat runs with.
+    func processEnvironment(bin: String) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        for key in env.keys where key == "PULLYARD_TOKEN" || key == "CLAUDECODE" || key.hasPrefix("CLAUDE_CODE_") { env.removeValue(forKey: key) }
+        ClaudeProfiles.apply(configDir, to: &env)
+        env["PATH"] = [(bin as NSString).deletingLastPathComponent, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        if let browser = LinkBrowser.helperScript() { env["BROWSER"] = browser }
+        env.merge(extraEnv) { _, new in new }
+        return env
+    }
+
     func stop() {
         intentionalStop = true
         process?.terminate()
+        stopSideQuestions()
+    }
+
+    func stopSideQuestions() {
+        for side in sideQuestions { side.cancel() }
+        sideQuestions.removeAll()
     }
 
     private func terminated(code: Int32) {
@@ -603,6 +616,7 @@ final class ChatSession {
             let prompt = queuedPrompts.remove(at: index)
             queuedIDs.removeAll { $0 == id }
             moveToEnd(prompt.id)
+            if AgentDefaults.shared.sendNowMode == .fork, askFork(prompt.text, images: prompt.images) { return }
             guard write(userMessage(Self.midTurnNote + prompt.text, images: prompt.images)) else {
                 items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
                 return
@@ -617,6 +631,39 @@ final class ChatSession {
         budgetPaused = false
         flushQueue()
     }
+
+    /// Answers a message from a forked copy of this chat, so the working agent carries on undisturbed.
+    /// Returns false when a fork can't be started, so the caller hands the message to the agent instead.
+    private func askFork(_ text: String, images: [ChatImage]) -> Bool {
+        guard transport == nil, let sid = sessionId, !sid.isEmpty, let bin = ClaudeLauncher.claudeBinary else { return false }
+        let header = ChatItem.notice(id: UUID().uuidString, text: "Answered by a parallel copy of this chat. Claude keeps working and won’t see this exchange.", isError: false)
+        let answer = ChatText(id: "side:" + UUID().uuidString, text: "")
+        var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                    "--include-partial-messages", "--resume", sid, "--fork-session", "--no-session-persistence",
+                    "--permission-mode", "default"]
+        if !modelValue.isEmpty, modelValue != "default" { args += ["--model", modelValue] }
+        if !effort.isEmpty { args += ["--effort", effort] }
+        args += StackNotesMCP.args
+        for dir in extraDirs { args += ["--add-dir", dir] }
+        let side = ChatSideQuestion(answer: answer)
+        side.onCost = { [weak self] cost in self?.ledger?.record(cost: cost) }
+        side.onFailure = { [weak self] message in
+            self?.items.append(.notice(id: UUID().uuidString, text: message, isError: true))
+        }
+        side.onFinish = { [weak self, weak side] in
+            self?.sideQuestions.removeAll { $0 === side }
+        }
+        guard side.start(bin: bin, args: args, folder: folder, environment: processEnvironment(bin: bin),
+                         message: userMessage(Self.forkNote + text, images: images)) else { return false }
+        sideQuestions.append(side)
+        items.append(header)
+        items.append(.text(answer))
+        lastActivity = Date()
+        return true
+    }
+
+    /// Prefixed to a message answered by a forked copy of the chat. Not shown in the transcript.
+    static let forkNote = "[Side question. You are a parallel copy of this conversation, started so the user gets an answer right away while the main agent keeps working on the task. Reply to this message directly and concisely, from what the conversation already shows or by reading files if you must. Do not continue the task, and do not edit files or run anything that changes state — the main agent is still working and will not see this exchange.]\n\n"
 
     /// Prefixed to a message handed to Claude in the middle of a turn, so it gives the message
     /// priority at its next step without abandoning the task. Not shown in the transcript.

@@ -410,6 +410,21 @@ struct AgentSettingsForm: View {
                 SettingsHeader(title: "Composer", icon: "text.cursor", color: .syIndigo)
             }
             Section {
+                Picker("Send now", selection: $d.sendNowMode) {
+                    ForEach(SendNowMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
+                Text(d.sendNowMode.detail)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+            } header: {
+                SettingsHeader(title: "Send now settings", icon: "bolt.fill", color: .syAmber)
+            } footer: {
+                Text("Applies to the Send now button on a queued message and to Auto send now in the composer.")
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+            }
+            Section {
                 Picker("Sleep idle sessions after", selection: $d.idleMinutes) {
                     Text("Never").tag(0)
                     Text("5 minutes").tag(5)

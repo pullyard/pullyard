@@ -7,6 +7,32 @@ struct AgentModelChoice: Identifiable, Hashable, Codable {
     var id: String { value }
 }
 
+/// What Send now (and Auto send now) does with a message typed while Claude is working.
+enum SendNowMode: String, CaseIterable, Identifiable {
+    /// Hand the message to the working agent at its next step.
+    case steer
+    /// Answer it from a parallel copy of the chat, so the working agent is never interrupted.
+    case fork
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .steer: return "Hand to the agent"
+        case .fork: return "Answer from a fork"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .steer:
+            return "The working agent reads the message at its next step, marked high priority, and answers it itself."
+        case .fork:
+            return "A parallel copy of the chat answers right away, read-only, while the agent keeps working without seeing the message. The copy reuses the chat’s prompt cache, so a question costs about one agent step."
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class AgentDefaults {
@@ -23,6 +49,7 @@ final class AgentDefaults {
         static let restoreTabs = "claude.restoreTabs"
         static let confirmQuit = "claude.confirmQuit"
         static let keepAwake = "claude.keepAwakeWhileWorking"
+        static let sendNow = "claude.sendNowMode"
     }
 
     private let store: UserDefaults
@@ -41,6 +68,7 @@ final class AgentDefaults {
             AgentKeepAwake.shared.refresh()
         }
     }
+    var sendNowMode: SendNowMode { didSet { store.set(sendNowMode.rawValue, forKey: Key.sendNow) } }
     private(set) var knownModels: [AgentModelChoice]
 
     init(store: UserDefaults = .standard) {
@@ -54,6 +82,7 @@ final class AgentDefaults {
         restoreTabs = store.object(forKey: Key.restoreTabs) as? Bool ?? true
         confirmQuit = store.object(forKey: Key.confirmQuit) as? Bool ?? true
         keepAwake = store.bool(forKey: Key.keepAwake)
+        sendNowMode = SendNowMode(rawValue: store.string(forKey: Key.sendNow) ?? "") ?? .steer
         knownModels = (store.data(forKey: Key.knownModels)).flatMap { try? JSONDecoder().decode([AgentModelChoice].self, from: $0) } ?? []
     }
 
@@ -114,6 +143,7 @@ final class AgentDefaults {
         restoreTabs = true
         confirmQuit = true
         keepAwake = false
+        sendNowMode = .steer
     }
 
     private static func normalizedModel(_ value: String) -> String {
