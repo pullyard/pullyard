@@ -37,14 +37,14 @@ struct UpdateView: View {
                 Text(title)
                     .font(.syTitle3.weight(.semibold))
                     .foregroundStyle(Color.syText)
-                Text("You have \(updater.currentVersion)")
+                Text("You have \(updater.currentDisplayVersion)")
                     .foregroundStyle(Color.syMuted)
                 if let release = updater.release, let date = release.publishedAt, showsRelease {
                     Text(Fmt.full.string(from: date))
                         .font(.syCaption)
                         .foregroundStyle(Color.syDim)
                 }
-                Button("What's new in all versions") {
+                Button("What’s new in all versions") {
                     openInBrowser(Updater.changelogURL(showsRelease ? updater.release?.version ?? updater.currentVersion : updater.currentVersion))
                 }
                 .buttonStyle(.link)
@@ -52,7 +52,7 @@ struct UpdateView: View {
             }
             Spacer(minLength: 0)
             if updater.state == .checking || updater.state == .installing {
-                ProgressView().controlSize(.small)
+                PYLoader(size: 16)
             }
         }
     }
@@ -60,38 +60,38 @@ struct UpdateView: View {
     private var title: String {
         switch updater.state {
         case .idle, .checking: return "Checking for updates…"
-        case .upToDate: return "You're up to date"
-        case .failed: return updater.release.map { "PullYard \($0.version) is available" } ?? "Couldn't check for updates"
+        case .upToDate: return "You’re up to date"
+        case .failed: return updater.release.map { "PullYard \($0.displayVersion) is available" } ?? "Couldn’t check for updates"
         case .installing: return "Preparing update…"
-        case .readyToRelaunch: return "PullYard \(updater.release?.version ?? "") is ready to install"
+        case .readyToRelaunch: return "PullYard \(updater.release?.displayVersion ?? "") is ready to install"
         case .available, .downloading:
-            return "PullYard \(updater.release?.version ?? "") is available"
+            return "PullYard \(updater.release?.displayVersion ?? "") is available"
         }
     }
 
     private var showsRelease: Bool {
         switch updater.state {
         case .idle, .checking, .upToDate: return false
-        case .failed: return updater.release.map { Updater.compare($0.version, updater.currentVersion) == .orderedDescending } ?? false
+        case .failed: return updater.release.map { updater.isNewer($0) } ?? false
         default: return true
         }
     }
 
     @ViewBuilder
     private var notes: some View {
-        ScrollView {
+        PYScrollView {
             Group {
                 if showsRelease, let release = updater.release {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(release.name).font(.syHeadline).foregroundStyle(Color.syText)
                         if release.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("No release notes.").foregroundStyle(Color.syMuted)
+                            Text("No release notes").foregroundStyle(Color.syMuted)
                         } else {
                             MarkdownView(text: release.notes)
                         }
                     }
                 } else if updater.state == .upToDate {
-                    Text("PullYard \(updater.currentVersion) is the newest version available.")
+                    Text("PullYard \(updater.currentDisplayVersion) is the newest version available.")
                         .foregroundStyle(Color.syMuted)
                 } else {
                     Color.clear.frame(height: 1)
@@ -151,13 +151,13 @@ struct UpdateView: View {
                 Spacer()
                 Button("Later") { close() }
                     .keyboardShortcut(.cancelAction)
-                Button("Restart to Update") { Task { await updater.relaunch() } }
+                Button("Restart to update") { Task { await updater.relaunch() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             default:
                 Spacer()
                 if case .failed = updater.state {
-                    Button("Try Again") {
+                    Button("Try again") {
                         Task { await updater.check(userInitiated: true) }
                     }
                 }
@@ -171,7 +171,7 @@ struct UpdateView: View {
 
     @ViewBuilder
     private var installButtons: some View {
-        Button("Skip This Version") {
+        Button("Skip this version") {
             updater.skip()
             close()
         }
@@ -179,7 +179,7 @@ struct UpdateView: View {
         Spacer()
         Button("Later") { close() }
             .keyboardShortcut(.cancelAction)
-        Button("Download & Install") {
+        Button("Download & install") {
             Task { await updater.downloadAndInstall() }
         }
         .buttonStyle(.borderedProminent)

@@ -75,42 +75,62 @@ struct CodeOpenRequest {
 }
 
 enum SidebarSection: Hashable {
+    case overview
     case notifications
     case prs(PRFilter)
     case myPRsByRepo
+    case allPRs
     case stacks
     case issues(IssueFilter)
     case repos
     case projects
     case claude
+    case jira
+
+    var isFullWidth: Bool { self == .claude || self == .overview || self == .jira }
 
     var storageKey: String {
         switch self {
+        case .overview: return "overview"
         case .notifications: return "notifications"
         case .prs(let f): return "prs/\(f.rawValue)"
         case .myPRsByRepo: return "prs/byProject"
+        case .allPRs: return "prs/all"
         case .stacks: return "stacks"
         case .issues(let f): return "issues/\(f.rawValue)"
         case .repos: return "repos"
         case .projects: return "projects"
         case .claude: return "claude"
+        case .jira: return "jira"
         }
     }
 
     init?(storageKey: String) {
         let parts = storageKey.split(separator: "/").map(String.init)
         switch (parts.first, parts.dropFirst().first) {
+        case ("overview", _): self = .overview
         case ("notifications", _): self = .notifications
         case ("prs", "byProject"): self = .myPRsByRepo
+        case ("prs", "all"): self = .allPRs
         case ("prs", let f?): self = .prs(PRFilter(rawValue: f) ?? .reviewRequested)
         case ("stacks", _): self = .stacks
         case ("issues", let f?): self = .issues(IssueFilter(rawValue: f) ?? .assigned)
         case ("repos", _): self = .repos
         case ("projects", _): self = .projects
         case ("claude", _): self = .claude
+        case ("jira", _): self = .jira
         default: return nil
         }
     }
+}
+
+enum ToastKind: Equatable {
+    case info, error, merged, approved, sailed, queueClear, notice, fixLanded, ask
+}
+
+struct ToastAction {
+    let title: String
+    let run: @MainActor () -> Void
 }
 
 enum NavigationMemory {
@@ -169,13 +189,32 @@ final class AppModel {
     var section: SidebarSection? = AppModel.storedSection {
         didSet {
             guard section != oldValue, let section else { return }
-            if let oldValue, oldValue != .claude { lastListSection = oldValue }
+            if section == .prs(.mine), groupsMinePRsByProject {
+                let previous = lastListSection
+                self.section = .myPRsByRepo
+                lastListSection = oldValue == .myPRsByRepo ? previous : oldValue.flatMap { $0.isFullWidth ? nil : $0 } ?? previous
+                return
+            }
+            if section == .myPRsByRepo { groupsMinePRsByProject = true }
+            if let oldValue, !oldValue.isFullWidth { lastListSection = oldValue }
             if !Demo.isOn { UserDefaults.standard.set(section.storageKey, forKey: NavigationMemory.sectionKey) }
         }
     }
     @ObservationIgnored private var lastListSection: SidebarSection?
+    @ObservationIgnored private var groupsMinePRsByProject = UserDefaults.standard.bool(forKey: "list.groupByProject.mine") {
+        didSet {
+            if groupsMinePRsByProject != oldValue, !Demo.isOn { UserDefaults.standard.set(groupsMinePRsByProject, forKey: "list.groupByProject.mine") }
+        }
+    }
+
+    func setGroupsMinePRsByProject(_ on: Bool) {
+        groupsMinePRsByProject = on
+        section = on ? .myPRsByRepo : .prs(.mine)
+    }
+    private(set) var detailSection: SidebarSection?
     var detailRoot: Route? {
         didSet {
+            if detailRoot != nil { detailSection = section }
             guard detailRoot != oldValue, phase == .loggedIn, !Demo.isOn else { return }
             let stored = detailRoot.flatMap { NavigationMemory.encode($0, account: cacheAccount) }
             UserDefaults.standard.set(stored, forKey: NavigationMemory.routeKey)
@@ -199,7 +238,8 @@ final class AppModel {
     }
 
     private static var storedSection: SidebarSection {
-        guard !Demo.isOn, let key = UserDefaults.standard.string(forKey: NavigationMemory.sectionKey) else { return .prs(.reviewRequested) }
+        guard !Demo.isOn else { return .prs(.reviewRequested) }
+        guard let key = UserDefaults.standard.string(forKey: NavigationMemory.sectionKey) else { return .overview }
         return SidebarSection(storageKey: key) ?? .prs(.reviewRequested)
     }
 
@@ -212,10 +252,11 @@ final class AppModel {
     }
 
     private func restoreRoute() {
-        guard !Demo.isOn, api != nil, detailRoot == nil, section != .claude,
+        guard !Demo.isOn, api != nil, detailRoot == nil, section?.isFullWidth != true,
               let stored = UserDefaults.standard.string(forKey: NavigationMemory.routeKey),
               let route = NavigationMemory.decode(stored, account: cacheAccount) else { return }
         detailRoot = route
+        detailSection = nil
         remember(route)
     }
 
@@ -236,16 +277,91 @@ final class AppModel {
     var showOpenLink = false
     var showQuickOpen = false
     var showCommandPalette = false
+    var showOnboarding = false
+    static let onboardingKey = "onboarding.seen.v1"
+
+    func finishOnboarding() {
+        UserDefaults.standard.set(true, forKey: Self.onboardingKey)
+        withAnimation(Motion.smooth) { showOnboarding = false }
+        if forge == nil { section = .overview }
+    }
     var recentRoutes: [Route] = []
     var clipboardRoute: Route?
     var toast: String?
     var loginNotice: String?
     var toastIsError = false
+    var toastKind: ToastKind = .info
+    var toastAction: ToastAction?
+    var toastDetail: String?
+    var toastSerial = 0
     var pendingCode: CodeOpenRequest?
     var reviewRequests: [SearchItem] = []
     var myPRs: [SearchItem] = []
     var reviewRequestCount = 0 { didSet { DockBadge.set(reviews: reviewRequestCount) } }
     var myPRCount = 0
+    var focusCounts: (scope: String, reviews: Int, mine: Int)?
+
+    var myPRSummary: MyPRSummary {
+        let account = cacheAccount
+        let focus = RepoFocus.shared
+        return MyPRSummary(myPRs.filter { focus.includes($0.repository.nameWithOwner, account: account) })
+    }
+
+    var fixableNow: [FixableItem] {
+        let account = cacheAccount
+        let focus = RepoFocus.shared
+        return FixableItem.list(myPRs.filter { focus.includes($0.repository.nameWithOwner, account: account) })
+    }
+
+    func unresolvedCount(_ item: SearchItem) -> Int? {
+        guard item.isPR else { return nil }
+        return item.unresolvedThreadCount ?? myPRs.first { $0.url == item.url }?.unresolvedThreadCount
+    }
+
+    func openFix(_ fix: FixableItem) {
+        prModel(fix.item.ref)?.pendingIntent = fix.comments > 0 ? .fixComments : .fixChecks
+        open(fix.item.route)
+    }
+
+    var standupMarkdown: String {
+        StandupStatus.markdown(myPRs, prefix: provider.numberPrefix, title: provider == .gitlab ? "My merge requests" : "My pull requests")
+    }
+
+    func copyStandup() {
+        copyToPasteboard(standupMarkdown, announce: false)
+        let count = myPRs.filter(\.isPR).count
+        showToast(count == 0 ? "Copied: no open \(provider.requestTitle)s" : "Copied status of " + plural(count, provider.requestTitle, provider.requestTitle + "s"))
+    }
+
+    var sidebarReviewCount: Int {
+        guard let focused = currentFocusCounts else { return reviewRequestCount }
+        return focused.reviews
+    }
+
+    var sidebarMineCount: Int {
+        guard let focused = currentFocusCounts else { return myPRCount }
+        return focused.mine
+    }
+
+    private var currentFocusCounts: (scope: String, reviews: Int, mine: Int)? {
+        let account = cacheAccount
+        guard RepoFocus.shared.isActive(account) else { return nil }
+        if forge != nil {
+            let focus = RepoFocus.shared
+            return ("", reviewRequests.filter { focus.includes($0.repository.nameWithOwner, account: account) }.count, myPRs.filter { focus.includes($0.repository.nameWithOwner, account: account) }.count)
+        }
+        guard let counts = focusCounts, counts.scope == "\(account ?? "")|\(RepoFocus.shared.query(account))" else { return nil }
+        return counts
+    }
+
+    func refreshFocusCounts() async {
+        let account = cacheAccount
+        let query = RepoFocus.shared.query(account)
+        guard forge == nil, !query.isEmpty, let api, !Demo.isOn else { return }
+        let scope = "\(account ?? "")|\(query)"
+        guard let counts = try? await api.focusCounts(query), self.api === api, cacheAccount == account else { return }
+        focusCounts = (scope, counts.reviews, counts.mine)
+    }
     var unreadCount = 0
     var lastBadgeRefresh: Date?
     var syncError: String?
@@ -268,13 +384,22 @@ final class AppModel {
     }
 
     init() {
+        ActivityNotifier.shared.app = self
+        Harbor.shared.start()
+        claude.prNumber = { [weak self] repo, branch in
+            guard let api = self?.api else { return nil }
+            return try? await api.repoPullRequests(repo, headRefName: branch, states: ["OPEN"], first: 1).first?.number
+        }
+        DiffPrefs.settleWrapDefault()
         URLCache.shared = URLCache(memoryCapacity: 40 << 20, diskCapacity: 200 << 20)
         Diagnostics.shared.start()
         DispatchQueue.main.async { [weak self] in
+            if let self { PYLinkServer.shared.attach(self) }
             self?.claude.observeBadge()
             AppDelegate.workspace = self?.claude
             AppDelegate.flushDrafts = { [weak self] in self?.flushDrafts() }
             ForegroundActivity.start()
+            if let self { MorningDigest.shared.start(app: self) }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -631,10 +756,31 @@ final class AppModel {
     }
 
     var frontRoute: Route? {
-        section == .claude ? nil : (detailPath.last ?? detailRoot)
+        section?.isFullWidth == true ? nil : (detailPath.last ?? detailRoot)
     }
 
-    private var mainWindowVisible: Bool {
+    var detailTitle: DetailTitle?
+
+    var frontHasRefreshPill: Bool {
+        guard forge == nil else { return false }
+        switch frontRoute {
+        case .issue?, .project?, .repo?: return true
+        default: return false
+        }
+    }
+
+    var frontDetailKey: String? {
+        if section?.isFullWidth == true { return nil }
+        if forge != nil { return forgeSelection.map { "forge:\($0.id)" } }
+        return frontRoute.map { "\($0)" }
+    }
+
+    var frontTitle: DetailTitle? {
+        guard let t = detailTitle, let key = frontDetailKey, t.key == key else { return nil }
+        return t
+    }
+
+    var mainWindowVisible: Bool {
         let windows = NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("main") == true }
         guard !windows.isEmpty else { return true }
         return windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
@@ -729,7 +875,7 @@ final class AppModel {
     }
 
     func open(_ route: Route, push: Bool = false) {
-        if section == .claude || section == nil {
+        if section?.isFullWidth != false {
             section = lastListSection ?? .prs(.mine)
             detailPath = []
             detailRoot = route
@@ -766,14 +912,23 @@ final class AppModel {
         guard target.account == nil || target.account == cacheAccount else { return openInBrowser(target.url) }
         if forge != nil {
             guard let item = (reviewRequests + myPRs).first(where: { $0.url == target.url }) else { return openInBrowser(target.url) }
-            if section == .claude || section == nil { section = .prs(forgeCaps.pullFilters.first ?? .mine) }
+            if section?.isFullWidth != false { section = .prs(forgeCaps.pullFilters.first ?? .mine) }
             forgeSelection = item
+            if let intent = target.intent { prModel(item.ref)?.pendingIntent = intent }
             NSApp.activate(ignoringOtherApps: true)
         } else if let repo = RepoRef(full: target.repo) {
-            open(.pr(ItemRef(repo: repo, number: target.number)))
+            let ref = ItemRef(repo: repo, number: target.number)
+            if let intent = target.intent { prModel(ref)?.pendingIntent = intent }
+            open(.pr(ref))
         } else {
             openInBrowser(target.url)
         }
+    }
+
+    func isFront(_ ref: ItemRef) -> Bool {
+        guard mainWindowVisible else { return false }
+        if forge != nil { return forgeSelection?.ref == ref }
+        return ShortLink.ref(route: frontRoute) == ref
     }
 
     static let maxLinkPromptLength = 8000
@@ -806,6 +961,7 @@ final class AppModel {
             case ("projects", _): section = .projects
             case ("claude", _): section = .claude
             case ("prs", "byProject"): section = .myPRsByRepo
+            case ("prs", "all"): section = .allPRs
             case ("stacks", _): section = .stacks
             case ("prs", let f): section = .prs(f.flatMap(PRFilter.init(rawValue:)) ?? .reviewRequested)
             case ("issues", let f): section = .issues(f.flatMap(IssueFilter.init(rawValue:)) ?? .assigned)
@@ -825,7 +981,7 @@ final class AppModel {
                 alert.messageText = "Start a Claude session from a link?"
                 if let prompt, prompt.count > Self.maxLinkPromptLength {
                     alert.alertStyle = .warning
-                    alert.informativeText = "The link's prompt is \(prompt.count) characters long, which is more than PullYard accepts from a link (\(Self.maxLinkPromptLength))."
+                    alert.informativeText = "The link’s prompt is \(prompt.count) characters long, which is more than PullYard accepts from a link (\(Self.maxLinkPromptLength))."
                     alert.addButton(withTitle: "OK")
                     alert.runModal()
                     return
@@ -867,6 +1023,8 @@ final class AppModel {
     }
 
     var forgeReviews: Bool { api == nil && forgeReview != nil }
+
+    func cachedPRModel(_ ref: ItemRef) -> PRDetailModel? { prModels[ref] }
 
     func prModel(_ ref: ItemRef) -> PRDetailModel? {
         let backend: PRBackend
@@ -920,21 +1078,71 @@ final class AppModel {
 
     func dismissToast() {
         toastTask?.cancel()
-        withAnimation(Motion.fade) { toast = nil }
+        withAnimation(Motion.fade) {
+            toast = nil
+            toastAction = nil
+            toastDetail = nil
+        }
     }
 
-    func showToast(_ text: String, isError: Bool = false) {
+    func showToast(_ text: String, isError: Bool = false, kind: ToastKind? = nil, detail: String? = nil, action: ToastAction? = nil) {
         toastTask?.cancel()
         withAnimation(Motion.quick) {
             toast = text
             toastIsError = isError
+            toastKind = kind ?? (isError ? .error : .info)
+            toastAction = action
+            toastDetail = detail
+            toastSerial += 1
         }
-        AccessibilityNotification.Announcement(text).post()
+        let spoken = detail.map { "\(text). \($0)" } ?? text
+        AccessibilityNotification.Announcement(action.map { "\(spoken). \($0.title) available" } ?? spoken).post()
+        let seconds: Double = isError ? 8 : (kind == .sailed || action != nil ? 5 : (kind == nil || kind == .info ? 1.8 : 3))
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: isError ? 8_000_000_000 : 1_800_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            withAnimation(Motion.fade) { self?.toast = nil }
+            withAnimation(Motion.fade) {
+                self?.toast = nil
+                self?.toastAction = nil
+                self?.toastDetail = nil
+            }
         }
+    }
+
+    func runToastAction() {
+        guard let action = toastAction else { return }
+        dismissToast()
+        action.run()
+    }
+
+    func nextReviewRequest(after ref: ItemRef?) -> SearchItem? {
+        reviewRequests.first { $0.ref != ref }
+    }
+
+    func openQueue(step: Int) {
+        let queue = reviewRequests
+        guard !queue.isEmpty else { return }
+        let current = ShortLink.ref(route: frontRoute)
+        let index = queue.firstIndex { $0.ref == current }
+        let target: Int
+        if let index {
+            target = (index + step + queue.count) % queue.count
+        } else {
+            target = step > 0 ? 0 : queue.count - 1
+        }
+        guard queue[target].ref != current else { return }
+        if section?.isFullWidth == true { section = .prs(.reviewRequested) }
+        open(queue[target].route)
+    }
+
+    func openNextReviewRequest(after ref: ItemRef?) {
+        guard let next = nextReviewRequest(after: ref) else { return }
+        open(next.route)
+    }
+
+    func nextReviewAction(after ref: ItemRef?) -> ToastAction? {
+        guard nextReviewRequest(after: ref) != nil else { return nil }
+        return ToastAction(title: "Next review →") { [weak self] in self?.openNextReviewRequest(after: ref) }
     }
 
     func openCode(_ repo: RepoRef, ref: String, path: String, blame: Bool) {
@@ -1019,6 +1227,7 @@ final class AppModel {
         }
         ActivityNotifier.shared.observe(account: cacheAccount, reviews: b?.rr.nodes, reviewTotal: b?.rr.issueCount ?? 0, mine: b?.mine.nodes)
         do { unreadCount = try await api.unreadNotificationCount(live: live) } catch { failure = failure ?? error }
+        await refreshFocusCounts()
         recordSync(failure)
     }
 
@@ -1041,7 +1250,7 @@ final class AppModel {
         case .issues(let f)?: return forgeCaps.issueFilters.contains(f)
         case .notifications?: return forgeCaps.hasInbox
         case .repos?: return forgeCaps.repositories
-        case .claude?: return true
+        case .claude?, .jira?: return true
         default: return false
         }
     }
@@ -1064,7 +1273,7 @@ final class AppModel {
             do {
                 let mine = try await forge.pullRequests(.mine, state: .open)
                 guard self.forge === forge else { return }
-                myPRs = Array(mine.prefix(10))
+                myPRs = Array(mine.prefix(50))
                 myPRCount = mine.count
                 seenMine = mine
             } catch { failure = failure ?? error }
@@ -1081,5 +1290,17 @@ final class AppModel {
             unreadCount = 0
         }
         recordSync(failure)
+    }
+}
+
+struct MyPRSummary {
+    let failing: [SearchItem]
+    let ready: [SearchItem]
+    let changesRequested: [SearchItem]
+
+    init(_ items: [SearchItem]) {
+        failing = items.filter { ["FAILURE", "ERROR"].contains($0.ciState ?? "") }
+        ready = items.filter { $0.isDraft != true && $0.reviewDecision == "APPROVED" && $0.ciState == "SUCCESS" && $0.mergeable != "CONFLICTING" }
+        changesRequested = items.filter { $0.reviewDecision == "CHANGES_REQUESTED" }
     }
 }

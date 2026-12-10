@@ -26,7 +26,7 @@ struct UnlockView: View {
             }
             Text(title).font(.syHeadline).foregroundStyle(Color.syText).padding(.top, 4)
             if blocked {
-                Text("Too many wrong PINs. Reset the PIN with your Mac password to continue. This also signs out the Agents accounts linked to this account.")
+                Text("Too many wrong PINs. Reset the PIN with your Mac password to continue. This also signs out the agent accounts linked to this account.")
                     .font(.syCallout)
                     .foregroundStyle(Color.syRed)
                     .multilineTextAlignment(.center)
@@ -42,7 +42,7 @@ struct UnlockView: View {
                         .onChange(of: pin) { pin = String(pin.filter(\.isNumber).prefix(AccountLock.pinLength.upperBound)) }
                         .disabled(waiting)
                     Button("Unlock", action: submit)
-                        .buttonStyle(.borderedProminent)
+                        .pyGlassButton(prominent: true)
                         .disabled(!AccountLock.isValidPIN(pin) || waiting)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -78,7 +78,7 @@ struct UnlockView: View {
                 }
             }
             .padding(.top, 6)
-            if busy { ProgressView().controlSize(.small) }
+            if busy { PYLoader(size: 16) }
         }
         .padding(32)
         .frame(width: sheet ? 440 : nil)
@@ -133,7 +133,7 @@ struct UnlockView: View {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Reset the PIN?"
-            alert.informativeText = "You'll confirm with your Mac password. The PIN is removed and the Agents accounts linked to this account are signed out."
+            alert.informativeText = "You’ll confirm with your Mac password. The PIN is removed and the Agents accounts linked to this account are signed out."
             alert.addButton(withTitle: "Reset PIN…")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -176,7 +176,7 @@ struct SetPINSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Set PIN", action: save)
-                    .buttonStyle(.borderedProminent)
+                    .pyGlassButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!AccountLock.isValidPIN(pin) || confirm.isEmpty)
             }
@@ -191,7 +191,7 @@ struct SetPINSheet: View {
             return
         }
         guard pin == confirm else {
-            error = "The PINs don't match."
+            error = "The PINs don’t match."
             return
         }
         AccountLock.shared.setPIN(pin, for: account.id)
@@ -233,7 +233,7 @@ struct AccountLockSettings: View {
                     tick += 1
                 }
             }))
-            Text("Touch ID accepts any fingerprint added on this Mac. If someone else's finger is added later, Touch ID turns off for this account until the PIN is entered.")
+            Text("Touch ID accepts any fingerprint added on this Mac. If someone else’s finger is added later, Touch ID turns off for this account until the PIN is entered.")
                 .font(.syCaption)
                 .foregroundStyle(Color.syMuted)
         }

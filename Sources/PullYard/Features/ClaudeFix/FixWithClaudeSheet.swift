@@ -13,6 +13,8 @@ struct FixWithClaudeSheet: View {
     @AppStorage("claudeTarget.v2") private var target: ClaudeTarget = .app
     @AppStorage("claudeMode") private var mode: ClaudePermissionMode = .standard
     @AppStorage("agentFix.isolatedWorktree") private var isolate = true
+    @State private var worktreePath: String?
+    @AppStorage("agentFix.profile") private var profileID = ""
     @State private var launching = false
     @State private var found: FoundFixPrompt?
     @State private var source: FixSource = .composed
@@ -29,6 +31,9 @@ struct FixWithClaudeSheet: View {
     @State private var ciHead: String?
     @State private var ciNonce = CIFixPrompt.nonce()
     @State private var ciStale = false
+    @State private var tickets: [JiraIssue] = []
+    @State private var installing = false
+    @State private var claudeInstalled = ClaudeLauncher.claudeBinary != nil
 
     private var allFailing: [CheckContext] { CIFailureCollector.failing(pr.checks) }
     private var failing: [CheckContext] { CIFailureCollector.shown(allFailing, focus: ci?.focus) }
@@ -45,19 +50,45 @@ struct FixWithClaudeSheet: View {
             return CIFixPrompt.build(pr: pr, repo: model.ref.repo, failures: chosen.compactMap { ciItems[$0.id] }, pending: chosen.filter { ciItems[$0.id] == nil }.map { CIFailure(check: $0).name }, options: options, nonce: ciNonce)
         }
         let chosen = threads.filter { selected.contains($0.id) }
-        return FixPrompt.build(pr: pr, repo: model.ref.repo, threads: chosen, general: general, options: options)
+        return FixPrompt.build(pr: pr, repo: model.ref.repo, threads: chosen, general: general, options: options, tickets: tickets)
     }
 
     private var prompt: String { custom ?? generated }
 
     var body: some View {
+        ZStack {
+            form
+                .opacity(installing ? 0 : 1)
+                .allowsHitTesting(!installing)
+                .accessibilityHidden(installing)
+            if installing {
+                ClaudeInstallPane(onBack: { installing = false }, onInstalled: {
+                    claudeInstalled = true
+                    if !target.available { target = .app }
+                    installing = false
+                })
+            }
+        }
+        .padding(20)
+        .frame(width: 780, height: 680)
+        .surface(.panel)
+    }
+
+    private var privacyLine: String {
+        if target == .copy { return "The prompt goes to your clipboard. Nothing passes through PullYard." }
+        let raw = target == .app ? app.claude.mode.rawValue : mode.rawValue
+        let approves = target != .desktop && (raw == "default" || raw == "plan")
+        return "Runs on this Mac with your Claude account." + (approves ? " You approve each step." : "") + " Nothing passes through PullYard."
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 IconTile(systemImage: "wrench.and.screwdriver", color: .syCoral, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Fix with agent").font(.syHeadline).foregroundStyle(Color.syText)
                     HStack(spacing: 6) {
-                        Text("#\(pr.number)").foregroundStyle(Color.syViolet).fontWeight(.semibold)
+                        Text("#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
                         Text(pr.title).foregroundStyle(Color.syMuted).lineLimit(1)
                     }
                     .font(.syCallout)
@@ -70,21 +101,28 @@ struct FixWithClaudeSheet: View {
                 Toggle("Commit", isOn: $options.commit)
                 Toggle("Push", isOn: $options.push)
                 if source != .ci {
-                    Toggle("Reply & resolve threads", isOn: $options.replyAndResolve)
+                    Toggle("Reply and resolve threads", isOn: $options.replyAndResolve)
                         .disabled(!options.push)
                 }
             }
             .toggleStyle(.checkbox)
             .onChange(of: options.push) { _, push in if !push { options.replyAndResolve = false } }
             promptEditor
-            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting)
-            ClaudeWorktreeRow(folder: folder, number: pr.number, target: target, isolate: $isolate)
+            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting, clone: CloneRoot.remote(fromPR: pr.url).map { CloneSource(remote: $0, isGitHub: model.provider.isGitHub) })
+            if !claudeInstalled, target != .copy {
+                ClaudeMissingRow(install: { installing = true }, checked: {
+                    claudeInstalled = true
+                    if !target.available { target = .app }
+                })
+            }
+            ClaudeWorktreeRow(folder: folder, number: pr.number, target: target, isolate: $isolate, worktreePath: $worktreePath)
             if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
-            ClaudeLaunchRow(target: $target, mode: $mode, canLaunch: !launching && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (target == .copy || folder != nil) && !(source == .ci && (ciLoading || ciSelected.isEmpty)), onLaunch: launch)
+            ClaudeLaunchRow(target: $target, mode: $mode, profileID: Binding(get: { ClaudeProfiles.shared.profile(id: profileID).map { p in ClaudeProfiles.shared.visible.contains(p) ? p.id : ClaudeProfiles.shared.activeID } ?? ClaudeProfiles.shared.activeID }, set: { profileID = $0 }), canLaunch: !launching && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (target == .copy || folder != nil) && !(source == .ci && (ciLoading || ciSelected.isEmpty)), onLaunch: launch)
+            Text(privacyLine)
+                .font(.syCaption)
+                .foregroundStyle(Color.syMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(20)
-        .frame(width: 780, height: 680)
-        .surface(.panel)
         .onChange(of: source) { custom = nil }
         .onChange(of: custom == nil) { if custom == nil { ciStale = false } }
         .onChange(of: selected) { custom = nil }
@@ -120,6 +158,16 @@ struct FixWithClaudeSheet: View {
             folder = await LocalRepoStore.detect(model.ref.repo)
             detecting = false
         }
+        .task(id: pr.url) {
+            let store = JiraConnections.shared
+            guard store.isConfigured else { return }
+            var found: [JiraIssue] = []
+            for key in JiraTab.keys(for: pr).prefix(3) {
+                if let issue = try? await store.fetchIssue(key, repo: model.ref.repo) { found.append(issue) }
+            }
+            guard !found.isEmpty else { return }
+            tickets = found
+        }
     }
 
     @ViewBuilder
@@ -134,10 +182,10 @@ struct FixWithClaudeSheet: View {
                     Text("Failing checks (\(failing.count))").tag(FixSource.ci)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(Color.sySlateFill)
             .labelsHidden()
         } else {
-            Label("No Fix prompt in this PR — built from unresolved comments", systemImage: "info.circle")
+            Label("No fix prompt on this pull request, so the prompt is built from unresolved comments", systemImage: "info.circle")
                 .font(.syCallout)
                 .foregroundStyle(Color.syMuted)
         }
@@ -151,7 +199,7 @@ struct FixWithClaudeSheet: View {
                 Button("All") { selected = Set(threads.map(\.id)) }.buttonStyle(.link).font(.syCaption)
                 Button("None") { selected = [] }.buttonStyle(.link).font(.syCaption)
             }
-            ScrollView {
+            PYScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     if threads.isEmpty {
                         Text("No unresolved comments").font(.syCallout).foregroundStyle(Color.syDim)
@@ -195,14 +243,14 @@ struct FixWithClaudeSheet: View {
                     Text("showing \(failing.count) of \(allFailing.count)").font(.syCaption).foregroundStyle(Color.syDim)
                 }
                 if ciLoading {
-                    ProgressView().controlSize(.mini)
+                    PYLoader(size: 12)
                     Text("Collecting logs…").font(.syCaption).foregroundStyle(Color.syDim)
                 }
                 Spacer()
                 Button("All") { ciSelected = Set(failing.map(\.id)) }.buttonStyle(.link).font(.syCaption)
                 Button("None") { ciSelected = [] }.buttonStyle(.link).font(.syCaption)
             }
-            ScrollView {
+            PYScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(failing) { c in
                         Toggle(isOn: Binding(get: { ciSelected.contains(c.id) }, set: { on in if on { ciSelected.insert(c.id) } else { ciSelected.remove(c.id) } })) {
@@ -238,7 +286,7 @@ struct FixWithClaudeSheet: View {
                 Text(ciDetail(item)).font(.syCaption).foregroundStyle(Color.syDim).lineLimit(1)
             }
         } else if ciLoading {
-            ProgressView().controlSize(.mini)
+            PYLoader(size: 12)
         }
     }
 
@@ -292,7 +340,7 @@ struct FixWithClaudeSheet: View {
                     Button("Reset") { custom = nil }.buttonStyle(.link).font(.syCaption)
                 }
                 if source == .ci, custom != nil, ciStale || ciLoading {
-                    Label(ciLoading ? "Logs still loading — your edit won't include them" : "Logs loaded after your edit — Reset to include them", systemImage: "exclamationmark.triangle.fill")
+                    Label(ciLoading ? "Logs still loading — your edit won’t include them" : "Logs loaded after your edit — Reset to include them", systemImage: "exclamationmark.triangle.fill")
                         .font(.syCaption)
                         .foregroundStyle(Color.syAmber)
                 }
@@ -315,9 +363,12 @@ struct FixWithClaudeSheet: View {
         Task {
             defer { launching = false }
             do {
-                let tab = try await ClaudeLauncher.startForPR(app: app, prompt: prompt, folder: folder, isolate: isolate, pr: pr, repo: model.ref.repo, target: target, mode: mode, name: name)
+                let tab = try await ClaudeLauncher.startForPR(app: app, prompt: prompt, folder: folder, isolate: isolate, worktreePath: worktreePath, pr: pr, repo: model.ref.repo, target: target, mode: mode, name: name, profileID: ClaudeProfiles.shared.profile(id: profileID).flatMap { ClaudeProfiles.shared.visible.contains($0) ? $0.id : nil })
                 if source == .ci, target != .copy {
                     app.claude.ciFixes[model.ref] = CIFixLaunch(tabID: tab?.id, target: target, headOid: pr.headRefOid, at: Date())
+                }
+                if let tab {
+                    app.claude.prFixes[model.ref] = CIFixLaunch(tabID: tab.id, target: target, headOid: pr.headRefOid, at: Date())
                 }
                 if source != .ci, target != .copy {
                     let ids = (source == .composed ? threads.filter { selected.contains($0.id) } : threads).map(\.id)
@@ -364,7 +415,7 @@ struct ClaudeFixBanner: View {
                 Button("Fix with agent", action: action)
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
-                    .tint(Color.syCoral)
+                    .tint(Color.syCoralFill)
             }
             .font(.syCallout)
             .padding(.horizontal, 10)
@@ -418,7 +469,7 @@ struct ReReviewBanner: View {
                     } label: {
                         HStack(spacing: 5) {
                             if sending {
-                                ProgressView().controlSize(.mini)
+                                PYLoader(size: 12)
                             } else {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                             }

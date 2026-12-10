@@ -18,6 +18,14 @@ struct RepoCodeView: View {
             if defaultBranch != nil { await model.start(defaultBranch: defaultBranch) }
         }
         .sheet(isPresented: $showQuickOpen) { QuickOpenSheet(model: model) }
+        .panelToolbar {
+            ToolbarItem {
+                RefreshPill(updated: model.lastUpdated, refreshing: model.refreshing || model.loadingDir, error: model.refreshError) {
+                    Task { await model.refresh() }
+                }
+            }
+        }
+        .onChange(of: model.loadingDir) { _, loading in if !loading, model.lastUpdated == nil { model.lastUpdated = Date() } }
         .focusedSceneValue(\.blame, model.selectedFile != nil && model.file != nil ? blameBinding : nil)
         .onChange(of: model.blameOn && model.showsMarkdown, initial: true) { _, needsSource in
             if needsSource { markdownSource = true }
@@ -66,7 +74,7 @@ struct RepoCodeView: View {
                     } label: {
                         Label("..", systemImage: "arrow.turn.left.up").font(.syBody).foregroundStyle(Color.syMuted)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                 }
                 if let e = model.dirError { Text(e).font(.syCaption).foregroundStyle(Color.syRed) }
                 ForEach(model.entries) { entry in
@@ -75,8 +83,8 @@ struct RepoCodeView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { Task { await model.select(entry) } }
                         .contextMenu {
-                            Button("Copy path") { copyToPasteboard(entry.path) }
-                            Button("Open in browser") {
+                            Button("Copy Path") { copyToPasteboard(entry.path) }
+                            Button("Open in Browser") {
                                 openInBrowser("https://github.com/\(model.repo.full)/\(entry.isDir ? "tree" : "blob")/\(model.ref)/\(entry.path)")
                             }
                         }
@@ -97,7 +105,7 @@ struct RepoCodeView: View {
                         model.file = nil
                         Task { await model.openDir(c.path) }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .foregroundStyle(i == model.crumbs.count - 1 ? Color.syText : Color.syAccent)
                     .fontWeight(i == 0 ? .semibold : .regular)
                 }
@@ -112,7 +120,7 @@ struct RepoCodeView: View {
             VStack(spacing: 0) {
                 fileHeader(path)
                 if let e = model.fileError {
-                    ErrorStateView(message: e) { Task { await model.openFile(path) } }
+                    ErrorStateView(title: "Couldn’t open \((path as NSString).lastPathComponent)", message: e) { Task { await model.openFile(path) } }
                 } else if let file = model.file {
                     fileBody(file, path: path)
                 } else {
@@ -151,7 +159,7 @@ struct RepoCodeView: View {
                     Text("Preview").tag(false)
                     Text("Source").tag(true)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
                 .labelsHidden()
                 .frame(width: 160)
             }
@@ -160,11 +168,11 @@ struct RepoCodeView: View {
             }
             blameControls
             Menu {
-                Button("Copy path") { copyToPasteboard(path) }
-                if case .text(let s, _) = model.file { Button("Copy contents") { copyToPasteboard(s) } }
-                if case .markdown(_, let s) = model.file { Button("Copy contents") { copyToPasteboard(s) } }
-                Button("Copy link") { copyToPasteboard(model.webURL) }
-                Button("Open in browser") { openInBrowser(model.webURL) }
+                Button("Copy Path") { copyToPasteboard(path) }
+                if case .text(let s, _) = model.file { Button("Copy Contents") { copyToPasteboard(s) } }
+                if case .markdown(_, let s) = model.file { Button("Copy Contents") { copyToPasteboard(s) } }
+                Button("Copy Link") { copyToPasteboard(model.webURL) }
+                Button("Open in Browser") { openInBrowser(model.webURL) }
             } label: {
                 Image(systemName: "ellipsis.circle").foregroundStyle(Color.syMuted)
             }
@@ -187,7 +195,7 @@ struct RepoCodeView: View {
         if model.file != nil {
             if model.blameOn {
                 if model.blameLoading {
-                    ProgressView().controlSize(.mini)
+                    PYLoader(size: 12)
                 } else if let e = model.blameError {
                     Label(e, systemImage: "exclamationmark.triangle.fill")
                         .font(.syCaption)
@@ -244,7 +252,7 @@ struct RepoCodeView: View {
             }
             .padding([.horizontal, .bottom], 10)
         case .image(let img):
-            ScrollView([.horizontal, .vertical]) {
+            PYScrollView([.horizontal, .vertical]) {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fit)

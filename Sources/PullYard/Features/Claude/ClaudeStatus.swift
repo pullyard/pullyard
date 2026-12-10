@@ -107,11 +107,11 @@ struct PRTag: View {
             Image(systemName: "arrow.triangle.pull").imageScale(.small)
             Text("#\(number)")
         }
-        .font(.syCaption.weight(.medium))
-        .foregroundStyle(Color.syViolet)
+        .font(.syCaption.monospaced())
+        .foregroundStyle(Color.syDim)
         .padding(.horizontal, 6)
         .padding(.vertical, 1)
-        .background(Capsule().fill(Color.syViolet.opacity(0.12)))
+        .background(Capsule().fill(Color.syText.opacity(0.06)))
     }
 }
 
@@ -165,7 +165,7 @@ struct TabStateBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             if state == .working {
-                ProgressView().controlSize(.mini).frame(width: 10, height: 10)
+                PYLoader(size: 11, label: "Working")
             } else {
                 Image(systemName: state.icon).font(.system(size: state == .active ? 6 : 9)).accessibilityLabel(state.title).accessibilityHidden(!compact)
             }
@@ -197,15 +197,15 @@ enum SessionIndicator {
 
     @MainActor init(closed session: ClaudeSessionInfo, now: Date = Date()) {
         if now.timeIntervalSince(session.modified) < 15 { self = .working; return }
-        self = SessionSeen.shared.isUnread(session.id, modified: session.modified) ? .done : .none
+        self = SessionSeen.shared.isUnread(session.id, modified: session.replied ?? session.modified) ? .done : .none
     }
 
     var help: String {
         switch self {
         case .none: return ""
-        case .working: return "Claude is working"
-        case .done: return "Finished — not viewed yet"
-        case .waiting: return "Claude is waiting for you"
+        case .working: return "Agent is working"
+        case .done: return "Finished, not opened yet"
+        case .waiting: return "Agent is waiting for you"
         }
     }
 }
@@ -220,32 +220,62 @@ enum BrandMark {
 
 struct SessionIndicatorDot: View {
     let indicator: SessionIndicator
+    @State private var justFinished = false
+
+    var body: some View {
+        content
+            .frame(width: 14, height: 14)
+            .onChange(of: indicator) { was, now in
+                let finished: Bool = was == .working && now == .done
+                justFinished = finished
+            }
+            .help(indicator.help)
+            .accessibilityLabel(indicator.help)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch indicator {
+        case .none:
+            Color.clear
+        case .working:
+            PYLoader(size: 11, label: "Working", fadeIn: false)
+        case .done:
+            AgentDoneDot(play: justFinished)
+        case .waiting:
+            ZStack {
+                IndicatorLayerView(kind: .pulse).frame(width: 12, height: 12)
+                Circle().fill(Color.syCoralFill)
+                Text("?").font(.system(size: 8, weight: .semibold)).foregroundStyle(Color.syOnCoral)
+            }
+            .frame(width: 12, height: 12)
+        }
+    }
+}
+
+struct AgentTabGlyph: View {
+    let state: ClaudeTabState
+    let unread: Bool
+    @State private var justFinished = false
 
     var body: some View {
         Group {
-            switch indicator {
-            case .none:
-                EmptyView()
-            case .working:
-                IndicatorLayerView(kind: .spinner).frame(width: 10, height: 10)
-            case .done:
-                ZStack {
-                    Circle().strokeBorder(BrandMark.branches, lineWidth: 2)
-                    Circle().fill(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 4, height: 4)
-                }
-                .frame(width: 10, height: 10)
-            case .waiting:
-                ZStack {
-                    IndicatorLayerView(kind: .pulse).frame(width: 12, height: 12)
-                    Circle().fill(LinearGradient(colors: [BrandMark.hullTop, BrandMark.hullBottom], startPoint: .top, endPoint: .bottom))
-                    Text("?").font(.system(size: 8, weight: .heavy, design: .rounded)).foregroundStyle(.white)
-                }
-                .frame(width: 12, height: 12)
+            if unread && state != .working && state != .waiting {
+                AgentDoneDot(play: justFinished)
+            } else {
+                SessionStateGlyph(state: state)
             }
         }
         .frame(width: 14, height: 14)
-        .help(indicator.help)
-        .accessibilityLabel(indicator.help)
+        .onChange(of: state) { was, now in
+            guard was == .working, now != .working, now != .waiting else { return }
+            justFinished = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                justFinished = false
+            }
+        }
+        .help(unread && state != .working && state != .waiting ? SessionIndicator.done.help : state.help)
     }
 }
 
@@ -260,6 +290,7 @@ struct IndicatorLayerView: NSViewRepresentable {
 final class IndicatorLayerNSView: NSView {
     private let kind: IndicatorLayerView.Kind
     private let content = CALayer()
+    private var pulsed = false
 
     init(kind: IndicatorLayerView.Kind) {
         self.kind = kind
@@ -282,6 +313,11 @@ final class IndicatorLayerNSView: NSView {
         build()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        build()
+    }
+
     private func build() {
         guard bounds.width > 0 else { return }
         content.sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -291,28 +327,29 @@ final class IndicatorLayerNSView: NSView {
         switch kind {
         case .spinner:
             let rect = bounds.insetBy(dx: 1, dy: 1)
+            var trackColor = NSColor.syAccent.cgColor
+            var arcColor = trackColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                trackColor = NSColor.syAccent.withAlphaComponent(0.2).cgColor
+                arcColor = NSColor.syAccent.cgColor
+            }
             let track = CAShapeLayer()
             track.path = CGPath(ellipseIn: rect, transform: nil)
             track.fillColor = nil
-            track.strokeColor = NSColor(BrandMark.violet).withAlphaComponent(0.2).cgColor
+            track.strokeColor = trackColor
             track.lineWidth = 2
             content.addSublayer(track)
             let arc = CAShapeLayer()
+            arc.frame = bounds
             arc.path = CGPath(ellipseIn: rect, transform: nil)
             arc.fillColor = nil
-            arc.strokeColor = NSColor.black.cgColor
+            arc.strokeColor = arcColor
             arc.lineWidth = 2
             arc.lineCap = .round
             arc.strokeEnd = 0.34
-            let gradient = CAGradientLayer()
-            gradient.frame = bounds
-            gradient.colors = [NSColor(BrandMark.sky).cgColor, NSColor(BrandMark.violet).cgColor]
-            gradient.startPoint = CGPoint(x: 0, y: 0.5)
-            gradient.endPoint = CGPoint(x: 1, y: 0.5)
-            gradient.mask = arc
             let spinner = CALayer()
             spinner.frame = bounds
-            spinner.addSublayer(gradient)
+            spinner.addSublayer(arc)
             content.addSublayer(spinner)
             guard !reduced else { return }
             let spin = CABasicAnimation(keyPath: "transform.rotation.z")
@@ -326,9 +363,16 @@ final class IndicatorLayerNSView: NSView {
             let ring = CAShapeLayer()
             ring.frame = bounds
             ring.path = CGPath(ellipseIn: bounds, transform: nil)
-            ring.fillColor = NSColor(BrandMark.hullTop).withAlphaComponent(0.3).cgColor
+            var ringColor = NSColor.syCoral.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance { ringColor = NSColor.syCoral.withAlphaComponent(0.3).cgColor }
+            ring.fillColor = ringColor
             content.addSublayer(ring)
-            guard !reduced else { return }
+            guard !reduced, !pulsed else {
+                ring.opacity = 0
+                return
+            }
+            guard window != nil else { return }
+            pulsed = true
             let scale = CABasicAnimation(keyPath: "transform.scale")
             scale.fromValue = 1
             scale.toValue = 1.7
@@ -339,7 +383,7 @@ final class IndicatorLayerNSView: NSView {
             group.animations = [scale, fade]
             group.duration = 1.4
             group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.3, 1)
-            group.repeatCount = .infinity
+            group.repeatCount = 3
             group.isRemovedOnCompletion = false
             ring.add(group, forKey: "pulse")
         }
@@ -366,18 +410,42 @@ final class SessionSeen {
         seen = (d.dictionary(forKey: Self.key) as? [String: Date]) ?? [:]
     }
 
+    private var forced = Set(UserDefaults.standard.stringArray(forKey: "agents.forcedUnread") ?? [])
+
     func isUnread(_ id: String, modified: Date) -> Bool {
-        modified > baseline && modified > (seen[id] ?? .distantPast).addingTimeInterval(2)
+        if forced.contains(id) { return true }
+        return modified > baseline && modified > (seen[id] ?? .distantPast).addingTimeInterval(2)
+    }
+
+    func markUnread(_ id: String) {
+        guard !id.isEmpty else { return }
+        forced.insert(id)
+        UserDefaults.standard.set(Array(forced), forKey: "agents.forcedUnread")
     }
 
     func mark(_ id: String) {
         guard !id.isEmpty else { return }
+        if forced.remove(id) != nil { UserDefaults.standard.set(Array(forced), forKey: "agents.forcedUnread") }
         if let last = seen[id], Date().timeIntervalSince(last) < 1 { return }
         seen[id] = Date()
         if seen.count > 600 {
             for (k, _) in seen.sorted(by: { $0.value < $1.value }).prefix(seen.count - 500) { seen[k] = nil }
         }
         UserDefaults.standard.set(seen, forKey: Self.key)
+    }
+}
+
+enum AgentGrouping: String, CaseIterable, Identifiable {
+    case folder, account, none
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .folder: return "Folder"
+        case .account: return "Account"
+        case .none: return "None"
+        }
     }
 }
 
@@ -388,15 +456,82 @@ final class AgentSessionPrefs {
     private(set) var pinned: [String]
     private(set) var titles: [String: String]
     private(set) var archived: Set<String>
+    private(set) var projectOrder: [String]
+    private(set) var detached: Set<String>
+    /// PullYard-only display names for project folders, keyed by path.
+    private(set) var projectNames: [String: String]
+    var grouping: AgentGrouping {
+        didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "agents.grouping") }
+    }
 
     private init() {
         let d = UserDefaults.standard
         pinned = d.stringArray(forKey: "agents.pinned") ?? []
         titles = (d.dictionary(forKey: "agents.titles") as? [String: String]) ?? [:]
         archived = Set(d.stringArray(forKey: "agents.archived") ?? [])
+        projectOrder = d.stringArray(forKey: "agents.projectOrder") ?? []
+        detached = Set(d.stringArray(forKey: "agents.detached") ?? [])
+        projectNames = (d.dictionary(forKey: "agents.projectNames") as? [String: String]) ?? [:]
+        grouping = AgentGrouping(rawValue: d.string(forKey: "agents.grouping") ?? "") ?? .folder
+    }
+
+    func ordered(_ projects: [ClaudeProject]) -> [ClaudeProject] {
+        guard !projectOrder.isEmpty else { return projects }
+        let rank = Dictionary(projectOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let fresh = projects.filter { rank[$0.id] == nil }
+        let known = projects.filter { rank[$0.id] != nil }.sorted { rank[$0.id]! < rank[$1.id]! }
+        return fresh + known
+    }
+
+    func adopt(_ ids: [String]) {
+        let known = Set(projectOrder)
+        let fresh = ids.filter { !known.contains($0) }
+        guard !fresh.isEmpty else { return }
+        projectOrder = fresh + projectOrder
+        UserDefaults.standard.set(projectOrder, forKey: "agents.projectOrder")
+    }
+
+    func place(_ id: String, before target: String, in visible: [ClaudeProject]) {
+        guard id != target else { return }
+        var order = ordered(visible).map(\.id)
+        guard let from = order.firstIndex(of: id), let original = order.firstIndex(of: target) else { return }
+        order.remove(at: from)
+        guard let to = order.firstIndex(of: target) else { return }
+        order.insert(id, at: from < original ? to + 1 : to)
+        saveOrder(order)
+    }
+
+    func move(_ id: String, by delta: Int, in visible: [ClaudeProject]) {
+        var order = ordered(visible).map(\.id)
+        guard let i = order.firstIndex(of: id) else { return }
+        let j = min(max(i + delta, 0), order.count - 1)
+        guard i != j else { return }
+        order.swapAt(i, j)
+        saveOrder(order)
+    }
+
+    func sortAlphabetically(_ visible: [ClaudeProject]) {
+        saveOrder(visible.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.id))
+    }
+
+    private func saveOrder(_ order: [String]) {
+        projectOrder = order + projectOrder.filter { !order.contains($0) }
+        UserDefaults.standard.set(projectOrder, forKey: "agents.projectOrder")
+    }
+
+    func isDetached(_ id: String) -> Bool { detached.contains(id) }
+
+    func setDetached(_ id: String, _ value: Bool) {
+        if value { detached.insert(id) } else { detached.remove(id) }
+        UserDefaults.standard.set(Array(detached), forKey: "agents.detached")
     }
 
     func isPinned(_ id: String) -> Bool { pinned.contains(id) }
+
+    func setPinned(_ id: String, _ value: Bool) {
+        guard !id.isEmpty, isPinned(id) != value else { return }
+        togglePin(id)
+    }
 
     func togglePin(_ id: String) {
         if let i = pinned.firstIndex(of: id) { pinned.remove(at: i) } else { pinned.insert(id, at: 0) }
@@ -411,11 +546,109 @@ final class AgentSessionPrefs {
         UserDefaults.standard.set(titles, forKey: "agents.titles")
     }
 
+    func projectName(_ path: String) -> String? { projectNames[path] }
+
+    func renameProject(_ path: String, to name: String?) {
+        let t = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        projectNames[path] = t.isEmpty || t == (path as NSString).lastPathComponent ? nil : t
+        UserDefaults.standard.set(projectNames, forKey: "agents.projectNames")
+    }
+
     func isArchived(_ s: ClaudeSessionInfo) -> Bool { archived.contains(s.id) || s.archived }
 
     func setArchived(_ id: String, _ value: Bool) {
         if value { archived.insert(id); pinned.removeAll { $0 == id } } else { archived.remove(id) }
         UserDefaults.standard.set(Array(archived), forKey: "agents.archived")
         UserDefaults.standard.set(pinned, forKey: "agents.pinned")
+    }
+}
+
+/// A faint grey band that keeps sweeping across a working session's title, so a busy agent
+/// reads as alive at a glance. Off when the agent is idle or Reduce Motion is on.
+struct WorkingWave: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let period = 2.4
+
+    func body(content: Content) -> some View {
+        if active && !reduceMotion {
+            content.overlay {
+                TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let phase = t.truncatingRemainder(dividingBy: Self.period) / Self.period
+                    // Ease the sweep so the band glides in, crosses and drifts out like a wave.
+                    let eased = 0.5 - cos(phase * .pi) / 2
+                    GeometryReader { g in
+                        let band = max(70, g.size.width * 0.55)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: Color.syMuted.opacity(0.25), location: 0.25),
+                                .init(color: Color.syMuted.opacity(0.45), location: 0.5),
+                                .init(color: Color.syMuted.opacity(0.25), location: 0.75),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: band, height: g.size.height)
+                        .offset(x: -band + (g.size.width + band) * eased)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .mask(content)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func workingWave(_ active: Bool) -> some View { modifier(WorkingWave(active: active)) }
+}
+
+/// The Agents sidebar icon while any agent is working: a little sailboat rocking on a moving wave.
+struct AgentShipIcon: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let side = TextZoom.shared.size(21)
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+            let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+            ZStack(alignment: .bottom) {
+                Image(systemName: "sailboat.fill")
+                    .font(.syIcon(12, weight: .regular))
+                    .foregroundStyle(color)
+                    .rotationEffect(.degrees(sin(t * 2.2) * 9), anchor: .bottom)
+                    .offset(y: -3.5 + sin(t * 2.2 + 1.2) * 1.2)
+                AgentWaveLine(phase: t * 3.2)
+                    .stroke(Color.sySky.opacity(0.9), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                    .frame(width: side - 3, height: 4)
+                    .padding(.bottom, 1)
+            }
+            .frame(width: side, height: side)
+        }
+        .frame(width: side, height: side)
+        .help("Agents are working")
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AgentWaveLine: Shape {
+    var phase: Double
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let mid = rect.midY
+        let amp = rect.height / 2
+        let steps = 24
+        for i in 0...steps {
+            let x = rect.minX + rect.width * CGFloat(i) / CGFloat(steps)
+            let y = mid + amp * CGFloat(sin(Double(i) / Double(steps) * .pi * 3 - phase))
+            if i == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        return p
     }
 }

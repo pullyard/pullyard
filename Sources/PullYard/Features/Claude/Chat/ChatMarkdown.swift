@@ -40,6 +40,13 @@ enum MarkdownParser {
         return parse(String(text[..<split])) + parseUncached(String(text[split...]))
     }
 
+    static func segments(_ text: String, streaming: Bool) -> [MDSegment] {
+        guard streaming else { return MDSegment.group(parse(text)) }
+        guard let split = stableSplit(text) else { return MDSegment.group(parseUncached(text)) }
+        let stable = MDSegment.group(parse(String(text[..<split])), chunk: 6)
+        return stable + MDSegment.group(parseUncached(String(text[split...])), continuing: stable.last?.isProse == true)
+    }
+
     static func stableSplit(_ text: String) -> String.Index? {
         var fenced = false
         var split: String.Index?
@@ -211,10 +218,11 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(MDSegment.group(MarkdownParser.parse(text, streaming: streaming)).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(MarkdownParser.segments(text, streaming: streaming).enumerated()), id: \.offset) { _, segment in
                 switch segment {
-                case .prose(let blocks):
+                case .prose(let blocks, let continued):
                     ProseText(blocks: blocks, muted: muted, baseStyle: baseStyle)
+                        .padding(.top, continued ? ProseRenderer.paragraphGap(base: baseStyle, zoom: TextZoom.shared.scale) - 10 : 0)
                 case .block(let block):
                     blockView(block)
                 }
@@ -232,7 +240,7 @@ struct MarkdownView: View {
         switch block {
         case .heading(let level, let s):
             Text(inlineMarkdown(s))
-                .font(level == 1 ? .syTitle2.weight(.bold) : level == 2 ? .syTitle3.weight(.semibold) : .syHeadline)
+                .font(level == 1 ? .syTitle2.weight(.semibold) : level == 2 ? .syTitle3.weight(.semibold) : .syHeadline)
                 .padding(.top, 4)
         case .paragraph(let s):
             Text(inlineMarkdown(s)).fixedSize(horizontal: false, vertical: true)
@@ -282,11 +290,11 @@ struct CodeBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language.isEmpty ? "code" : language).font(.syCaption.monospaced()).foregroundStyle(Color.syMuted)
+            HStack(spacing: 6) {
+                Text(language.isEmpty ? "code" : language).font(.syCaption.monospaced().weight(.medium)).foregroundStyle(Color.syMuted)
                 Spacer()
                 Button {
-                    copyToPasteboard(code)
+                    copyToPasteboard(code, announce: false)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
                 } label: {
@@ -308,7 +316,8 @@ struct CodeBlockView: View {
             }
         }
         .background(Color.sySunken)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
     }
 
     private var highlighted: AttributedString {

@@ -18,19 +18,23 @@ struct ReposView: View {
     @State private var loadMoreError: String?
 
     private var visible: [RepoSummary] {
-        repos.filter { (!hideArchived || !$0.isArchived) && (text.isEmpty || $0.nameWithOwner.localizedCaseInsensitiveContains(text) || ($0.description ?? "").localizedCaseInsensitiveContains(text)) }
+        let account = app.cacheAccount
+        return repos.filter { RepoFocus.shared.includes($0.nameWithOwner, account: account) && (!hideArchived || !$0.isArchived) && (text.isEmpty || $0.nameWithOwner.localizedCaseInsensitiveContains(text) || ($0.description ?? "").localizedCaseInsensitiveContains(text)) }
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+        FocusBanner()
         List(selection: Binding(get: { app.detailRoot }, set: { app.select($0) })) {
             if let error, !repos.isEmpty { ListErrorNote(message: error) { await load() } }
             ForEach(visible) { r in
                 RepoRow(repo: r)
                     .rowAppear(r.id, rows)
                     .tag(Route.repo(r.ref ?? RepoRef(owner: "", name: "")))
+                    .pyListRow(selected: r.ref.map { app.detailRoot == Route.repo($0) } ?? false)
                     .contextMenu {
-                        Button("Open in browser") { openInBrowser(r.url) }
-                        Button("Copy link") { copyToPasteboard(r.url) }
+                        Button("Open in Browser") { openInBrowser(r.url) }
+                        Button("Copy Link") { copyToPasteboard(r.url) }
                         Button("Copy “gh repo clone”") { copyToPasteboard("gh repo clone \(r.nameWithOwner)") }
                     }
                     .onAppear { if r.id == repos.last?.id { Task { await loadMore() } } }
@@ -43,7 +47,7 @@ struct ReposView: View {
         }
         .overlay {
             if loading && !checkingCache && repos.isEmpty {
-                PullYardLoader(size: 44)
+                SkeletonRows(avatar: false)
             } else if let error, repos.isEmpty {
                 ListErrorNote(message: error, centered: true) { await load() }
             } else if visible.isEmpty, !loading, !checkingCache, error == nil {
@@ -55,9 +59,10 @@ struct ReposView: View {
                 ) { text = "" }
             }
         }
+        }
         .liveRefresh(updated: lastUpdated, refreshing: refreshing, error: repos.isEmpty ? nil : error) { await load() }
         .toolbarSearch(text: $text, prompt: "Filter repositories")
-        .navigationTitle("Repositories")
+        .columnTitle("Repositories", subtitle: visible.isEmpty ? "" : plural(visible.count, "repository", "repositories") + (hasMore ? "+" : ""))
         .panelToolbar {
             ToolbarItem {
                 Toggle(isOn: $hideArchived) { Label("Hide archived", systemImage: "archivebox") }
@@ -156,13 +161,13 @@ struct RepoRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            IconTile(systemImage: repo.isPrivate ? "lock.fill" : "book.closed.fill", color: repo.isArchived ? .sySlate : .syTeal, size: 22)
-                .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(repo.nameWithOwner).font(.syBody).fontWeight(.medium).foregroundStyle(Color.syText).lineLimit(1).help(repo.nameWithOwner)
+                    if repo.isPrivate { Image(systemName: "lock.fill").font(.syIcon(10, weight: .medium)).foregroundStyle(Color.syDim).accessibilityLabel("Private") }
                     if repo.isArchived { ChipView(text: "archived", color: .syAmber) }
                     if repo.isFork { Image(systemName: "tuningfork").font(.syCaption2).foregroundStyle(Color.syDim).accessibilityLabel("Fork") }
+                    JiraRepoBadge(full: repo.nameWithOwner)
                 }
                 if let d = repo.description, !d.isEmpty {
                     Text(d).font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(2)
@@ -171,19 +176,33 @@ struct RepoRow: View {
                     if let lang = repo.primaryLanguage {
                         HStack(spacing: 3) {
                             Circle().fill(Color(hex: lang.color ?? "#888")).frame(width: 8, height: 8)
-                            Text(lang.name).foregroundStyle(Color.syMuted)
+                            Text(lang.name).foregroundStyle(Color.syMuted).lineLimit(1)
                         }
+                        .layoutPriority(-1)
                     }
-                    if repo.pullRequests.totalCount > 0 { Label("\(repo.pullRequests.totalCount)", systemImage: "arrow.triangle.pull").foregroundStyle(Color.syViolet).accessibilityLabel(plural(repo.pullRequests.totalCount, "pull request", "pull requests")) }
-                    if repo.issues.totalCount > 0 { Label("\(repo.issues.totalCount)", systemImage: "smallcircle.filled.circle").foregroundStyle(Color.syGreen).accessibilityLabel(plural(repo.issues.totalCount, "issue", "issues")) }
-                    if repo.stargazerCount > 0 { Label("\(repo.stargazerCount)", systemImage: "star").foregroundStyle(Color.syAmber).accessibilityLabel(plural(repo.stargazerCount, "star", "stars")) }
-                    Spacer()
-                    Text(Fmt.rel(repo.pushedAt)).foregroundStyle(Color.syDim)
+                    if repo.pullRequests.totalCount > 0 { Label("\(repo.pullRequests.totalCount)", systemImage: "arrow.triangle.pull").labelStyle(RepoMetaLabelStyle()).accessibilityLabel(plural(repo.pullRequests.totalCount, "pull request", "pull requests")) }
+                    if repo.issues.totalCount > 0 { Label("\(repo.issues.totalCount)", systemImage: "smallcircle.filled.circle").labelStyle(RepoMetaLabelStyle()).accessibilityLabel(plural(repo.issues.totalCount, "issue", "issues")) }
+                    if repo.stargazerCount > 0 { Label("\(repo.stargazerCount)", systemImage: "star").labelStyle(RepoMetaLabelStyle()).accessibilityLabel(plural(repo.stargazerCount, "star", "stars")) }
+                    Spacer(minLength: 4)
+                    Text(Fmt.rel(repo.pushedAt)).foregroundStyle(Color.syDim).lineLimit(1).fixedSize()
                 }
                 .font(.syCaption)
+                .lineLimit(1)
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct RepoMetaLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon
+            configuration.title.monospacedDigit()
+        }
+        .foregroundStyle(Color.syMuted)
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
@@ -197,6 +216,7 @@ struct RepoDetailView: View {
     @Environment(AppModel.self) private var app
     @State private var info: RepoInfoResponse.R?
     @State private var tab: RepoTab = .code
+    @State private var feedback = CopyFeedback()
     @State private var stateFilter: StateFilter = .open
     @State private var model: SearchListModel
     @State private var code: RepoCodeModel?
@@ -225,14 +245,12 @@ struct RepoDetailView: View {
                 itemsList
             }
         }
-        .navigationTitle(repo.name)
-        .navigationSubtitle(repo.owner)
+        .detailTitle(repo.name, subtitle: repo.owner)
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    copyToPasteboard("gh repo clone \(repo.full)", announce: false)
-                    app.showToast("Copied “gh repo clone \(repo.full)”")
-                } label: { Label("Copy clone", systemImage: "terminal") }
+                    feedback.copy("gh repo clone \(repo.full)")
+                } label: { Label("Copy clone", systemImage: feedback.copied ? "checkmark" : "terminal").contentTransition(.symbolEffect(.replace)) }
                     .help("Copy “gh repo clone”")
                 Button { openInBrowser(code?.webURL ?? "https://github.com/\(repo.full)") } label: { Label("Open in browser", systemImage: "safari") }
                     .help("Open in browser")
@@ -269,11 +287,11 @@ struct RepoDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
-                IconTile(systemImage: info?.isPrivate == true ? "lock.fill" : "book.closed.fill", color: .syTeal, size: 36)
+                IconTile(systemImage: info?.isPrivate == true ? "lock.fill" : "book.closed.fill", color: .syMuted, size: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Text(repo.full).font(.syTitle2.weight(.semibold)).foregroundStyle(Color.syText).textSelection(.enabled)
-                        if info?.isPrivate == true { ChipView(text: "private", color: .syAmber, icon: "lock.fill") }
+                        if info?.isPrivate == true { ChipView(text: "private", color: .syMuted, icon: "lock.fill") }
                     }
                     if let d = info?.description, !d.isEmpty { Text(d).foregroundStyle(Color.syMuted).lineLimit(2) }
                     if let info {
@@ -281,6 +299,7 @@ struct RepoDetailView: View {
                             ChipView(text: "\(info.stargazerCount)", color: .syAmber, icon: "star.fill")
                             ChipView(text: "\(info.forkCount)", color: .sySky, icon: "tuningfork")
                             if let branch = info.defaultBranchRef?.name { ChipView(text: branch, color: .syTeal, icon: "arrow.branch", mono: true) }
+                            JiraRepoChip(repo: repo)
                         }
                         .padding(.top, 2)
                     }
@@ -315,7 +334,7 @@ struct RepoDetailView: View {
         List {
             if let e = model.error, !model.items.isEmpty { ListErrorNote(message: e) { await model.load(api: app.api, account: app.cacheAccount, query: query) } }
             ForEach(model.items) { item in
-                NavigationLink(value: item.route) { ItemRow(item: item).rowAppear(item.id, model.rows) }
+                NavigationLink(value: item.route) { ItemRow(item: item, showRepo: false).rowAppear(item.id, model.rows) }
                     .contextMenu { ItemContextMenu(item: item) }
                     .onAppear { if item.id == model.items.last?.id { Task { await model.loadMore(api: app.api) } } }
             }
@@ -327,7 +346,7 @@ struct RepoDetailView: View {
         }
         .overlay {
             if model.loading && model.items.isEmpty {
-                PullYardLoader(size: 44)
+                SkeletonRows()
             } else if let e = model.error, model.items.isEmpty {
                 ListErrorNote(message: e, centered: true) { await model.load(api: app.api, account: app.cacheAccount, query: query) }
             } else if model.items.isEmpty, !model.loading {

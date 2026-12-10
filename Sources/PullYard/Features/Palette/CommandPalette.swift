@@ -1,11 +1,12 @@
 import SwiftUI
 
 enum PaletteSection: Int, CaseIterable {
-    case link, goTo, items, repos, actions
+    case link, thisPR, goTo, items, repos, actions
 
     var title: String {
         switch self {
         case .link: return "Open link"
+        case .thisPR: return "This pull request"
         case .goTo: return "Go to"
         case .items: return "Pull requests & issues"
         case .repos: return "Repositories"
@@ -64,11 +65,12 @@ enum PaletteMatch {
 
 struct CommandPaletteOverlay: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack(alignment: .top) {
             if app.showCommandPalette {
-                Color.black.opacity(0.14)
+                Color.black.opacity(scheme == .dark ? 0.42 : 0.2)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { app.showCommandPalette = false }
@@ -84,6 +86,16 @@ struct CommandPaletteOverlay: View {
     }
 }
 
+private struct PaletteKeycap: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.syText.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.syLineStrong, lineWidth: 1))
+    }
+}
+
 struct CommandPalette: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openSettings) private var openSettings
@@ -91,12 +103,15 @@ struct CommandPalette: View {
     @AppStorage("agents.sidebarHidden") private var sidebarHidden = false
     @AppStorage(Theme.appearanceKey) private var appearance = AppearanceMode.auto.rawValue
     @State private var query = ""
+    @FocusedValue(\.prActions) private var prActions
     @State private var selection = 0
     @State private var repos: [RepoSummary] = []
     @State private var found: [SearchItem] = []
     @State private var searching = false
     @State private var hoverPoint: CGPoint?
+    @Namespace private var highlightSpace
     @FocusState private var focused: Bool
+    @State private var scrollProxy = PYScrollProxy()
 
     private var rowHeight: CGFloat { TextZoom.shared.size(34) }
     private var headerHeight: CGFloat { TextZoom.shared.size(26) }
@@ -128,6 +143,7 @@ struct CommandPalette: View {
     private func limit(_ section: PaletteSection, searching: Bool) -> Int {
         switch section {
         case .link: return 1
+        case .thisPR: return searching ? 6 : 12
         case .goTo: return searching ? 6 : 20
         case .items: return searching ? 20 : 6
         case .repos: return searching ? 12 : 3
@@ -171,14 +187,7 @@ struct CommandPalette: View {
             .accessibilityHidden(true)
         }
         .frame(width: 560)
-        .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(.regularMaterial)
-                if Theme.isBrand { RoundedRectangle(cornerRadius: 14).fill(Color.syPanel.opacity(0.72)) }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.syLineStrong, lineWidth: 1))
+        .modifier(PaletteSurface())
         .shadow(color: .black.opacity(0.22), radius: 28, y: 12)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Command palette")
@@ -196,57 +205,55 @@ struct CommandPalette: View {
         let sections = Set(list.map(\.section)).count
         let content = CGFloat(list.count) * rowHeight + CGFloat(sections) * headerHeight + 12
         let cap = 8 * rowHeight + 2 * headerHeight + 12
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { index, command in
-                        if index == 0 || list[index - 1].section != command.section {
-                            Text(command.section.title)
-                                .font(.syCaption.weight(.semibold))
-                                .foregroundStyle(Color.syDim)
-                                .padding(.horizontal, 10)
-                                .frame(height: headerHeight, alignment: .bottomLeading)
-                                .padding(.bottom, 2)
-                                .accessibilityAddTraits(.isHeader)
+        PYScrollView(proxy: scrollProxy) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { index, command in
+                    if index == 0 || list[index - 1].section != command.section {
+                        Text(command.section.title)
+                            .font(.syCaption.weight(.semibold))
+                            .foregroundStyle(Color.syDim)
+                            .padding(.horizontal, 10)
+                            .frame(height: headerHeight, alignment: .bottomLeading)
+                            .padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    row(command, selected: index == selection)
+                        .id(index)
+                        .pyScrollID(index)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            selection = index
+                            run(list)
                         }
-                        row(command, selected: index == selection)
-                            .id(index)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selection = index
-                                run(list)
-                            }
-                            .onContinuousHover(coordinateSpace: .global) { phase in
-                                guard case .active(let point) = phase, point != hoverPoint else { return }
-                                hoverPoint = point
-                                if selection != index { selection = index }
-                            }
-                            .accessibilityAction { selection = index; run(list) }
-                    }
-                    if list.isEmpty {
-                        Text(query.isEmpty ? "No results" : app.forge == nil ? "Nothing matches “\(query)”" : "Nothing matches “\(query)” in commands or loaded items")
-                            .foregroundStyle(Color.syMuted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 20)
-                    }
+                        .onContinuousHover(coordinateSpace: .global) { phase in
+                            guard case .active(let point) = phase, point != hoverPoint else { return }
+                            hoverPoint = point
+                            if selection != index { withAnimation(Motion.quick) { selection = index } }
+                        }
+                        .accessibilityAction { selection = index; run(list) }
                 }
-                .padding(6)
+                if list.isEmpty {
+                    Text(query.isEmpty ? "No results" : app.forge == nil ? "Nothing matches “\(query)”" : "Nothing matches “\(query)” in commands or loaded items")
+                        .foregroundStyle(Color.syMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 20)
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: list.isEmpty ? 64 : min(content, cap))
-            .onChange(of: selection) { _, i in
-                withAnimation(Motion.quick) { proxy.scrollTo(i) }
-            }
+            .padding(6)
+        }
+        .frame(height: list.isEmpty ? 64 : min(content, cap))
+        .onChange(of: selection) { _, i in
+            scrollProxy.scrollTo(i)
         }
     }
 
     private func row(_ command: PaletteCommand, selected: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: command.icon)
-                .font(.syCallout.weight(.semibold))
-                .foregroundStyle(command.tint)
+                .font(.syCallout)
+                .foregroundStyle(selected ? Color.syText : Color.syMuted)
                 .frame(width: 18)
-            Text(command.title).foregroundStyle(Color.syText).lineLimit(1)
+            Text(highlighted(command.title)).foregroundStyle(Color.syText).lineLimit(1)
             if !command.detail.isEmpty {
                 Text(command.detail).font(.syCaption).foregroundStyle(Color.syDim).lineLimit(1).truncationMode(.middle)
             }
@@ -254,16 +261,20 @@ struct CommandPalette: View {
             if let shortcut = command.shortcut {
                 Text(shortcut)
                     .font(.syCaption.monospaced())
-                    .foregroundStyle(Color.syMuted)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.syText.opacity(0.08)))
+                    .foregroundStyle(Color.syText)
+                    .modifier(PaletteKeycap())
             }
         }
         .font(.syBody)
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.syAccent.opacity(0.16) : .clear))
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Color.syAccent.opacity(0.12))
+                    .matchedGeometryEffect(id: "palette.selection", in: highlightSpace)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label(command))
         .accessibilityHint(command.shortcut.map { "Shortcut \($0)" } ?? "")
@@ -272,11 +283,10 @@ struct CommandPalette: View {
 
     private func hint(_ key: String, _ text: String) -> some View {
         HStack(spacing: 4) {
-            Text(key).font(.syCaption.monospaced()).padding(.horizontal, 5).padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Color.syText.opacity(0.08)))
-            Text(text).font(.syCaption)
+            Text(key).font(.syCaption.monospaced()).foregroundStyle(Color.syText)
+                .modifier(PaletteKeycap())
+            Text(text).font(.syCaption).foregroundStyle(Color.syMuted)
         }
-        .foregroundStyle(Color.syMuted)
     }
 
     private func label(_ command: PaletteCommand) -> String {
@@ -290,7 +300,21 @@ struct CommandPalette: View {
 
     private func move(_ delta: Int, _ list: [PaletteCommand]) {
         guard !list.isEmpty else { return }
-        selection = (selection + delta + list.count) % list.count
+        let next = (selection + delta + list.count) % list.count
+        withAnimation(abs(next - selection) == 1 ? Motion.quick : nil) { selection = next }
+    }
+
+    private func highlighted(_ title: String) -> AttributedString {
+        var text = AttributedString(title)
+        let lower = title.lowercased()
+        guard let token = tokens.sorted(by: { $0.count > $1.count }).first(where: { lower.contains($0) }),
+              let r = lower.range(of: token), lower.count == title.count else { return text }
+        let start = lower.distance(from: lower.startIndex, to: r.lowerBound)
+        let length = token.count
+        let from = text.index(text.startIndex, offsetByCharacters: start)
+        let to = text.index(from, offsetByCharacters: length)
+        text[from..<to].inlinePresentationIntent = .stronglyEmphasized
+        return text
     }
 
     private func run(_ list: [PaletteCommand]) {
@@ -307,6 +331,7 @@ struct CommandPalette: View {
     private func commands(_ section: PaletteSection) -> [PaletteCommand] {
         switch section {
         case .link: return linkCommands
+        case .thisPR: return prCommands
         case .goTo: return goToCommands
         case .items: return itemCommands
         case .repos: return repoCommands
@@ -337,7 +362,8 @@ struct CommandPalette: View {
     }
 
     private func destination(_ section: SidebarSection, _ title: String, _ icon: String, _ color: Color, group: String, shortcut: String? = nil) -> PaletteCommand {
-        PaletteCommand(id: "go-\(title)-\(group)", section: .goTo, icon: icon, tint: color, title: title, detail: group, shortcut: shortcut, keywords: "go open show") {
+        let shown = SidebarLayout.shared.title(for: section, default: title)
+        return PaletteCommand(id: "go-\(title)-\(group)", section: .goTo, icon: icon, tint: color, title: shown, detail: group, shortcut: shortcut, keywords: shown == title ? "go open show" : "go open show \(title)") {
             app.section = section
         }
     }
@@ -378,6 +404,7 @@ struct CommandPalette: View {
             for f in PRFilter.allCases {
                 out.append(destination(.prs(f), f.title, f.tileIcon, f.tint, group: "Pull requests", shortcut: shortcut(.prs(f))))
             }
+            out.append(destination(.allPRs, "All PRs", "rectangle.stack.fill", .sySky, group: "Pull requests"))
             out.append(destination(.myPRsByRepo, "My PRs by project", "folder.fill", .syCoral, group: "Pull requests"))
             out.append(destination(.stacks, "Stacks", "square.stack.3d.up.fill", .syIndigo, group: "Pull requests"))
             for f in IssueFilter.allCases {
@@ -387,6 +414,7 @@ struct CommandPalette: View {
             out.append(destination(.projects, "Projects", "rectangle.split.3x1.fill", .syIndigo, group: "Code", shortcut: shortcut(.projects)))
         }
         out.append(destination(.claude, "Agents", "terminal.fill", .syCoral, group: "AI", shortcut: shortcut(.claude)))
+        out.append(destination(.jira, "Board", "rectangle.split.3x1.fill", .sySky, group: "Jira"))
         out.append(PaletteCommand(id: "go-settings", section: .goTo, icon: "gearshape.fill", tint: .sySlate, title: "Settings", detail: "PullYard", shortcut: "⌘,", keywords: "preferences") {
             openSettings()
         })
@@ -492,21 +520,56 @@ struct CommandPalette: View {
         }
     }
 
+    private var prCommands: [PaletteCommand] {
+        guard let pr = prActions, app.section != .claude else { return [] }
+        var out: [PaletteCommand] = []
+        let n = "#\(pr.number)"
+        if pr.isOpen {
+            if pr.canReview {
+                out.append(PaletteCommand(id: "pr-approve", section: .thisPR, icon: "checkmark.seal", tint: .syGreen, title: "Approve", detail: n, shortcut: AppCommand.approve.glyph, keywords: "review lgtm", run: pr.approve))
+                out.append(PaletteCommand(id: "pr-request-changes", section: .thisPR, icon: "exclamationmark.bubble", tint: .syRed, title: "Request Changes…", detail: n, keywords: "review reject", run: pr.requestChanges))
+            }
+            out.append(PaletteCommand(id: "pr-review", section: .thisPR, icon: "text.bubble", tint: .sySky, title: "Write Review…", detail: n, shortcut: AppCommand.writeReview.glyph, keywords: "comment summary", run: pr.writeReview))
+            if pr.canMerge {
+                out.append(PaletteCommand(id: "pr-merge", section: .thisPR, icon: "arrow.triangle.merge", tint: .syGreen, title: "Merge…", detail: n, shortcut: AppCommand.merge.glyph, keywords: "squash rebase", run: pr.merge))
+            }
+            out.append(PaletteCommand(id: "pr-fix", section: .thisPR, icon: "wrench.and.screwdriver", tint: .syCoral, title: "Fix Review Comments with Agent…", detail: n, shortcut: AppCommand.fixComments.glyph, keywords: "agent fix comments", run: pr.fixWithAgent))
+            if pr.hasFailing {
+                out.append(PaletteCommand(id: "pr-fix-checks", section: .thisPR, icon: "wrench.and.screwdriver", tint: .syCoral, title: "Fix Failing Checks with Agent…", detail: n, keywords: "agent ci checks", run: pr.fixChecks))
+                out.append(PaletteCommand(id: "pr-rerun", section: .thisPR, icon: "arrow.clockwise.circle", tint: .syAmber, title: "Re-run Failed Checks", detail: n, keywords: "ci rerun", run: pr.rerunFailed))
+            }
+        }
+        if pr.unviewed > 0 {
+            out.append(PaletteCommand(id: "pr-viewed", section: .thisPR, icon: "eye", tint: .syMuted, title: "Mark All Files Viewed", detail: plural(pr.unviewed, "file", "files"), keywords: "viewed files", run: pr.markAllViewed))
+        }
+        out.append(PaletteCommand(id: "pr-checkout", section: .thisPR, icon: "terminal", tint: .syMuted, title: "Copy Checkout Command", detail: "gh pr checkout \(pr.number)", keywords: "branch gh", run: pr.copyCheckout))
+        if !app.reviewRequests.isEmpty {
+            out.append(PaletteCommand(id: "pr-next", section: .thisPR, icon: "arrow.down.circle", tint: .sySky, title: "Next Review Request", detail: "Review requests", shortcut: AppCommand.nextInQueue.glyph, keywords: "next review queue") { app.openQueue(step: 1) })
+        }
+        return out
+    }
+
     private var actionCommands: [PaletteCommand] {
         var out: [PaletteCommand] = [
-            PaletteCommand(id: "refresh", section: .actions, icon: "arrow.clockwise", tint: .sySky, title: "Refresh", shortcut: "⌘R", keywords: "reload sync") { app.refresh() },
-            PaletteCommand(id: "quick-open", section: .actions, icon: "terminal", tint: .syCoral, title: "Go to Session…", detail: "Agents", shortcut: "⇧⌘K", keywords: "agent session") { app.showQuickOpen = true },
-            PaletteCommand(id: "new-agent", section: .actions, icon: "plus.bubble", tint: .syCoral, title: "New Agent Session", detail: "Agents", shortcut: "⌘N", keywords: "agent session new") { app.newAgentSession() },
+            PaletteCommand(id: "refresh", section: .actions, icon: "arrow.clockwise", tint: .sySky, title: "Refresh", shortcut: AppCommand.refresh.glyph, keywords: "reload sync") { app.refresh() },
+            PaletteCommand(id: "quick-open", section: .actions, icon: "terminal", tint: .syCoral, title: "Go to Session…", detail: "Agents", shortcut: AppCommand.goToSession.glyph, keywords: "agent session") { app.showQuickOpen = true },
+            PaletteCommand(id: "new-agent", section: .actions, icon: "plus.bubble", tint: .syCoral, title: "New Agent Session", detail: "Agents", shortcut: AppCommand.newSession.glyph, keywords: "agent session new") { app.newAgentSession() },
             PaletteCommand(id: "sidebar", section: .actions, icon: "sidebar.left", tint: .syMuted, title: sidebarHidden ? "Show Sidebar" : "Hide Sidebar", keywords: "toggle sidebar") {
                 sidebarHidden.toggle()
             },
+            PaletteCommand(id: "standup", section: .actions, icon: "doc.on.clipboard", tint: .syMuted, title: "Copy My Status for Standup", detail: "Markdown", keywords: "standup status daily copy markdown my pull requests") { app.copyStandup() },
         ]
         if app.forge == nil {
-            out.insert(PaletteCommand(id: "open-link", section: .actions, icon: "link", tint: .sySky, title: "Open by Link…", shortcut: "⌘L", keywords: "url paste") { app.showOpenLink = true }, at: 1)
+            out.insert(PaletteCommand(id: "open-link", section: .actions, icon: "link", tint: .sySky, title: "Open by Link…", shortcut: AppCommand.openLink.glyph, keywords: "url paste") { app.showOpenLink = true }, at: 1)
         }
         if !app.detailPath.isEmpty {
-            out.append(PaletteCommand(id: "back", section: .actions, icon: "chevron.left", tint: .syMuted, title: "Back", shortcut: "⌘[") {
+            out.append(PaletteCommand(id: "back", section: .actions, icon: "chevron.left", tint: .syMuted, title: "Back", shortcut: AppCommand.back.glyph) {
                 if !app.detailPath.isEmpty { app.detailPath.removeLast() }
+            })
+        }
+        if let route = app.frontRoute, app.section != .claude {
+            out.append(PaletteCommand(id: "new-window", section: .actions, icon: "macwindow.badge.plus", tint: .syMuted, title: "Open in New Window", detail: "Current item", shortcut: AppCommand.newWindow.glyph, keywords: "window detach separate") {
+                openWindow(value: route)
             })
         }
         if let url = currentURL {
@@ -519,7 +582,7 @@ struct CommandPalette: View {
             })
         }
         if let ref = app.frontItem {
-            out.append(PaletteCommand(id: "short-link", section: .actions, icon: "link", tint: .syMuted, title: "Copy Short Link", detail: ShortLink.make(ref), shortcut: "⇧⌘C", keywords: "clipboard") {
+            out.append(PaletteCommand(id: "short-link", section: .actions, icon: "link", tint: .syMuted, title: "Copy Short Link", detail: ShortLink.make(ref), shortcut: AppCommand.copyShortLink.glyph, keywords: "clipboard") {
                 app.copyShortLink(ref)
             })
         }
@@ -544,13 +607,13 @@ struct CommandPalette: View {
         }
         let zoom = TextZoom.shared
         if zoom.canZoomIn {
-            out.append(PaletteCommand(id: "zoom-in", section: .actions, icon: "plus.magnifyingglass", tint: .syMuted, title: "Zoom In", shortcut: "⌘+", keywords: "text size bigger") { zoom.zoomIn() })
+            out.append(PaletteCommand(id: "zoom-in", section: .actions, icon: "plus.magnifyingglass", tint: .syMuted, title: "Zoom In", shortcut: AppCommand.zoomIn.glyph, keywords: "text size bigger") { zoom.zoomIn() })
         }
         if zoom.canZoomOut {
-            out.append(PaletteCommand(id: "zoom-out", section: .actions, icon: "minus.magnifyingglass", tint: .syMuted, title: "Zoom Out", shortcut: "⌘-", keywords: "text size smaller") { zoom.zoomOut() })
+            out.append(PaletteCommand(id: "zoom-out", section: .actions, icon: "minus.magnifyingglass", tint: .syMuted, title: "Zoom Out", shortcut: AppCommand.zoomOut.glyph, keywords: "text size smaller") { zoom.zoomOut() })
         }
         if !zoom.isDefault {
-            out.append(PaletteCommand(id: "zoom-reset", section: .actions, icon: "1.magnifyingglass", tint: .syMuted, title: "Actual Size", shortcut: "⌘0", keywords: "text size zoom reset") { zoom.reset() })
+            out.append(PaletteCommand(id: "zoom-reset", section: .actions, icon: "1.magnifyingglass", tint: .syMuted, title: "Actual Size", shortcut: AppCommand.actualSize.glyph, keywords: "text size zoom reset") { zoom.reset() })
         }
         out.append(PaletteCommand(id: "updates", section: .actions, icon: "arrow.down.circle", tint: .sySky, title: "Check for Updates…", keywords: "version upgrade") {
             openWindow(id: "update")
@@ -578,5 +641,27 @@ struct CommandPalette: View {
         guard !Task.isCancelled else { return }
         found = result?.nodes ?? []
         searching = false
+    }
+}
+
+private struct PaletteSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if GlassSupport.isAvailable, !reduceTransparency {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .pyGlass(in: RoundedRectangle(cornerRadius: 14), outline: false)
+        } else {
+            content
+                .background {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14).fill(reduceTransparency ? AnyShapeStyle(Color.syPanel) : AnyShapeStyle(.regularMaterial))
+                        if Theme.isBrand, !reduceTransparency { RoundedRectangle(cornerRadius: 14).fill(Color.syPanel.opacity(0.72)) }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.syLineStrong, lineWidth: 1))
+        }
     }
 }

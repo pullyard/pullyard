@@ -80,7 +80,7 @@ final class StacksModel {
             }
         }
         do {
-            let query = [PRFilter.mine.query, "is:pr", "is:open", "archived:false", "sort:updated-desc"].joined(separator: " ")
+            let query = [PRFilter.mine.query, "is:pr", "is:open", "archived:false", RepoFocus.shared.query(account), "sort:updated-desc"].filter { !$0.isEmpty }.joined(separator: " ")
             let items = try await api.search(query).nodes.filter(\.isPR)
             var repos: [(repo: RepoRef, stacked: Bool, numbers: [Int])] = []
             for item in items {
@@ -141,34 +141,54 @@ struct StacksListView: View {
 
     var body: some View {
         List(selection: Binding(get: { app.detailRoot }, set: select)) {
-            ForEach(model.entries) { entry in
+            ForEach(visible) { entry in
                 StackRow(entry: entry)
                     .tag(Route.pr(entry.ref))
-                    .listRowSeparator(.visible)
-                    .listRowSeparatorTint(Color.syLine)
+                    .pyListRow(selected: app.detailRoot == Route.pr(entry.ref))
             }
         }
         .overlay {
             if model.loading && model.entries.isEmpty {
-                PullYardLoader(size: 44)
+                HStack(spacing: 8) {
+                    PYLoader(size: 12, label: "Loading stacks")
+                    Text("Loading stacks…").font(.syCallout).foregroundStyle(Color.syMuted)
+                }
+                .accessibilityElement(children: .combine)
             } else if let e = model.error, model.entries.isEmpty {
                 ListErrorNote(message: e, centered: true) { await model.load(api: app.api, account: app.cacheAccount, force: true) }
             } else if model.entries.isEmpty, !model.loading, loaded {
-                ListEmptyNote(title: "No stacked pull requests", message: "Open a pull request on another pull request’s branch and it shows up here.")
+                ListEmptyNote(title: "No stacked pull requests", message: "A stack is a chain of pull requests, each opened on the branch of the one before it. Yours show up here.")
             }
         }
         .liveRefresh(updated: model.lastUpdated, refreshing: model.refreshing, error: model.entries.isEmpty ? nil : model.error) {
             await model.load(api: app.api, account: app.cacheAccount, force: true)
         }
-        .navigationTitle("Stacks")
-        .navigationSubtitle(model.entries.isEmpty ? "" : "\(model.entries.count)")
-        .task(id: "\(app.cacheAccount ?? "")|\(app.api != nil)") {
+        .columnTitle("Stacks", subtitle: subtitle)
+        .task(id: "\(app.cacheAccount ?? "")|\(app.api != nil)|\(RepoFocus.shared.query(app.cacheAccount))") {
             model.restore(account: app.cacheAccount)
             await model.load(api: app.api, account: app.cacheAccount)
             loaded = true
+            openFirstIfNothingSelected()
         }
+        .onChange(of: model.entries) { openFirstIfNothingSelected() }
         .onChange(of: app.refreshTick) { Task { await model.load(api: app.api, account: app.cacheAccount, force: true) } }
         .onLiveTick { await model.load(api: app.api, account: app.cacheAccount) }
+    }
+
+    private var visible: [StackEntry] {
+        model.entries.filter { RepoFocus.shared.includes($0.ref.repo.full, account: app.cacheAccount) }
+    }
+
+    private var subtitle: String {
+        if model.loading && model.entries.isEmpty { return "Loading…" }
+        let count = visible.count
+        return count == 0 ? "No stacks" : plural(count, "stack", "stacks")
+    }
+
+    private func openFirstIfNothingSelected() {
+        guard app.section == .stacks, app.detailRoot == nil, let first = visible.first else { return }
+        app.prModel(first.ref)?.tab = .stack
+        app.detailRoot = .pr(first.ref)
     }
 
     private func select(_ route: Route?) {
@@ -185,7 +205,7 @@ private struct StackRow: View {
         let root = entry.tree.nodes[entry.tree.root]
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "square.stack.3d.up.fill").foregroundStyle(Color.syIndigo)
+                IconTile(systemImage: "square.stack.3d.up.fill", color: .syIndigo, size: 22)
                 Text(root.map { "#\($0.number) \($0.title)" } ?? "").font(.syBody).fontWeight(.medium).lineLimit(1)
             }
             HStack(spacing: 5) {
@@ -202,7 +222,7 @@ private struct StackRow: View {
                     ForEach(nodes) { n in
                         Capsule()
                             .fill(n.status.color.opacity(entry.mine.contains(n.number) ? 0.9 : 0.4))
-                            .frame(width: 12, height: 5)
+                            .frame(width: 14, height: 6)
                             .help("#\(n.number) \(n.title) — \(n.status.title)")
                     }
                 }

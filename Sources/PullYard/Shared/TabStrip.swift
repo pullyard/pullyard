@@ -15,13 +15,17 @@ struct TabStrip<ID: Hashable>: View {
     var shortcuts = false
     @Namespace private var ns
     @State private var hovered: ID?
+    @State private var available: CGFloat = 0
+    @State private var fullWidth: CGFloat = 0
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            strip(titles: true)
-            strip(titles: false)
-        }
-        .animation(Motion.spring, value: selection)
+        let titles = fullWidth == 0 || available == 0 || fullWidth <= available
+        strip(titles: titles)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+            .clipped()
+            .onChange(of: items.map { "\($0.title)|\($0.badge ?? "")" }) { fullWidth = 0 }
+            .animation(Motion.smooth, value: selection)
     }
 
     private func strip(titles: Bool) -> some View {
@@ -38,38 +42,43 @@ struct TabStrip<ID: Hashable>: View {
                         }
                         if let badge = item.badge {
                             Text(badge)
+                                .contentTransition(.numericText())
+                                .animation(Motion.count, value: badge)
                                 .font(.syCaption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(item.badgeColor)
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(selected ? Color.syAccent.opacity(0.16) : Color.syLine))
+                                .background(Capsule().fill(Color.syLine))
                         }
                     }
                     .font(.syCallout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected || hovered == item.id ? Color.syText : Color.syMuted)
                     .padding(.horizontal, titles ? 12 : 10)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
+                    .padding(.vertical, 2)
                     .contentShape(Rectangle())
                     .overlay(alignment: .bottom) {
                         if selected {
-                            Capsule()
-                                .fill(Color.syAccent)
+                            Rectangle()
+                                .fill(Color.sySky)
                                 .frame(height: 2)
+                                .padding(.horizontal, titles ? 12 : 10)
                                 .matchedGeometryEffect(id: titles ? "underline" : "underline.compact", in: ns)
                         }
                     }
                 }
-                .buttonStyle(.plain)
-                .onHover { h in withAnimation(Motion.fade) { hovered = h ? item.id : (hovered == item.id ? nil : hovered) } }
+                .buttonStyle(PYPress())
+                .onScrollSafeHover { h in withAnimation(Motion.fade) { hovered = h ? item.id : (hovered == item.id ? nil : hovered) } }
                 .modifier(OptionalShortcut(key: shortcuts && index < 9 ? Character("\(index + 1)") : nil))
                 .help(shortcuts && index < 9 ? "\(item.title) (⌥⌘\(index + 1))" : item.title)
                 .accessibilityLabel(item.badgeLabel.map { "\(item.title), \($0)" } ?? item.badge.map { "\(item.title), \($0)" } ?? item.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
         }
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if titles { fullWidth = $0 + 16 } }
         .padding(.horizontal, 8)
     }
 }

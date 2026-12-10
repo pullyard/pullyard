@@ -127,7 +127,7 @@ struct RiskStrip: View {
                             .background(Capsule().fill((r.strong ? Color.ghYellow : Color.syMuted).opacity(Tint.banner)))
                             .foregroundStyle(r.strong ? Color.syText : Color.syMuted)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .help(r.detail + (r.files.isEmpty ? "" : "\n\n" + r.files.prefix(12).joined(separator: "\n") + (r.files.count > 12 ? "\n…and \(r.files.count - 12) more" : "")))
                     .accessibilityLabel(r.title)
                     .accessibilityHint(r.detail)
