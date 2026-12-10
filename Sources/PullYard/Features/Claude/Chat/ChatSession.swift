@@ -616,12 +616,8 @@ final class ChatSession {
             let prompt = queuedPrompts.remove(at: index)
             queuedIDs.removeAll { $0 == id }
             moveToEnd(prompt.id)
-            if AgentDefaults.shared.sendNowMode == .fork, askFork(prompt.text, images: prompt.images) { return }
-            guard write(userMessage(Self.midTurnNote + prompt.text, images: prompt.images)) else {
-                items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
-                return
-            }
-            injectedThisTurn += 1
+            if AgentDefaults.shared.sendNowMode == .fork, askFork(prompt) { return }
+            steer(prompt)
             return
         }
         let prompt = queuedPrompts.remove(at: index)
@@ -632,11 +628,27 @@ final class ChatSession {
         flushQueue()
     }
 
-    /// Answers a message from a forked copy of this chat, so the working agent carries on undisturbed.
-    /// Returns false when a fork can't be started, so the caller hands the message to the agent instead.
-    private func askFork(_ text: String, images: [ChatImage]) -> Bool {
+    /// Hands a message to the working agent at its next step, marked high priority. When the turn
+    /// has already ended, the message goes first in the queue instead.
+    private func steer(_ prompt: (id: String, text: String, images: [ChatImage])) {
+        guard busy, running else {
+            queuedPrompts.insert(prompt, at: 0)
+            queuedIDs.insert(prompt.id, at: 0)
+            flushQueue()
+            return
+        }
+        guard write(userMessage(Self.midTurnNote + prompt.text, images: prompt.images)) else {
+            items.append(.notice(id: UUID().uuidString, text: "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", isError: true))
+            return
+        }
+        injectedThisTurn += 1
+    }
+
+    /// Sends a message to a forked copy of this chat first. A question is answered there, so the
+    /// working agent carries on undisturbed; anything the agent has to act on comes back as a
+    /// hand-off and goes to the agent. Returns false when a fork can't be started.
+    private func askFork(_ prompt: (id: String, text: String, images: [ChatImage])) -> Bool {
         guard transport == nil, let sid = sessionId, !sid.isEmpty, let bin = ClaudeLauncher.claudeBinary else { return false }
-        let header = ChatItem.notice(id: UUID().uuidString, text: "Answered by a parallel copy of this chat. Claude keeps working and won’t see this exchange.", isError: false)
         let answer = ChatText(id: "side:" + UUID().uuidString, text: "")
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--resume", sid, "--fork-session", "--no-session-persistence",
@@ -650,20 +662,24 @@ final class ChatSession {
         side.onFailure = { [weak self] message in
             self?.items.append(.notice(id: UUID().uuidString, text: message, isError: true))
         }
+        side.onReveal = { [weak self] in
+            guard let self else { return }
+            self.items.append(.notice(id: UUID().uuidString, text: "Answered by a parallel copy of this chat while Claude keeps working.", isError: false))
+            self.items.append(.text(answer))
+        }
+        side.onHandoff = { [weak self] in self?.steer(prompt) }
         side.onFinish = { [weak self, weak side] in
             self?.sideQuestions.removeAll { $0 === side }
         }
         guard side.start(bin: bin, args: args, folder: folder, environment: processEnvironment(bin: bin),
-                         message: userMessage(Self.forkNote + text, images: images)) else { return false }
+                         message: userMessage(Self.forkNote + prompt.text, images: prompt.images)) else { return false }
         sideQuestions.append(side)
-        items.append(header)
-        items.append(.text(answer))
         lastActivity = Date()
         return true
     }
 
     /// Prefixed to a message answered by a forked copy of the chat. Not shown in the transcript.
-    static let forkNote = "[Side question. You are a parallel copy of this conversation, started so the user gets an answer right away while the main agent keeps working on the task. Reply to this message directly and concisely, from what the conversation already shows or by reading files if you must. Do not continue the task, and do not edit files or run anything that changes state — the main agent is still working and will not see this exchange.]\n\n"
+    static let forkNote = "[Message sent while the main agent is busy working. You are a parallel copy of this conversation that only answers questions, so the user isn't kept waiting. First decide: if the message asks for any change, action or work (edit, fix, add, remove, run, try, stop, do it differently, keep in mind for the task, and so on), reply with exactly \(ChatSideQuestion.handoff) and nothing else — it is passed to the main agent, which will act on it. Otherwise it is a question or remark that only needs a reply: answer it directly and concisely from what the conversation shows, reading files only if you must. Never mention being a copy or what you are allowed to do.]\n\n"
 
     /// Prefixed to a message handed to Claude in the middle of a turn, so it gives the message
     /// priority at its next step without abandoning the task. Not shown in the transcript.

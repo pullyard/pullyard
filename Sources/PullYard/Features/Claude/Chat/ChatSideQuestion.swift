@@ -5,8 +5,16 @@ import Foundation
 /// servers and directories, which keeps its request prefix identical to the chat's and lets it read
 /// the conversation from the prompt cache. It runs in the default permission mode without a
 /// permission handler, so anything that would need approval (edits, most commands) is refused.
+///
+/// The fork first decides whether the message is a question or something the working agent must act
+/// on. For the latter it replies with `handoff` alone; nothing is shown and `onHandoff` passes the
+/// message to the agent. The answer is only revealed once its opening rules the marker out.
 @MainActor
 final class ChatSideQuestion {
+    static let handoff = "HANDOFF"
+
+    private enum Decision { case pending, answer, handoff }
+
     private let answer: ChatText
     private var process: Process?
     private let decoder = StreamLineDecoder()
@@ -15,10 +23,15 @@ final class ChatSideQuestion {
     private var streamed: Set<String> = []
     private var cancelled = false
     private var finished = false
+    private var decision = Decision.pending
 
     var onCost: ((Double) -> Void)?
     var onFailure: ((String) -> Void)?
     var onFinish: (() -> Void)?
+    /// The fork is answering: show `answer` in the chat.
+    var onReveal: (() -> Void)?
+    /// The message needs the working agent: give it to the agent instead.
+    var onHandoff: (() -> Void)?
 
     init(answer: ChatText) {
         self.answer = answer
@@ -105,6 +118,7 @@ final class ChatSideQuestion {
             guard streamed.contains(key), let delta = ev["delta"] as? [String: Any],
                   delta["type"] as? String == "text_delta" else { return }
             answer.text += delta["text"] as? String ?? ""
+            decide(final: false)
         default:
             break
         }
@@ -120,11 +134,36 @@ final class ChatSideQuestion {
             streamed.insert("\(mid):\(index)")
             answer.text += (answer.text.isEmpty ? "" : "\n\n") + text
         }
+        decide(final: false)
+    }
+
+    /// Settles answer vs hand-off as soon as the opening text allows it. With `final`, whatever
+    /// is still undecided settles now: a non-empty reply is an answer, nothing at all is a hand-off.
+    private func decide(final: Bool) {
+        guard decision == .pending else { return }
+        let opening = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if opening.uppercased().hasPrefix(Self.handoff) {
+            decision = .handoff
+            cancelled = true
+            process?.terminate()
+            onHandoff?()
+        } else if !opening.isEmpty, !Self.handoff.hasPrefix(opening.uppercased()) {
+            decision = .answer
+            onReveal?()
+        } else if final {
+            if opening.isEmpty {
+                decision = .handoff
+                onHandoff?()
+            } else {
+                decision = .answer
+                onReveal?()
+            }
+        }
     }
 
     private func handleResult(_ o: [String: Any]) {
         if let cost = o["total_cost_usd"] as? Double, cost > 0 { onCost?(cost) }
-        if o["is_error"] as? Bool == true, !cancelled {
+        if o["is_error"] as? Bool == true, !cancelled, decision == .answer {
             let text = o["result"] as? String ?? (o["subtype"] as? String ?? "error")
             onFailure?("The parallel copy couldn’t answer: " + text)
         }
@@ -134,7 +173,7 @@ final class ChatSideQuestion {
     private func terminated(code: Int32) {
         process?.terminationHandler = nil
         process = nil
-        if !finished, !cancelled, code != 0 {
+        if !finished, !cancelled, code != 0, decision == .answer {
             let tail = stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
             onFailure?("The parallel copy exited with code \(code)" + (tail.isEmpty ? "" : "\n" + String(tail.suffix(600))))
         }
@@ -145,6 +184,8 @@ final class ChatSideQuestion {
     private func finish() {
         guard !finished else { return }
         finished = true
+        // A fork that failed before deciding leaves the message to the agent rather than losing it.
+        decide(final: true)
         if answer.text.isEmpty { answer.text = cancelled ? "Stopped." : "No answer." }
         answer.finalized = true
     }
