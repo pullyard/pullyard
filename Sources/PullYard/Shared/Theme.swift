@@ -151,13 +151,13 @@ enum Theme {
 }
 
 extension NSColor {
-    static let syWindow = Theme.color("window", light: 0xF5F6F8, dark: 0x0F1116, system: .windowBackgroundColor, systemDark: 0x1E1E1E, alts: [.classic: Theme.Alt(0xF7F5F0, 0x0C1220), .tide: Theme.Alt(0xEDF3F8, 0x0B141D)])
-    static let sySidebar = Theme.color("sidebar", light: 0xEEF0F3, dark: 0x0B0C10, system: .clear, systemDark: 0x262625, alts: [.classic: Theme.Alt(0xEFECE5, 0x0A0F1B), .tide: Theme.Alt(0xE2ECF4, 0x08101A)])
-    static let syList = Theme.color("list", light: 0xFAFBFC, dark: 0x0F1116, system: .clear, systemDark: 0x232322, alts: [.classic: Theme.Alt(0xF3F1EC, 0x0E1526), .tide: Theme.Alt(0xF5F9FC, 0x0B141D)])
-    static let syPanel = Theme.color("panel", light: 0xFFFFFF, dark: 0x121419, system: .clear, systemDark: 0x1E1E1E, alts: [.classic: Theme.Alt(0xFDFCFA, 0x101828), .tide: Theme.Alt(0xFFFFFF, 0x0E1822)])
-    static let syRaised = Theme.color("raised", light: 0xFFFFFF, dark: 0x191C22, system: .controlBackgroundColor, systemDark: 0x2F2F2E, alts: [.classic: Theme.Alt(0xFFFFFF, 0x152036), .tide: Theme.Alt(0xFFFFFF, 0x15212D)])
-    static let sySunken = Theme.color("sunken", light: 0xF0F2F5, dark: 0x0B0C10, system: .textBackgroundColor, systemDark: 0x191919, alts: [.classic: Theme.Alt(0xF1EEE8, 0x0A101C), .tide: Theme.Alt(0xE8F0F6, 0x08101A)])
-    static let syBar = Theme.color("bar", light: 0xF3F4F7, dark: 0x121419, system: .windowBackgroundColor, systemDark: 0x1E1E1E, alts: [.classic: Theme.Alt(0xF5F3EE, 0x111A2C), .tide: Theme.Alt(0xEAF1F7, 0x0E1822)])
+    static let syWindow = Theme.color("window", light: 0xF5F6F8, dark: 0x0F1116, system: .windowBackgroundColor, systemDark: 0x161616, alts: [.classic: Theme.Alt(0xF7F5F0, 0x0C1220), .tide: Theme.Alt(0xEDF3F8, 0x0B141D)])
+    static let sySidebar = Theme.color("sidebar", light: 0xEEF0F3, dark: 0x0B0C10, system: .clear, systemDark: 0x1C1C1B, alts: [.classic: Theme.Alt(0xEFECE5, 0x0A0F1B), .tide: Theme.Alt(0xE2ECF4, 0x08101A)])
+    static let syList = Theme.color("list", light: 0xFAFBFC, dark: 0x0F1116, system: .clear, systemDark: 0x191919, alts: [.classic: Theme.Alt(0xF3F1EC, 0x0E1526), .tide: Theme.Alt(0xF5F9FC, 0x0B141D)])
+    static let syPanel = Theme.color("panel", light: 0xFFFFFF, dark: 0x121419, system: .clear, systemDark: 0x161616, alts: [.classic: Theme.Alt(0xFDFCFA, 0x101828), .tide: Theme.Alt(0xFFFFFF, 0x0E1822)])
+    static let syRaised = Theme.color("raised", light: 0xFFFFFF, dark: 0x191C22, system: .controlBackgroundColor, systemDark: 0x252524, alts: [.classic: Theme.Alt(0xFFFFFF, 0x152036), .tide: Theme.Alt(0xFFFFFF, 0x15212D)])
+    static let sySunken = Theme.color("sunken", light: 0xF0F2F5, dark: 0x0B0C10, system: .textBackgroundColor, systemDark: 0x111111, alts: [.classic: Theme.Alt(0xF1EEE8, 0x0A101C), .tide: Theme.Alt(0xE8F0F6, 0x08101A)])
+    static let syBar = Theme.color("bar", light: 0xF3F4F7, dark: 0x121419, system: .windowBackgroundColor, systemDark: 0x161616, alts: [.classic: Theme.Alt(0xF5F3EE, 0x111A2C), .tide: Theme.Alt(0xEAF1F7, 0x0E1822)])
     static let syLine = Theme.color("line", light: 0x14171F, dark: 0xE8EAF0, lightAlpha: 0.09, darkAlpha: 0.08, system: .separatorColor, contrast: .strongerLine, alts: [.classic: Theme.Alt(0x1A2333, 0xA0AEC4, lightAlpha: 0.12, darkAlpha: 0.14), .tide: Theme.Alt(0x1F4A6E, 0x9CC8EC, lightAlpha: 0.11, darkAlpha: 0.09)])
     static let syLineStrong = Theme.color("lineStrong", light: 0x14171F, dark: 0xE8EAF0, lightAlpha: 0.16, darkAlpha: 0.15, system: .separatorColor, contrast: .strongerLine, alts: [.classic: Theme.Alt(0x1A2333, 0xA0AEC4, lightAlpha: 0.20, darkAlpha: 0.22), .tide: Theme.Alt(0x1F4A6E, 0x9CC8EC, lightAlpha: 0.19, darkAlpha: 0.16)])
 
