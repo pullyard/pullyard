@@ -96,13 +96,17 @@ enum Theme {
     static func applyAppearance() {
         NSApp.appearance = appearance.nsAppearance
         for window in NSApp.windows where window.styleMask.contains(.titled) && !(window is NSPanel) {
-            window.backgroundColor = isBrand ? NSColor.syWindow : .windowBackgroundColor
+            window.backgroundColor = NSColor.syWindow
         }
     }
 
-    fileprivate static func color(_ name: String, light: NSColor, dark: NSColor, system: NSColor, contrastLight: NSColor? = nil, contrastDark: NSColor? = nil, alts: [ColorMode: (light: NSColor, dark: NSColor)] = [:]) -> NSColor {
+    fileprivate static func color(_ name: String, light: NSColor, dark: NSColor, system: NSColor, systemDark: NSColor? = nil, contrastLight: NSColor? = nil, contrastDark: NSColor? = nil, alts: [ColorMode: (light: NSColor, dark: NSColor)] = [:]) -> NSColor {
         NSColor(name: NSColor.Name("sy." + name)) { appearance in
-            guard isBrand else { return system }
+            guard isBrand else {
+                // The System style keeps native colours, except its dark surfaces, which use deeper neutral greys.
+                if let systemDark, appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua { return systemDark }
+                return system
+            }
             let alt = alts[colorMode]
             switch appearance.bestMatch(from: [.accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua, .darkAqua, .aqua]) {
             case .accessibilityHighContrastDarkAqua?: return contrastDark ?? alt?.dark ?? dark
@@ -113,16 +117,17 @@ enum Theme {
         }
     }
 
-    fileprivate static func color(_ name: String, light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1, system: NSColor, contrast: Contrast = .same, alts: [ColorMode: Alt] = [:]) -> NSColor {
+    fileprivate static func color(_ name: String, light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1, system: NSColor, systemDark: UInt32? = nil, contrast: Contrast = .same, alts: [ColorMode: Alt] = [:]) -> NSColor {
         let l = NSColor(hex: light, alpha: lightAlpha), d = NSColor(hex: dark, alpha: darkAlpha)
+        let sd = systemDark.map { NSColor(hex: $0) }
         let resolved = alts.mapValues { (light: NSColor(hex: $0.light, alpha: $0.lightAlpha ?? lightAlpha), dark: NSColor(hex: $0.dark, alpha: $0.darkAlpha ?? darkAlpha)) }
         switch contrast {
         case .same:
-            return color(name, light: l, dark: d, system: system, alts: resolved)
+            return color(name, light: l, dark: d, system: system, systemDark: sd, alts: resolved)
         case .strongerLine:
-            return color(name, light: l, dark: d, system: system, contrastLight: NSColor(hex: light, alpha: min(1, lightAlpha * 2)), contrastDark: NSColor(hex: dark, alpha: min(1, darkAlpha * 2)), alts: resolved)
+            return color(name, light: l, dark: d, system: system, systemDark: sd, contrastLight: NSColor(hex: light, alpha: min(1, lightAlpha * 2)), contrastDark: NSColor(hex: dark, alpha: min(1, darkAlpha * 2)), alts: resolved)
         case .hex(let hl, let hd):
-            return color(name, light: l, dark: d, system: system, contrastLight: NSColor(hex: hl), contrastDark: NSColor(hex: hd), alts: resolved)
+            return color(name, light: l, dark: d, system: system, systemDark: sd, contrastLight: NSColor(hex: hl), contrastDark: NSColor(hex: hd), alts: resolved)
         }
     }
 
@@ -146,13 +151,13 @@ enum Theme {
 }
 
 extension NSColor {
-    static let syWindow = Theme.color("window", light: 0xF5F6F8, dark: 0x0F1116, system: .windowBackgroundColor, alts: [.classic: Theme.Alt(0xF7F5F0, 0x0C1220), .tide: Theme.Alt(0xEDF3F8, 0x0B141D)])
-    static let sySidebar = Theme.color("sidebar", light: 0xEEF0F3, dark: 0x0B0C10, system: .clear, alts: [.classic: Theme.Alt(0xEFECE5, 0x0A0F1B), .tide: Theme.Alt(0xE2ECF4, 0x08101A)])
-    static let syList = Theme.color("list", light: 0xFAFBFC, dark: 0x0F1116, system: .clear, alts: [.classic: Theme.Alt(0xF3F1EC, 0x0E1526), .tide: Theme.Alt(0xF5F9FC, 0x0B141D)])
-    static let syPanel = Theme.color("panel", light: 0xFFFFFF, dark: 0x121419, system: .clear, alts: [.classic: Theme.Alt(0xFDFCFA, 0x101828), .tide: Theme.Alt(0xFFFFFF, 0x0E1822)])
-    static let syRaised = Theme.color("raised", light: 0xFFFFFF, dark: 0x191C22, system: .controlBackgroundColor, alts: [.classic: Theme.Alt(0xFFFFFF, 0x152036), .tide: Theme.Alt(0xFFFFFF, 0x15212D)])
-    static let sySunken = Theme.color("sunken", light: 0xF0F2F5, dark: 0x0B0C10, system: .textBackgroundColor, alts: [.classic: Theme.Alt(0xF1EEE8, 0x0A101C), .tide: Theme.Alt(0xE8F0F6, 0x08101A)])
-    static let syBar = Theme.color("bar", light: 0xF3F4F7, dark: 0x121419, system: .windowBackgroundColor, alts: [.classic: Theme.Alt(0xF5F3EE, 0x111A2C), .tide: Theme.Alt(0xEAF1F7, 0x0E1822)])
+    static let syWindow = Theme.color("window", light: 0xF5F6F8, dark: 0x0F1116, system: .windowBackgroundColor, systemDark: 0x1E1E1E, alts: [.classic: Theme.Alt(0xF7F5F0, 0x0C1220), .tide: Theme.Alt(0xEDF3F8, 0x0B141D)])
+    static let sySidebar = Theme.color("sidebar", light: 0xEEF0F3, dark: 0x0B0C10, system: .clear, systemDark: 0x262625, alts: [.classic: Theme.Alt(0xEFECE5, 0x0A0F1B), .tide: Theme.Alt(0xE2ECF4, 0x08101A)])
+    static let syList = Theme.color("list", light: 0xFAFBFC, dark: 0x0F1116, system: .clear, systemDark: 0x232322, alts: [.classic: Theme.Alt(0xF3F1EC, 0x0E1526), .tide: Theme.Alt(0xF5F9FC, 0x0B141D)])
+    static let syPanel = Theme.color("panel", light: 0xFFFFFF, dark: 0x121419, system: .clear, systemDark: 0x1E1E1E, alts: [.classic: Theme.Alt(0xFDFCFA, 0x101828), .tide: Theme.Alt(0xFFFFFF, 0x0E1822)])
+    static let syRaised = Theme.color("raised", light: 0xFFFFFF, dark: 0x191C22, system: .controlBackgroundColor, systemDark: 0x2F2F2E, alts: [.classic: Theme.Alt(0xFFFFFF, 0x152036), .tide: Theme.Alt(0xFFFFFF, 0x15212D)])
+    static let sySunken = Theme.color("sunken", light: 0xF0F2F5, dark: 0x0B0C10, system: .textBackgroundColor, systemDark: 0x191919, alts: [.classic: Theme.Alt(0xF1EEE8, 0x0A101C), .tide: Theme.Alt(0xE8F0F6, 0x08101A)])
+    static let syBar = Theme.color("bar", light: 0xF3F4F7, dark: 0x121419, system: .windowBackgroundColor, systemDark: 0x1E1E1E, alts: [.classic: Theme.Alt(0xF5F3EE, 0x111A2C), .tide: Theme.Alt(0xEAF1F7, 0x0E1822)])
     static let syLine = Theme.color("line", light: 0x14171F, dark: 0xE8EAF0, lightAlpha: 0.09, darkAlpha: 0.08, system: .separatorColor, contrast: .strongerLine, alts: [.classic: Theme.Alt(0x1A2333, 0xA0AEC4, lightAlpha: 0.12, darkAlpha: 0.14), .tide: Theme.Alt(0x1F4A6E, 0x9CC8EC, lightAlpha: 0.11, darkAlpha: 0.09)])
     static let syLineStrong = Theme.color("lineStrong", light: 0x14171F, dark: 0xE8EAF0, lightAlpha: 0.16, darkAlpha: 0.15, system: .separatorColor, contrast: .strongerLine, alts: [.classic: Theme.Alt(0x1A2333, 0xA0AEC4, lightAlpha: 0.20, darkAlpha: 0.22), .tide: Theme.Alt(0x1F4A6E, 0x9CC8EC, lightAlpha: 0.19, darkAlpha: 0.16)])
 
@@ -436,9 +441,10 @@ enum Surface {
 
 struct SurfaceBackground: ViewModifier {
     let surface: Surface
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        if Theme.isBrand {
+        if Theme.isBrand || scheme == .dark {
             content.scrollContentBackground(.hidden).background(surface.color)
         } else {
             content

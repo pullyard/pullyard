@@ -1303,8 +1303,10 @@ struct ClaudeHairline: View {
 }
 
 struct ClaudeBarBackground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
-        if Theme.isBrand {
+        if Theme.isBrand || scheme == .dark {
             content
                 .background(Color.syBar)
                 .overlay(alignment: .bottom) { ClaudeHairline() }
@@ -1848,7 +1850,7 @@ struct ClaudeInspector: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
-        .background(Theme.isBrand ? Color.syPanel : Color(nsColor: .windowBackgroundColor))
+        .background(Theme.isBrand ? Color.syPanel : Color.syWindow)
         .overlay(alignment: .leading) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(width: 1) } }
     }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ChatView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     let tab: ClaudeTab
     let chat: ChatSession
     @State private var follow = ChatFollow()
@@ -167,7 +168,7 @@ struct ChatView: View {
             }
             ChatComposer(tab: tab, chat: chat)
         }
-        .background(Theme.isBrand ? Color.syPanel : Color(nsColor: .textBackgroundColor).opacity(0.35))
+        .background(Theme.isBrand || colorScheme == .dark ? Color.syPanel : Color(nsColor: .textBackgroundColor).opacity(0.35))
         .overlay { ChatDropOverlay(active: chat.dropTargeted) }
         .task(id: tab.id) { tab.loadPendingHistory() }
         .background {

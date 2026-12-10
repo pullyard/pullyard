@@ -417,6 +417,7 @@ struct RouteView: View {
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @State private var layout = SidebarLayout.shared
     @State private var renameText = ""
     var compact = false
@@ -466,7 +467,7 @@ struct SidebarView: View {
                         }
                     }
                     .padding(.top, 8)
-                    .background(Theme.isBrand ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
+                    .background(Theme.isBrand || colorScheme == .dark ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
                     .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
                 }
                 userFooter
@@ -603,7 +604,7 @@ struct SidebarView: View {
         if app.user != nil || app.account != nil {
             AccountSwitcherFooter(compact: compact)
                 .padding(compact ? Space.m : 10)
-                .background(Theme.isBrand ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
+                .background(Theme.isBrand || colorScheme == .dark ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
                 .overlay(alignment: .top) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(height: 1) } }
         }
     }
