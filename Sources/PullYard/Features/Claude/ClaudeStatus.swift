@@ -563,7 +563,7 @@ final class AgentSessionPrefs {
     }
 }
 
-/// A soft band of colour that keeps sweeping across a working session's title, so a busy agent
+/// A faint grey band that keeps sweeping across a working session's title, so a busy agent
 /// reads as alive at a glance. Off when the agent is idle or Reduce Motion is on.
 struct WorkingWave: ViewModifier {
     let active: Bool
@@ -584,9 +584,9 @@ struct WorkingWave: ViewModifier {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0),
-                                .init(color: Color.syCoral.opacity(0.55), location: 0.25),
-                                .init(color: Color.white.opacity(0.95), location: 0.5),
-                                .init(color: Color.syViolet.opacity(0.55), location: 0.75),
+                                .init(color: Color.syMuted.opacity(0.25), location: 0.25),
+                                .init(color: Color.syMuted.opacity(0.45), location: 0.5),
+                                .init(color: Color.syMuted.opacity(0.25), location: 0.75),
                                 .init(color: .clear, location: 1),
                             ],
                             startPoint: .leading, endPoint: .trailing
