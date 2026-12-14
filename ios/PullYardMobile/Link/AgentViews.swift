@@ -317,14 +317,23 @@ struct QRScannerView: UIViewControllerRepresentable {
         var token = 0
         private let session = AVCaptureSession()
         private let sessionQueue = DispatchQueue(label: "pullyard.scanner")
-        private let preview = AVCaptureVideoPreviewLayer()
+        private let previewView = PreviewView()
         private var delivered = false
+
+        final class PreviewView: UIView {
+            override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+            var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        }
+
+        override func loadView() {
+            previewView.backgroundColor = .clear
+            previewView.previewLayer.videoGravity = .resizeAspectFill
+            previewView.previewLayer.session = session
+            view = previewView
+        }
 
         override func viewDidLoad() {
             super.viewDidLoad()
-            view.backgroundColor = .clear
-            preview.videoGravity = .resizeAspectFill
-            view.layer.addSublayer(preview)
             switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized:
                 configure()
@@ -357,7 +366,6 @@ struct QRScannerView: UIViewControllerRepresentable {
                 self.session.commitConfiguration()
                 self.session.startRunning()
                 DispatchQueue.main.async {
-                    self.preview.session = self.session
                     self.onReady?()
                 }
             }
@@ -369,11 +377,6 @@ struct QRScannerView: UIViewControllerRepresentable {
                 guard let self, !self.session.isRunning, !self.session.inputs.isEmpty else { return }
                 self.session.startRunning()
             }
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            preview.frame = view.bounds
         }
 
         override func viewWillDisappear(_ animated: Bool) {
@@ -2047,9 +2050,22 @@ private struct AgentItemView: View {
                             .padding(.horizontal, 14).padding(.vertical, 10)
                             .background(MobileTheme.accentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .modifier(Flight(id: item.id, namespace: flight))
-                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .simultaneousGesture(LongPressGesture(minimumDuration: 0.25, maximumDistance: 12).onEnded { _ in openSelection(userActions) })
-                            .accessibilityAction(named: Text("Select text")) { openSelection(userActions) }
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .contextMenu {
+                                Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                                if onSelect != nil {
+                                    Button { openSelection([]) } label: { Label("Select text", systemImage: "selection.pin.in.out") }
+                                }
+                                if let onEdit {
+                                    Button(action: onEdit) { Label("Edit", systemImage: "pencil") }
+                                }
+                                ShareLink(item: item.text) { Label("Share…", systemImage: "square.and.arrow.up") }
+                                if let onQueue {
+                                    Divider()
+                                    Button { onQueue(true) } label: { Label("Send now", systemImage: "arrow.up.circle") }
+                                    Button(role: .destructive) { onQueue(false) } label: { Label("Remove from queue", systemImage: "trash") }
+                                }
+                            }
                     }
                     if onQueue != nil {
                         Label("Queued — sends after the current step", systemImage: "clock.arrow.circlepath")
@@ -2153,16 +2169,6 @@ private struct AgentItemView: View {
         default:
             Text(item.text).mobileFont(size: 12).foregroundStyle(MobileTheme.muted)
         }
-    }
-
-    private var userActions: [AgentSelectAction] {
-        var actions: [AgentSelectAction] = []
-        if let onEdit { actions.append(AgentSelectAction(title: "Edit", icon: "pencil", run: onEdit)) }
-        if let onQueue {
-            actions.append(AgentSelectAction(title: "Send now", icon: "arrow.up.circle") { onQueue(true) })
-            actions.append(AgentSelectAction(title: "Remove from queue", icon: "trash", destructive: true) { onQueue(false) })
-        }
-        return actions
     }
 
     private func openSelection(_ actions: [AgentSelectAction]) {
