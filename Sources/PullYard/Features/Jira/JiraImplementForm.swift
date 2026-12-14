@@ -599,6 +599,17 @@ struct JiraImplementForm: View {
         }
         let description = issue.description.trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { parts.append("Description:\n\(description)") }
+        let links = issue.links
+        if !links.isEmpty {
+            var block = "Links in the ticket (open them, they are part of the spec):\n" + links.map { link in
+                let title = link.title == link.url.absoluteString ? "" : "\(link.title): "
+                return "- \(title)\(link.url.absoluteString)"
+            }.joined(separator: "\n")
+            if links.contains(where: { $0.url.host?.hasSuffix("figma.com") == true }) {
+                block += "\nThe Figma link is the design to match. Read it with the Figma MCP tools (get_design_context, get_screenshot) if they are available; otherwise ask me for a screenshot."
+            }
+            parts.append(block)
+        }
         if !issue.attachments.isEmpty {
             parts.append("Attachments (in Jira): " + issue.attachments.map(\.filename).joined(separator: ", "))
         }

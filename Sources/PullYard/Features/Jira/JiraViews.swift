@@ -1196,9 +1196,28 @@ struct JiraDescriptionView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Markdown inline styling plus clickable links, bare URLs included.
+    static func linked(_ t: String) -> AttributedString {
+        var attributed = (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t)
+        let plain = String(attributed.characters)
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            for m in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+                guard let url = m.url, let r = Range(m.range, in: plain),
+                      let lo = AttributedString.Index(r.lowerBound, within: attributed),
+                      let hi = AttributedString.Index(r.upperBound, within: attributed),
+                      attributed[lo..<hi].runs.allSatisfy({ $0.link == nil }) else { continue }
+                attributed[lo..<hi].link = url
+            }
+        }
+        for run in attributed.runs where run.link != nil {
+            attributed[run.range].foregroundColor = Color.syLink
+            attributed[run.range].underlineStyle = .single
+        }
+        return attributed
+    }
+
     private func rich(_ t: String) -> some View {
-        let attributed = (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t)
-        return Text(attributed)
+        return Text(Self.linked(t))
             .font(.syBody)
             .lineSpacing(3)
             .foregroundStyle(Color.syText.opacity(0.9))

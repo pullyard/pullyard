@@ -576,7 +576,7 @@ struct JiraClient: Sendable {
             assignee: assignee?["displayName"] as? String,
             assigneeAvatar: (assignee?["avatarUrls"] as? [String: Any])?["48x48"] as? String,
             reporter: (f["reporter"] as? [String: Any])?["displayName"] as? String,
-            description: rendered.map(plainText) ?? (f["description"] as? String ?? ""),
+            description: rendered.map { plainText($0, base: base) } ?? (f["description"] as? String ?? ""),
             url: base.absoluteString + "/browse/" + key,
             updated: updated,
             parentKey: (f["parent"] as? [String: Any])?["key"] as? String,
@@ -627,8 +627,8 @@ struct JiraClient: Sendable {
         return f
     }()
 
-    nonisolated static func plainText(_ html: String) -> String {
-        var s = collapseWhitespace(html)
+    nonisolated static func plainText(_ html: String, base: URL? = nil) -> String {
+        var s = markdownLinks(collapseWhitespace(html), base: base)
         let rules: [(String, String)] = [
             ("(?i)<br\\s*/?>", "\n"),
             ("(?i)</(p|div|h[1-6]|tr|table|blockquote|pre|ul|ol)>", "\n"),
@@ -659,6 +659,32 @@ struct JiraClient: Sendable {
             out.append(line)
         }
         return out.joined(separator: "\n").replacingOccurrences(of: "\u{1}", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated private static let anchor = try! NSRegularExpression(pattern: #"(?is)<a\s[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#)
+
+    /// Turns `<a href>` into a Markdown link, so the description keeps links clickable and an agent sees where they point.
+    nonisolated static func markdownLinks(_ html: String, base: URL?) -> String {
+        let ns = html as NSString
+        var out = ""
+        var last = 0
+        for m in anchor.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            last = m.range.location + m.range.length
+            var href = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: "&amp;", with: "&")
+            if href.hasPrefix("/"), let base { href = base.absoluteString + href }
+            guard href.lowercased().hasPrefix("http") || href.lowercased().hasPrefix("mailto:") else {
+                out += ns.substring(with: m.range(at: 2))
+                continue
+            }
+            href = href.replacingOccurrences(of: " ", with: "%20").replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
+            var text = ns.substring(with: m.range(at: 2)).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { text = href }
+            text = text.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+            out += "[\(text)](\(href))"
+        }
+        out += ns.substring(from: last)
+        return out
     }
 
     nonisolated private static let preBlock = try! NSRegularExpression(pattern: "(?is)<pre[^>]*>.*?</pre>")
@@ -780,5 +806,31 @@ extension JiraClient {
     nonisolated static func parseDate(_ s: String) -> Date? {
         let fixed = s.replacingOccurrences(of: #"([+-]\d\d)(\d\d)$"#, with: "$1:$2", options: .regularExpression)
         return isoFormatter.date(from: fixed) ?? ISO8601DateFormatter().date(from: fixed)
+    }
+}
+
+extension JiraIssue {
+    /// Every link in the description, Markdown links first, then bare URLs, without repeats.
+    var links: [(title: String, url: URL)] {
+        var out: [(title: String, url: URL)] = []
+        var seen = Set<String>()
+        func add(_ title: String, _ raw: String) {
+            guard let url = URL(string: raw), url.scheme != nil, seen.insert(url.absoluteString).inserted else { return }
+            out.append((title, url))
+        }
+        let ns = description as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        let md = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\(([^)\s]+)\)"#)
+        var covered: [NSRange] = []
+        for m in md.matches(in: description, range: full) {
+            add(ns.substring(with: m.range(at: 1)), ns.substring(with: m.range(at: 2)))
+            covered.append(m.range)
+        }
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            for m in detector.matches(in: description, range: full) where !covered.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+                if let url = m.url { add(url.absoluteString, url.absoluteString) }
+            }
+        }
+        return out
     }
 }
