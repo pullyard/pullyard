@@ -599,7 +599,7 @@ struct JiraImplementForm: View {
         }
         let description = issue.description.trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { parts.append("Description:\n\(description)") }
-        let links = issue.links
+        let links = issue.descriptionLinks
         if !links.isEmpty {
             var block = "Links in the ticket (open them, they are part of the spec):\n" + links.map { link in
                 let title = link.title == link.url.absoluteString ? "" : "\(link.title): "

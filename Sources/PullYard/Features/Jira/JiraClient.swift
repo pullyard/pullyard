@@ -811,7 +811,7 @@ extension JiraClient {
 
 extension JiraIssue {
     /// Every link in the description, Markdown links first, then bare URLs, without repeats.
-    var links: [(title: String, url: URL)] {
+    var descriptionLinks: [(title: String, url: URL)] {
         var out: [(title: String, url: URL)] = []
         var seen = Set<String>()
         func add(_ title: String, _ raw: String) {
