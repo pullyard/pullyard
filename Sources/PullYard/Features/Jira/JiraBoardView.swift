@@ -1293,6 +1293,7 @@ struct JiraIssueOverlay: View {
         let target = details[key]
             ?? children[shown.key]?.first { $0.key == key }
             ?? parents[shown.key].flatMap { $0.key == key ? $0 : nil }
+            ?? details[shown.key]?.links?.first { $0.issue.key == key }?.issue
             ?? JiraBoardModel.shared.snap.issues.first { $0.key == key && $0.connectionID == connection }
             ?? JiraIssue(key: key, summary: shown.parentKey == key ? shown.parentSummary ?? "" : "", status: "", statusCategory: "",
                          type: shown.parentKey == key ? shown.parentType : nil, priority: nil, assignee: nil, assigneeAvatar: nil,

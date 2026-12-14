@@ -24,11 +24,18 @@ struct JiraIssue: Identifiable, Equatable, Codable {
     var reporterAvatar: String? = nil
     var parentType: String? = nil
     var subtasks: [JiraIssue]? = nil
+    var links: [JiraIssueLink]? = nil
 
     var siteBase: String {
         guard let r = url.range(of: "/browse/") else { return url }
         return String(url[..<r.lowerBound])
     }
+}
+
+struct JiraIssueLink: Identifiable, Equatable, Codable {
+    var id: String { relation + "|" + issue.key }
+    let relation: String
+    var issue: JiraIssue
 }
 
 struct JiraAttachment: Identifiable, Equatable, Hashable, Sendable, Codable {
@@ -477,7 +484,7 @@ struct JiraClient: Sendable {
     }
 
     func issueWithParent(_ key: String) async throws -> (issue: JiraIssue, parent: JiraIssue?) {
-        let fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,attachment,subtasks"
+        let fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,attachment,subtasks,issuelinks"
         let o = try json(try await request("/rest/api/2/issue/\(key)?fields=\(fields)&expand=renderedFields"))
         let parent = ((o["fields"] as? [String: Any])?["parent"] as? [String: Any]).map { Self.parseIssue($0, base: base) }
         return (Self.parseIssue(o, base: base), parent)
@@ -580,8 +587,22 @@ struct JiraClient: Sendable {
             created: (f["created"] as? String).flatMap(parseDate),
             reporterAvatar: ((f["reporter"] as? [String: Any])?["avatarUrls"] as? [String: Any])?["48x48"] as? String,
             parentType: (((f["parent"] as? [String: Any])?["fields"] as? [String: Any])?["issuetype"] as? [String: Any])?["name"] as? String,
-            subtasks: (f["subtasks"] as? [[String: Any]]).map { $0.map { parseIssue($0, base: base) } }
+            subtasks: (f["subtasks"] as? [[String: Any]]).map { $0.map { parseIssue($0, base: base) } },
+            links: (f["issuelinks"] as? [[String: Any]]).map { $0.compactMap { parseLink($0, base: base) } }
         )
+    }
+
+    nonisolated static func parseLink(_ l: [String: Any], base: URL) -> JiraIssueLink? {
+        let type = l["type"] as? [String: Any] ?? [:]
+        if let outward = l["outwardIssue"] as? [String: Any] {
+            return JiraIssueLink(relation: type["outward"] as? String ?? type["name"] as? String ?? "relates to",
+                                 issue: parseIssue(outward, base: base))
+        }
+        if let inward = l["inwardIssue"] as? [String: Any] {
+            return JiraIssueLink(relation: type["inward"] as? String ?? type["name"] as? String ?? "relates to",
+                                 issue: parseIssue(inward, base: base))
+        }
+        return nil
     }
 
     nonisolated static func parseAttachment(_ a: [String: Any]) -> JiraAttachment? {

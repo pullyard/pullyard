@@ -35,4 +35,20 @@ final class JiraFamilyTests: XCTestCase {
         XCTAssertEqual(progress["A-1"], JiraChildProgress(done: 2, total: 3))
         XCTAssertNil(progress["A-2"])
     }
+
+    func testParsesIssueLinksInBothDirections() {
+        var o = raw("A-100", "new")
+        var fields = o["fields"] as! [String: Any]
+        let type: [String: Any] = ["name": "Blocks", "inward": "is blocked by", "outward": "blocks"]
+        fields["issuelinks"] = [
+            ["type": type, "outwardIssue": raw("A-101", "done")],
+            ["type": type, "inwardIssue": raw("A-102", "new")],
+            ["type": type]
+        ]
+        o["fields"] = fields
+        let links = JiraClient.parseIssue(o, base: base).links
+        XCTAssertEqual(links?.map(\.relation), ["blocks", "is blocked by"])
+        XCTAssertEqual(links?.map(\.issue.key), ["A-101", "A-102"])
+        XCTAssertEqual(links?.first?.issue.url, "https://x.atlassian.net/browse/A-101")
+    }
 }

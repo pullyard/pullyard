@@ -734,6 +734,11 @@ struct JiraIssueCard: View {
             if let children, !children.isEmpty {
                 JiraChildrenSection(children: children) { onOpenRelated?($0.key) }
             }
+            if let links = issue.links, !links.isEmpty {
+                JiraLinksSection(links: links) { linked in
+                    if let onOpenRelated { onOpenRelated(linked.key) } else { openInBrowser(linked.url) }
+                }
+            }
             if !issue.attachments.isEmpty {
                 JiraAttachmentsSection(attachments: issue.attachments, connectionID: issue.connectionID)
             }

@@ -80,6 +80,45 @@ struct JiraChildrenSection: View {
     }
 }
 
+struct JiraLinksSection: View {
+    let links: [JiraIssueLink]
+    let onOpen: (JiraIssue) -> Void
+
+    private var groups: [(relation: String, issues: [JiraIssue])] {
+        var order: [String] = []
+        var byRelation: [String: [JiraIssue]] = [:]
+        for link in links {
+            if byRelation[link.relation] == nil { order.append(link.relation) }
+            byRelation[link.relation, default: []].append(link.issue)
+        }
+        return order.map { ($0, byRelation[$0] ?? []) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Linked work items").font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
+                Text("\(links.count)").font(.syCaption).foregroundStyle(Color.syMuted)
+            }
+            ForEach(groups, id: \.relation) { group in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(group.relation.prefix(1).uppercased() + group.relation.dropFirst())
+                        .font(.syCaption.weight(.medium)).foregroundStyle(Color.syMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 2)
+                    ForEach(group.issues) { linked in
+                        JiraChildRow(issue: linked) { onOpen(linked) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.sySunken))
+    }
+}
+
 private struct JiraChildRow: View {
     let issue: JiraIssue
     let onOpen: () -> Void
