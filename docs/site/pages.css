@@ -1,0 +1,21 @@
+:root{
+  --bg:#0b0c0f;--bg2:#0f1115;--panel:#121419;--panel2:#171a20;--surface:#121419;--raised:#171a20;
+  --line:rgba(232,234,240,.08);--line2:rgba(232,234,240,.14);
+  --text:#eceef2;--muted:#a3a8b4;--dim:#7d8394;
+  color-scheme:dark;
+}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",Inter,Roboto,sans-serif}
+h1,h2,h3{text-wrap:balance;font-weight:600!important}
+p,li{text-wrap:pretty}
+nav{background:rgba(11,12,15,.8)!important;backdrop-filter:saturate(1.4) blur(16px);-webkit-backdrop-filter:saturate(1.4) blur(16px)}
+.brand img{border-radius:7px}
+.btn-primary{background:var(--text)!important;color:#0b0c0f!important}
+.btn-primary:hover{background:#fff!important}
+.btn-ghost{background:transparent!important;box-shadow:inset 0 0 0 1px var(--line2);color:var(--text)}
+.btn-ghost:hover{box-shadow:inset 0 0 0 1px rgba(232,234,240,.24)}
+.btn{border-radius:10px}
+.card,.faq details{background:var(--panel)!important;box-shadow:inset 0 0 0 1px var(--line)}
+.more a.card:hover{background:var(--panel2)!important}
+.card li,tbody td,.steps li,.faq p{color:#c9ccd4}
+thead th{text-transform:none!important;letter-spacing:0!important;font-size:13px}
+.card li::before{background:var(--line2)}
