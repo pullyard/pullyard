@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "4"
     PY_GITHUB_CLIENT_ID: ""
     DEVELOPMENT_TEAM: T5S7X9CM2J
     GENERATE_INFOPLIST_FILE: YES
@@ -40,6 +40,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pullyard.mobile
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         CODE_SIGN_ENTITLEMENTS: Support/PullYardMobile.entitlements
         INFOPLIST_FILE: Support/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: PullYard
@@ -51,6 +54,14 @@ targets:
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: PullYard turns your dictation into text for the agent. Speech is recognized on this iPhone when possible.
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Release:
+          DEVELOPMENT_TEAM: N37MBH85DV
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Pullyard by Vache"
+          "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+          "PROVISIONING_PROFILE_SPECIFIER[sdk=iphonesimulator*]": ""
   PullYardWidget:
     type: app-extension
     platform: iOS
@@ -62,11 +73,20 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pullyard.mobile.widget
+        TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: Support/PullYardWidget.entitlements
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: PullYard
         INFOPLIST_FILE: Support/Widget-Info.plist
         SKIP_INSTALL: YES
+      configs:
+        Release:
+          DEVELOPMENT_TEAM: N37MBH85DV
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Pullyard by Vache Widget"
+          "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+          "PROVISIONING_PROFILE_SPECIFIER[sdk=iphonesimulator*]": ""
   PullYardShare:
     type: app-extension
     platform: iOS
@@ -78,11 +98,20 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pullyard.mobile.share
+        TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: Support/PullYardShare.entitlements
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: PullYard
         INFOPLIST_FILE: Support/Share-Info.plist
         SKIP_INSTALL: YES
+      configs:
+        Release:
+          DEVELOPMENT_TEAM: N37MBH85DV
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Pullyard by Vache Share"
+          "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+          "PROVISIONING_PROFILE_SPECIFIER[sdk=iphonesimulator*]": ""
   PullYardMobileTests:
     type: bundle.unit-test
     platform: iOS
