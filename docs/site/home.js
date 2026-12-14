@@ -50,7 +50,11 @@
     $$("[data-os-panel]").forEach(function (p) { p.hidden = p.getAttribute("data-os-panel") !== name; });
   }
   tabs.forEach(function (t, i) {
-    t.addEventListener("click", function () { selectTab(t.getAttribute("data-os-tab")); });
+    t.addEventListener("click", function () {
+      var name = t.getAttribute("data-os-tab");
+      if (document.startViewTransition && !reduce) document.startViewTransition(function () { selectTab(name); });
+      else selectTab(name);
+    });
     t.addEventListener("keydown", function (e) {
       var dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (!dir) return;
@@ -468,13 +472,15 @@
 
   var rigKeys = [[5, -5, 1.04], [4, 4, 1.08], [3, -5, 1.07], [5, 4, 1.07], [2, 0, 1.1]];
   var layerKeys = {
-    list: [[0, 0, 90, 1], [0, 0, 24, 1], [0, 0, 10, 0.55], [0, 0, 10, 0.55], [0, 0, 40, 1]],
+    list: [[0, 0, 90, 1], [0, 0, 24, 1], [0, 0, 10, 0.55], [0, 0, 10, 0.55], [0, 0, -40, 0.1]],
+    graph: [[0, 20, 0, 0], [0, 20, 0, 0], [0, 20, 0, 0], [0, 20, 0, 0], [0, 0, 70, 1]],
     pr: [[0, 0, 30, 0.35], [0, 0, 60, 1], [0, 0, 60, 1], [0, 0, 80, 1], [0, 0, 120, 1]],
+    peek: [[0, 0, 40, 1], [0, 20, 0, 0], [0, 20, 0, 0], [0, 20, 0, 0], [0, 20, 0, 0]],
     diff: [[0, 30, 0, 0], [0, 0, 70, 1], [0, 0, 50, 1], [0, 20, 0, 0], [0, 20, 0, 0]],
     comment: [[0, 0, 0, 0], [0, 0, 170, 1], [-10, -6, 130, 1], [0, 0, 0, 0], [0, 0, 0, 0]],
     agent: [[140, 0, 0, 0], [140, 0, 0, 0], [0, 0, 200, 1], [140, 0, 60, 0], [140, 0, 0, 0]],
-    checks: [[0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0], [0, 0, 100, 1], [0, 0, 30, 0.45]],
-    merge: [[0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0], [0, 0, 210, 1]],
+    checks: [[0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0], [0, 0, 100, 1], [0, 0, -40, 0]],
+    merge: [[0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0], [0, 30, 0, 0]],
     badge: [[0, 0, 170, 1], [0, 0, 70, 0.75], [0, 0, 70, 0.75], [0, 0, 70, 0.75], [0, 0, 170, 1]]
   };
   var pills = {
@@ -490,8 +496,19 @@
     return a.map(function (v, n) { return v + (b[n] - v) * k; });
   }
 
+  var CHW = [0.65, 0.75, 1, 0.9, 1], CHT = CHW.reduce(function (s, x) { return s + x; }, 0);
+  function fOfP(p) {
+    var acc = 0;
+    for (var i = 0; i < 5; i++) { var w = CHW[i] / CHT; if (p <= acc + w || i === 4) return i + clamp((p - acc) / w, 0, 1); acc += w; }
+    return 5;
+  }
+  function pOfF(f) {
+    var i = Math.min(4, Math.floor(f)), acc = 0;
+    for (var k = 0; k < i; k++) acc += CHW[k] / CHT;
+    return acc + (f - i) * CHW[i] / CHT;
+  }
   function tourUpdate(p) {
-    var f = p * 5;
+    var f = fOfP(p);
     var c = Math.min(4, Math.floor(f));
     var u = clamp((f - c) / 0.72, 0, 1);
     tourState.p = p; tourState.f = f; tourState.c = c; tourState.u = u;
@@ -521,8 +538,9 @@
       if (name === "comment" && c > 2) v[3] = 0;
       if (name === "comment" && c === 1) { var pop = sm(seg(u, 0.3, 0.5)); v[3] *= pop; extra = " scale(" + (0.6 + 0.4 * pop).toFixed(3) + ")"; }
       if (name === "agent" && c === 2) { var ent = sm(seg(u, 0, 0.18)); v[0] = 140 * (1 - ent); v[3] *= ent; }
+      if (name === "peek" && c === 0) { var pin = sm(seg(u, 0.55, 0.85)); v[3] *= pin; v[1] = 16 * (1 - pin); }
       if (name === "merge" && c === 4) { var mi = sm(seg(u, 0, 0.25)); v[3] *= mi; v[1] = 30 * (1 - mi); }
-      var focus = { list: [1, .45, .4, .4, .7], pr: [.6, 1, 1, 1, 1], badge: [1, .55, .55, .55, 1] }[name];
+      var focus = { list: [1, .45, .4, .4, .1], pr: [.6, 1, 1, 1, .25], badge: [1, .55, .55, .55, 1], diff: [1, 1, 1, 1, 0], comment: [1, 1, 1, 1, 0] }[name];
       if (focus) { var fk = blend(focus.map(function (x) { return [x]; }), f)[0]; v[3] *= fk; }
       el.style.transform = "translate3d(" + v[0].toFixed(1) + "px," + v[1].toFixed(1) + "px," + v[2].toFixed(1) + "px)" + extra;
       el.style.opacity = v[3].toFixed(3);
@@ -531,16 +549,16 @@
     var arrived = 0;
     rows.forEach(function (row, i) {
       var k = c === 0 ? sm(seg(u, 0.08 + i * 0.2, 0.36 + i * 0.2)) : 1;
-      var out = c === 4 ? sm(seg(u, 0.7, 0.95)) : 0;
+      var out = 0;
       var gone = i === 0 ? out : 0;
-      var shift = i > 0 ? -58 * sm(seg(u, 0.82, 1)) * (c === 4 ? 1 : 0) : 0;
+      var shift = 0;
       if (k > 0.5) arrived++;
       row.style.transform = "translate3d(" + (-60 * gone).toFixed(1) + "px," + (-26 * (1 - k) + shift).toFixed(1) + "px," + (140 * (1 - k)).toFixed(1) + "px)";
       row.style.opacity = (k * (1 - gone)).toFixed(3);
       row.classList.toggle("is-active", i === 0 && c >= 1 && c < 4);
     });
     tourState.arrived = arrived;
-    var count = c === 0 ? arrived : c === 4 && u > 0.7 ? 2 : 3;
+    var count = c === 0 ? arrived : 3;
     tourState.count = count;
     if (count !== lastCount) {
       sCount.textContent = count; sBadge.textContent = count;
@@ -575,6 +593,32 @@
     dn.style.transform = "translate3d(" + (345 + (470 - 345) * dp2).toFixed(1) + "px," + (134 + (58 - 134) * dp2 - Math.sin(Math.PI * dp2) * 40).toFixed(1) + "px," + (140 - 70 * dp2).toFixed(1) + "px)";
     dn.style.opacity = (dt2 > 0 && dt2 < 1 ? 1 : 0);
     $("[data-rvw]").classList.toggle("is-on", (c === 2 && u > 0.97) || c > 2);
+    var gl = L.graph;
+    if (gl) {
+      var g4 = c === 4 ? u : (c > 4 ? 1 : 0);
+      $$("[data-lane]", gl).forEach(function (lane, i) {
+        var y = +lane.getAttribute("data-y");
+        $$(".ck", lane).forEach(function (dot, k) { dot.classList.toggle("on", g4 > 0.12 + i * 0.05 + k * 0.025); });
+        var m = sm(seg(g4, 0.52 + i * 0.1, 0.64 + i * 0.1));
+        lane.style.transform = "scaleY(" + (1 - m).toFixed(4) + ")";
+        lane.style.opacity = (1 - 0.6 * m).toFixed(3);
+        var chipEl = $('[data-lchip="' + i + '"]', gl);
+        chipEl.style.transform = "translateY(" + ((250 - y) * m).toFixed(1) + "px)";
+        chipEl.style.opacity = (1 - m).toFixed(3);
+        $("em", chipEl).textContent = m > 0.9 ? "merged" : g4 > 0.12 + i * 0.05 + 0.08 ? "green" : "open";
+        chipEl.classList.toggle("ok", g4 > 0.12 + i * 0.05 + 0.08);
+        var mc = $('[data-mc="' + i + '"]', gl);
+        mc.style.transform = "scale(" + (m > 0.92 ? 1 : 0) + ")";
+      });
+      $("[data-gm-glow]", gl).style.strokeDashoffset = (1 - sm(seg(g4, 0.52, 0.86))).toFixed(3);
+      var gb = $("[data-gbtn]", gl);
+      gb.classList.toggle("in", g4 > 0.26);
+      gb.classList.toggle("press", g4 > 0.44 && g4 < 0.52);
+      gb.classList.toggle("done", g4 >= 0.52);
+      var bx = $("[data-box482]", gl), fly = sm(seg(g4, 0.86, 1));
+      bx.style.opacity = g4 > 0.84 ? (1 - Math.max(0, fly - 0.85) / 0.15).toFixed(3) : 0;
+      bx.style.transform = "translate(" + (fly * 150).toFixed(1) + "px," + (fly * 190 - Math.sin(Math.PI * fly) * 60).toFixed(1) + "px) scale(" + (1 - fly * 0.35).toFixed(3) + ")";
+    }
     var ship = $("[data-tour-ship]");
     var sk = c === 4 ? clamp((u - 0.5) / 0.5, 0, 1) + clamp((f - 4.72) / 0.28, 0, 1) * 0.0 : 0;
     ship.style.setProperty("--sx", (sk * 100).toFixed(2));
@@ -587,15 +631,19 @@
       tourState.ck[i] = k;
       if (k < 1) allDone = false;
     });
-    L.merge.classList.toggle("is-press", c === 4 && u > 0.4 && u < 0.5);
-    L.merge.classList.toggle("is-merged", c === 4 && u >= 0.5);
+    L.merge.classList.remove("is-press", "is-merged");
+    L.merge.classList.toggle("is-hover", c === 4 && u > 0.45);
 
     var state, caption;
     if (c === 0) { state = "requested"; caption = arrived ? arrived + (arrived === 1 ? " review request" : " review requests") + " arrived in your inbox" : "Your inbox, across every account and host"; }
     else if (c === 1) { state = u > 0.55 ? "changes" : "requested"; caption = u > 0.55 ? "dana requested changes on #482" : "You open #482 and read the diff"; }
     else if (c === 2) { state = u > 0.84 ? "pushed" : "fixing"; caption = u > 0.84 ? "The fix is pushed and dana is asked to look again" : "Claude Code works through the comment on the PR branch"; }
     else if (c === 3) { state = allDone ? "ready" : "running"; caption = allDone ? "All checks passed. #482 is ready to merge" : "CI runs on the new commit"; }
-    else { state = u >= 0.5 ? "merged" : "ready"; caption = u >= 0.5 ? "#482 is merged and leaves your inbox" : "One click to merge"; }
+    else {
+      state = u >= 0.56 ? "merged" : "ready";
+      caption = u < 0.26 ? "Every check is green" : u < 0.5 ? "One click merges the whole stack" : u < 0.86 ? "They land in order: #480, #481, #482" : "Merged. #482 is on its way to the end of the page";
+    }
+    tourState.state = state;
     if (state !== lastPill) {
       pill.textContent = pills[state][0];
       pill.style.setProperty("--pc", pills[state][1]);
@@ -625,7 +673,7 @@
   idx.forEach(function (li, i) {
     li.addEventListener("click", function () {
       var range = tour.offsetHeight - vh;
-      window.scrollTo({ top: tour.offsetTop + range * ((i + 0.55) / chapters.length), behavior: reduce ? "auto" : "smooth" });
+      window.scrollTo({ top: tour.offsetTop + range * pOfF(i + 0.55), behavior: reduce ? "auto" : "smooth" });
     });
   });
   var queued = false;
@@ -758,6 +806,9 @@
         status: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open",
         comments: (pr.comments || 0) + (pr.review_comments || 0), commits: pr.commits, checks: d.checks.total_count || 0, files: pr.changed_files, diffHTML: html
       };
+      window.__userPR = { num: pr.number, repo: ref.repo };
+      var ub = document.querySelector("[data-fbox-user]");
+      if (ub) { ub.querySelector("b").textContent = "#" + pr.number; ub.querySelector("em").textContent = "yours"; ub.title = ref.owner + "/" + ref.repo; }
       var row = addPR(np, true);
       openWin("app");
       selectPR(row);
@@ -815,7 +866,7 @@
   function goTo(sel) { var el = $(sel); if (el) el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" }); }
   function goChapter(i) {
     var range = tour.offsetHeight - vh;
-    window.scrollTo({ top: tour.offsetTop + range * ((i + 0.55) / 5), behavior: reduce ? "auto" : "smooth" });
+    window.scrollTo({ top: tour.offsetTop + range * pOfF(i + 0.55), behavior: reduce ? "auto" : "smooth" });
   }
   function copyText(t) { if (navigator.clipboard) navigator.clipboard.writeText(t); }
   var cmds = [
@@ -962,6 +1013,7 @@
     for (var i3 = 0; i3 < 16; i3++) boxes.push({ lane: 2 + Math.floor(Math.random() * (LANES - 4)), z: rnd(2, ZF), s: rnd(0.5, 1), c: boxColors[i3 % boxColors.length], n: 470 + Math.floor(Math.random() * 60) });
     var ripples = [], sparks = [], streaks = [], rippleT = 0, streakT = 2, sparkAcc = 0;
     var flights = [], rings = [], prevArrived = 0, prevCount = -1, vScroll = 0, lastSY = window.scrollY, camH = 0.17, camX = 0, camF = 1;
+    var waves = [], lastChap = -1, packets = [], packetAcc = 0;
     var fgBoxes = [
       { x: -0.75, z: 1.12, n: 479, c: [91, 184, 236], av: [125, 211, 252], ph: 0.4, s: 1 },
       { x: 0.35, z: 1.08, n: 476, c: [232, 180, 76], av: [208, 139, 198], ph: 1.9, s: 0.8 },
@@ -969,7 +1021,8 @@
       { x: -1.45, z: 1.1, n: 491, c: [93, 190, 138], av: [200, 176, 138], ph: 4.4, s: 0.9 }
     ];
     var stageRect = null;
-    function measureStage() { var s = $("[data-stage]"); if (s) { var r = s.getBoundingClientRect(); stageRect = { l: r.left, t: r.top, w: r.width, h: r.height }; } }
+    var capRect = null;
+    function measureStage() { var s = $("[data-stage]"); if (s) { var r = s.getBoundingClientRect(); stageRect = { l: r.left, t: r.top, w: r.width, h: r.height }; } var cp = $("[data-cap]"); if (cp) { var q = cp.getBoundingClientRect(); capRect = { l: q.left + q.width / 2 - 260, r: q.left + q.width / 2 + 260, t: q.top, b: q.bottom }; } }
     window.addEventListener("resize", measureStage);
     var mx = 0, my = 0, smx = 0, smy = 0, last = performance.now(), visible = false, flow = 0;
     function resize() {
@@ -1074,9 +1127,42 @@
         var a = fade(tz) * 0.08 * (1 - merge * 0.6);
         if (a < 0.004) continue;
         var l = proj(laneX(0, tz) - 0.3, tz), r = proj(laneX(LANES - 1, tz) + 0.3, tz);
-        ctx.strokeStyle = "rgba(232,234,240," + a.toFixed(3) + ")";
+        var pz = 3 + ((t * 9) % 40);
+        var pulse = reduce ? 0 : Math.exp(-Math.pow(tz - pz, 2) / 3) * fade(tz);
+        ctx.strokeStyle = pulse > 0.02 ? rgba(mix([232, 234, 240], acc, Math.min(1, pulse * 1.5)), a + pulse * 0.22) : "rgba(232,234,240," + a.toFixed(3) + ")";
         ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(l[0], l[1]); ctx.lineTo(r[0], r[1]); ctx.stroke();
+      }
+      if (c !== lastChap) { if (lastChap >= 0 && !reduce) waves.push({ t: 0, col: accents[c] }); lastChap = c; }
+      for (var wv = waves.length - 1; wv >= 0; wv--) {
+        var WV = waves[wv];
+        WV.t += dt / 1.5;
+        if (WV.t >= 1) { waves.splice(wv, 1); continue; }
+        var wr = 0.5 + WV.t * 26, wz0 = 3.2, wx0 = laneX(HERO, wz0);
+        ctx.strokeStyle = rgba(WV.col, (1 - WV.t) * 0.55);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        var started = false;
+        for (var wa = 0; wa <= 64; wa++) {
+          var ang = wa / 64 * 6.2832, wz = wz0 + Math.sin(ang) * wr, wx = wx0 + Math.cos(ang) * wr;
+          if (wz < ZN + 0.05 || wz > ZF) { started = false; continue; }
+          var wp = proj(wx, wz);
+          if (!started) { ctx.moveTo(wp[0], wp[1]); started = true; } else ctx.lineTo(wp[0], wp[1]);
+        }
+        ctx.stroke();
+      }
+      packetAcc += dt * (5 + w[2] * 14 + boost * 6) * still;
+      while (packetAcc >= 1) { packetAcc -= 1; packets.push({ lane: Math.floor(Math.random() * LANES), z: rnd(ZN + 0.4, 3), v: rnd(9, 16) }); }
+      for (var pk = packets.length - 1; pk >= 0; pk--) {
+        var PK = packets[pk];
+        PK.z += PK.v * dt * (1 + boost * 0.5);
+        if (PK.z > ZF - 4) { packets.splice(pk, 1); continue; }
+        var pa = proj(laneX(PK.lane, PK.z), PK.z), pb = proj(laneX(PK.lane, PK.z + 1.4), PK.z + 1.4);
+        var pcol = agentLanes[PK.lane] && w[2] > 0.3 ? accents[2] : acc;
+        var pg2 = ctx.createLinearGradient(pa[0], pa[1], pb[0], pb[1]);
+        pg2.addColorStop(0, rgba(pcol, 0)); pg2.addColorStop(1, rgba(pcol, 0.75 * fade(PK.z)));
+        ctx.strokeStyle = pg2; ctx.lineWidth = Math.max(1, 2.2 / PK.z * 1.6);
+        ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
       }
       var scanZ = ZF - ((t * 7) % (ZF - ZN));
       var checkZ = 7;
@@ -1089,14 +1175,15 @@
           var z = ZN + Math.pow(s / SEG, 1.6) * (ZF - ZN);
           var p = proj(laneX(i, z), z);
           if (prev) {
-            var a2 = fade(z) * (0.15 + agentLane * 0.5 + (isMain ? merge * 0.6 : 0));
+            var nearK = clamp(1 - (z - 4) / 8, 0, 1);
+            var a2 = fade(z) * (0.15 + agentLane * 0.5 + (isMain ? merge * 0.6 * nearK : 0)) * (isMain ? 1 : 1 - merge * 0.5 * (1 - nearK));
             var col = [200, 205, 215];
             if (agentLane > 0) col = mix(col, accents[2], agentLane);
             if (w[1] > 0) { var band = Math.max(0, 1 - Math.abs(z - scanZ) / 1.6) * w[1]; if (band > 0) { col = mix(col, accents[1], band); a2 += band * 0.55; } }
             if (w[3] > 0 && z > checkZ) col = mix(col, accents[3], w[3] * 0.8);
             if (merge > 0 && isMain) col = mix(col, accents[4], merge);
             ctx.strokeStyle = rgba(col, Math.min(0.9, a2));
-            ctx.lineWidth = Math.max(0.6, Math.min(2.4, 2.4 / z)) * (isMain ? 1 + merge * 1.2 : 1);
+            ctx.lineWidth = Math.max(0.6, Math.min(2.4, 2.4 / z)) * (isMain ? 1 + merge * 1.2 * nearK : 1);
             ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
           }
           prev = p;
@@ -1117,7 +1204,7 @@
         var hz = 0.8 + Math.pow(hs / 30, 1.5) * 34;
         var hp = proj(laneX(HERO, hz), hz);
         if (hPrev) {
-          ctx.strokeStyle = rgba(heroCol, fade(hz) * 0.55);
+          ctx.strokeStyle = rgba(heroCol, fade(hz) * 0.55 * (1 - merge * 0.85 * clamp((hz - 5) / 6, 0, 1)));
           ctx.lineWidth = Math.max(1, Math.min(3.2, 3.6 / hz));
           ctx.beginPath(); ctx.moveTo(hPrev[0], hPrev[1]); ctx.lineTo(hp[0], hp[1]); ctx.stroke();
         }
@@ -1203,6 +1290,7 @@
         var bw = 0.34 * F / bx.z, bh = bw * 0.42;
         bc[1] -= still * (1 + Math.sin(t * 1.6 + bx.n) ) * Math.min(2, bw * 0.03);
         if (bw < 3) continue;
+        if (W > 900 && bc[0] < W * 0.44 && bc[1] > hy + 30) continue;
         var bcol = bx.c;
         if (w[3] > 0) bcol = mix(bcol, bx.z > checkZ ? accents[3] : accents[1], w[3] * 0.7);
         if (w[4] > 0) bcol = mix(bcol, accents[4], w[4] * 0.6);
@@ -1247,6 +1335,7 @@
         var fx = B2.x * (1 - merge * 0.3) + Math.sin(t * 0.09 + B2.ph) * 0.05 * still;
         var fp = proj(fx, fz);
         if (fp[1] < H * 0.74 || fp[1] > H * 0.97 || (fp[0] < W * 0.46 && W > 900)) continue;
+        if (capRect && fp[0] + 140 > capRect.l && fp[0] - 140 < capRect.r && fp[1] > capRect.t - 60 && fp[1] - 70 < capRect.b + 40) continue;
         var fw = 0.14 * F / fz, fh = fw * 0.42;
         fp[1] -= still * (1.5 + Math.sin(t * 1.3 + B2.ph) * 1.5);
         var fcol = mix(B2.c, accents[3], w[3] * 0.6 + w[4] * 0.8);
@@ -1324,6 +1413,22 @@
         ctx.beginPath(); ctx.arc(pp[0], pp[1], rr, 0, 6.283); ctx.fill();
         o.px = pp[0]; o.py = pp[1];
       }
+      if (stageRect) {
+        var fit2 = Math.min(1, (stageRect.w - 24) / 560);
+        var rx0 = stageRect.l + stageRect.w / 2 - 285 * fit2, rw = 570 * fit2, ry0 = stageRect.t + stageRect.h * 0.46 + 200 * fit2;
+        var rg2 = ctx.createLinearGradient(0, ry0, 0, ry0 + 150);
+        rg2.addColorStop(0, rgba(acc, 0.07)); rg2.addColorStop(1, rgba(acc, 0));
+        ctx.fillStyle = rg2; ctx.fillRect(rx0, ry0, rw, 150);
+        ctx.strokeStyle = rgba([232, 234, 240], 0.05); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(rx0 + 8, ry0 + 4); ctx.lineTo(rx0 + rw - 8, ry0 + 4); ctx.stroke();
+        for (var rl = 1; rl < 5; rl++) { ctx.strokeStyle = rgba([232, 234, 240], 0.03 / rl); ctx.beginPath(); ctx.moveTo(rx0 + 20 + rl * 6, ry0 + 4 + rl * 14); ctx.lineTo(rx0 + rw * 0.33, ry0 + 4 + rl * 14); ctx.stroke(); }
+      }
+      var fog = ctx.createLinearGradient(0, hy - 50, 0, hy + 70);
+      fog.addColorStop(0, "rgba(11,12,15,0)"); fog.addColorStop(0.5, rgba(mix([30, 34, 42], acc, 0.25), 0.35)); fog.addColorStop(1, "rgba(11,12,15,0)");
+      ctx.fillStyle = fog; ctx.fillRect(0, hy - 50, W, 120);
+      var vg = ctx.createRadialGradient(W * 0.6, H * 0.5, Math.min(W, H) * 0.5, W * 0.6, H * 0.5, Math.max(W, H) * 0.9);
+      vg.addColorStop(0, "rgba(11,12,15,0)"); vg.addColorStop(1, "rgba(11,12,15,.38)");
+      ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
       if (!reduce) requestAnimationFrame(draw);
     }
     if (reduce) window.addEventListener("scroll", function () { if (visible) requestAnimationFrame(draw); }, { passive: true });
@@ -1368,7 +1473,7 @@
     var working = $("[data-aw-working]", aw), wtext = $("[data-aw-wtext]", aw), secs = $("[data-aw-secs]", aw);
     var input = $("[data-aw-input]", aw), ask = $("[data-aw-ask]", aw), allow = $("[data-aw-allow]", aw);
     var timers = [], secT = 0, t0 = 0, running = false;
-    var Q = "Also add a test for the cancel path";
+    var Q = "Also log every retry attempt";
     function at(ms, fn) { timers.push(setTimeout(fn, reduce ? 0 : ms)); }
     function show(i) { steps[i].classList.add("is-in"); }
     function setWorking(on, label) {
@@ -1539,7 +1644,11 @@
         b.classList.toggle("is-set", k >= 1);
         if (k > 0 && k < 1) { active = i; activeK = e; }
       });
-      finalSec2.classList.toggle("is-loaded", p > 0.05 + (n - 1) * 0.15 + 0.15);
+      var loaded = p > 0.05 + (n - 1) * 0.15 + 0.15;
+      finalSec2.classList.toggle("is-loaded", loaded);
+      var b482 = $("[data-fbox-482]", finalSec2);
+      window.__482merged = !!(b482 && b482.classList.contains("is-set"));
+      if (loaded && !finalSec2.__seen) { finalSec2.__seen = true; if (window.pyTrack) window.pyTrack("finale-seen", {}); }
       if (active >= 0) {
         var b = boxes[active];
         cable.style.left = (b.offsetLeft + b.offsetWidth / 2) + "px";
@@ -1555,5 +1664,84 @@
   if ("IntersectionObserver" in window) {
     var vio = new IntersectionObserver(function (es) { es.forEach(function (e) { e.target.classList.toggle("off", !e.isIntersecting); }); });
     $$(".feat").forEach(function (el) { vio.observe(el); });
+  }
+
+  var chip = $("[data-pr-chip]"), chipState = $("[data-chip-state]");
+  var chipColors = { requested: "#5bb8ec", changes: "#e8b44c", fixing: "#ee6f5f", pushed: "#5bb8ec", running: "#e8b44c", ready: "#5dbe8a", merged: "#9c8fe0", shipping: "#9c8fe0", shipped: "#5dbe8a" };
+  var chipNames = { requested: "Review requested", changes: "Changes requested", fixing: "Agent fixing", pushed: "Re-review requested", running: "Checks running", ready: "Ready to merge", merged: "Merged", shipping: "Merged · on the boat", shipped: "Landed" };
+  var lastChip = "";
+  function chipTick() {
+    if (!chip) return;
+    var vh2 = window.innerHeight;
+    var hostsR = hostsSec ? hostsSec.getBoundingClientRect() : { top: 0 };
+    var tourR = tour.getBoundingClientRect();
+    var footR = $(".foot").getBoundingClientRect();
+    var show = hostsR.top < vh2 * 0.5 && footR.top > vh2 * 0.9;
+    var inTour = tourR.top < vh2 * 0.4 && tourR.bottom > vh2 * 0.6;
+    var st = window.__482merged ? "shipped" : tourR.top > vh2 * 0.4 ? "requested" : tourR.bottom > vh2 * 0.6 ? (tourState.state || "requested") : "shipping";
+    chip.classList.toggle("is-on", show && !inTour);
+    if (st !== lastChip) {
+      lastChip = st;
+      chipState.textContent = chipNames[st];
+      chip.style.setProperty("--pc", chipColors[st]);
+      chip.classList.remove("is-bump"); void chip.offsetWidth; chip.classList.add("is-bump");
+    }
+  }
+  window.addEventListener("scroll", function () { requestAnimationFrame(chipTick); }, { passive: true });
+  chipTick();
+
+  if ("IntersectionObserver" in window) {
+    var reached = {};
+    var rio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        var name = e.target.id || e.target.classList[0] || "section";
+        if (reached[name]) return;
+        reached[name] = 1;
+        if (window.pyTrack) window.pyTrack("reach", { section: name });
+      });
+    }, { threshold: 0.25 });
+    $$("main > section, footer").forEach(function (s) { rio.observe(s); });
+  }
+  var chapReached = -1;
+  window.addEventListener("scroll", function () {
+    if (current > chapReached) { chapReached = current; if (window.pyTrack) window.pyTrack("tour-chapter", { n: current + 1 }); }
+  }, { passive: true });
+
+  var fgrid = $(".feat-grid");
+  if (fgrid && window.matchMedia("(hover:hover)").matches && !reduce) {
+    var gq = false, gx = 0, gy = 0;
+    fgrid.addEventListener("pointermove", function (e) {
+      var r = fgrid.getBoundingClientRect(); gx = e.clientX - r.left; gy = e.clientY - r.top;
+      if (!gq) { gq = true; requestAnimationFrame(function () { gq = false; fgrid.style.setProperty("--mx", gx + "px"); fgrid.style.setProperty("--my", gy + "px"); fgrid.classList.add("is-lit"); }); }
+    });
+    fgrid.addEventListener("pointerleave", function () { fgrid.classList.remove("is-lit"); });
+  }
+
+  var navLinks = $$(".nav-links a[href^='#']");
+  var navMap = {};
+  navLinks.forEach(function (a) { navMap[a.getAttribute("href").slice(1)] = a; });
+  if ("IntersectionObserver" in window) {
+    var nio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var a = navMap[e.target.id];
+        if (!a) return;
+        if (e.isIntersecting) { navLinks.forEach(function (x) { x.removeAttribute("aria-current"); }); a.setAttribute("aria-current", "true"); }
+      });
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    Object.keys(navMap).forEach(function (id) { var s = document.getElementById(id); if (s) nio.observe(s); });
+  }
+  function navProgress() {
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    nav.style.setProperty("--np", Math.max(0.06, clamp(window.scrollY / Math.max(1, max), 0, 1)).toFixed(4));
+  }
+  window.addEventListener("scroll", function () { requestAnimationFrame(navProgress); }, { passive: true });
+  navProgress();
+
+  var seams = $$(".sec-head");
+  if (reduce || !("IntersectionObserver" in window)) seams.forEach(function (s) { s.classList.add("seam-in"); });
+  else {
+    var sio2 = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("seam-in"); sio2.unobserve(e.target); } }); }, { rootMargin: "0px 0px -15% 0px" });
+    seams.forEach(function (s) { sio2.observe(s); });
   }
 })();

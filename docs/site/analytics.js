@@ -21,6 +21,8 @@
     if (window.umami && typeof window.umami.track === "function") window.umami.track(name, data);
   }
 
+  window.pyTrack = track;
+
   function platformOf(file) {
     var f = file.toLowerCase();
     if (/\.dmg$/.test(f)) return "macos";

@@ -238,6 +238,9 @@ pre code{background:none;padding:0;font-size:14px}
 @media (max-width:900px){.facts{grid-template-columns:1fr 1fr}.story{grid-template-columns:1fr}.maker{position:static}.contact{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="site/pages.css">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/sub.css">
+<script defer src="site/sub.js"></script>
 <script defer src="site/analytics.js"></script>
 </head>
 <body>
@@ -266,7 +269,7 @@ pre code{background:none;padding:0;font-size:14px}
       <div class="fact"><b>Free</b><span>MIT license, no paid tier</span></div>
       <div class="fact"><b>3</b><span>native apps, no web wrapper</span></div>
       <div class="fact"><b>0</b><span>servers between you and GitHub</span></div>
-      <div class="fact"><b>2.14.0</b><span>latest release, Nov 10, 2026</span></div>
+      <div class="fact"><b>2.15.0</b><span>latest release, Nov 20, 2026</span></div>
     </div>
   </div>
 </header>
@@ -296,9 +299,10 @@ pre code{background:none;padding:0;font-size:14px}
       <h2>How it got here</h2>
       <p class="lede">The short history. The long one is in the <a href="changelog.html">changelog</a>.</p>
       <ol class="timeline">
-        <li><time datetime="2026-10">October 2026</time><b>First release, as Shipyard</b><span>A macOS app for my own review queue, put on GitHub in case it helped someone else.</span></li>
-        <li><time datetime="2026-10-15">October 15, 2026 · 2.6.0</time><b>Shipyard becomes PullYard</b><span>Native Windows and Linux apps arrive, and the name changes with them.</span></li>
-        <li><time datetime="2026-11-10">November 10, 2026 · 2.14.0</time><b>Today</b><span>Stacked pull requests, Fix with agent and a merge-readiness view are in. What's next is on the <a href="roadmap.html">roadmap</a>.</span></li>
+        <li><time datetime="2026-10">October 2026</time><b>First release of PullYard</b><span>A macOS app for my own review queue, put on GitHub in case it helped someone else.</span></li>
+        <li><time datetime="2026-10-15">October 15, 2026 · 2.6.0</time><b>PullYard on every platform</b><span>Native Windows and Linux apps arrive next to the Mac one.</span></li>
+        <li><time datetime="2026-11-10">November 10, 2026 · 2.14.0</time><b>Full review everywhere</b><span>Stacked pull requests, Fix with agent, a merge-readiness view, and full review for GitLab and Bitbucket.</span></li>
+        <li><time datetime="2026-11-20">November 20, 2026 · 2.15.0</time><b>Today</b><span>Drafts survive a restart, a message queue for agents and a new look on Windows. What's next is on the <a href="roadmap.html">roadmap</a>.</span></li>
       </ol>
     </div>
   </section>

@@ -240,7 +240,8 @@
     }
     loadCargo(false);
 
-    function targetX(y) { return B.start + (B.berth - B.start) * clamp(y / B.maxY, 0, 1); }
+    function vprog(y) { return clamp((y - (B.from || 0)) / Math.max(1, B.maxY - (B.from || 0)), 0, 1); }
+    function targetX(y) { return B.start + (B.berth - B.start) * vprog(y); }
     function chimney() {
       var relx = B.face > 0 ? 0.613 : 0.387;
       return { x: B.x + (relx - 0.5) * B.W * B.sc, y: SEA_H - HZ - 0.733 * B.H * B.sc };
@@ -284,7 +285,7 @@
 
     var boatActor = {
       tick: function (dt, now, y) {
-        var p = clamp(y / B.maxY, 0, 1), tx = targetX(y);
+        var p = vprog(y), tx = targetX(y);
         var n = Math.ceil(dt / 0.008), h = dt / n, k = 26, c = 2 * Math.sqrt(k) * 0.95;
         for (var s = 0; s < n; s++) { B.v += (k * (tx - B.x) - c * B.v) * h; B.x += B.v * h; }
         var sv = (y - B.lastRaw) / dt;
@@ -321,6 +322,8 @@
         B.berth = r.left + BERTH * B.svgScale;
         B.start = clamp(vw * 0.07, 34, 150);
         B.maxY = Math.max(1, document.documentElement.scrollHeight - vh);
+        var vf = document.querySelector("[data-voyage-from]");
+        B.from = vf ? Math.max(0, docTop(vf) - vh * 0.4) : 0;
         if (!motion) {
           var b = yInner.getBoundingClientRect();
           boat.style.left = (B.berth - b.left - B.W / 2).toFixed(1) + "px";

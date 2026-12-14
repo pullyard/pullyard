@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PullYard: review, fix and ship pull requests</title>
-<meta name="description" content="PullYard is a free native app for pull requests on macOS, Windows and Linux. Review the diff, let an AI agent fix the feedback, then merge.">
+<title>PullYard: free native pull request app for Mac, Windows and Linux</title>
+<meta name="description" content="Free, open-source desktop app for reviewing GitHub, GitLab and Bitbucket pull requests outside the browser. Native diff viewer, merge checklist, stacked PRs, and Fix with agent via Claude Code.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0c0f">
-<meta property="og:title" content="PullYard: review, fix and ship pull requests">
-<meta property="og:description" content="A free native app for pull requests. Review the diff, let an AI agent fix the feedback, then merge. For GitHub, GitLab, Bitbucket and Gitea.">
+<meta property="og:title" content="PullYard: pull requests, out of the browser">
+<meta property="og:description" content="A free native app for reviewing pull requests on macOS, Windows and Linux. Read the diff, hand review feedback to Claude Code in one click, merge when checks pass.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PullYard">
 <meta property="og:url" content="https://pullyard.app/">
@@ -56,9 +56,9 @@
       "name": "PullYard",
       "alternateName": "Shipyard",
       "url": "https://pullyard.app/",
-      "description": "A free native app for pull requests on macOS, Windows and Linux. Review the diff, let an AI agent fix the feedback, then merge. Works with GitHub, GitLab, Bitbucket and Gitea.",
+      "description": "A free, open-source desktop app for reviewing GitHub, GitLab and Bitbucket pull requests outside the browser, native on macOS, Windows and Linux. Read the diff, hand review comments or failing CI logs to the Claude Code CLI with Fix with agent, then merge.",
       "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "macOS 14+, Windows 10, Windows 11, Linux",
+      "operatingSystem": "macOS 14+, Windows 10 1809+, Windows 11, Linux (x86_64, ARM64)",
       "softwareVersion": "2.15.0",
       "datePublished": "2026-10-13",
       "dateModified": "2026-12-14",
@@ -83,6 +83,22 @@
       "codeRepository": "https://github.com/pullyard/pullyard",
       "sameAs": [
         "https://github.com/pullyard/pullyard"
+      ],
+      "softwareRequirements": "Optional: Claude Code CLI, GitHub CLI",
+      "keywords": "pull request review app, GitHub Desktop alternative, GitHub pull request client for Linux, GitLab merge request desktop app, stacked pull requests, Claude Code",
+      "featureList": [
+        "Review inbox that refreshes every 30 seconds",
+        "Menu bar badge on macOS, tray icon on Windows",
+        "Native diff viewer with pinned file headers",
+        "Comment, approve, request changes and merge",
+        "Merge checklist with code owners and required checks",
+        "Changes since your last review",
+        "Stacked pull requests with local notes",
+        "Command palette",
+        "Fix with agent via the Claude Code CLI",
+        "Fix failing CI logs with an agent",
+        "Local MCP server with pull request context",
+        "GitHub, GitHub Enterprise, GitLab and Bitbucket Cloud review"
       ]
     },
     {
@@ -127,19 +143,79 @@
             "@type": "Answer",
             "text": "From your computer straight to api.github.com. Your token is stored in the macOS Keychain, Windows Credential Manager or the Secret Service keyring on Linux. The PullYard app has no backend and no analytics. This website counts page views with cookieless Umami."
           }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I review pull requests without opening github.com?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. PullYard is a free desktop app that puts your review requests and your own pull requests in one inbox that refreshes every 30 seconds. You read diffs in a native viewer, leave inline comments, approve, request changes and merge, without a browser tab. It runs on macOS, Windows and Linux."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is there a GitHub pull request app for Linux?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. PullYard has a native GTK 4 build for Linux on x86_64 and ARM64, shipped as a .deb package, a Flatpak and a tarball. It reviews GitHub and GitHub Enterprise pull requests, and GitLab and Bitbucket Cloud ones too. GitHub Desktop has no official Linux build."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do I fix pull request review comments with Claude Code?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Open the pull request in PullYard and click Fix with agent. The unresolved review comments go to the official Claude Code CLI, which you install yourself, on the pull request's branch. You approve tool calls, read a diff for each edit, then push and re-request review."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does PullYard commit or push code?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. PullYard covers the review side: diffs, comments, approvals, checks and merging. It does not stage, commit or push local changes, so use it next to GitHub Desktop, GitKraken, Tower or the git command line."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does PullYard support stacked pull requests?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. PullYard shows a stack of pull requests as one chain, as a list or a graph, with the status of every layer, and lets you keep notes on each layer that stay on your machine. It does not create or restack branches."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What does Claude Code see when it fixes a pull request?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "PullYard runs a small local MCP server. Through it, Claude Code can read the open pull request, its review threads, its checks and its changed files, and add notes to your stack. Nothing passes through a PullYard server, because there isn't one."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is PullYard free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. PullYard is free and open source under the MIT license, with no paid tier and no account. The app has no backend and no analytics, and talks to GitHub, GitLab or Bitbucket directly. Your token stays in the system keychain."
+          }
         }
       ]
     }
   ]
 }
 </script>
-<link rel="stylesheet" href="site/home.css">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/desk.css">
 <link rel="stylesheet" href="site/yard.css">
+<link rel="stylesheet" href="site/v2.css">
 <script>
 (function(){
   var root=document.documentElement;
   root.className=root.className.replace("no-js","")+" js";
-  if(window.matchMedia&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches)root.className+=" motion";
+  var rm=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(!rm)root.className+=" motion";
   var uad=navigator.userAgentData, ua=navigator.userAgent||"";
   var hint=((uad&&uad.platform)||"")+" "+(navigator.platform||"")+" "+ua;
   var os=/android|cros|chrome ?os/i.test(hint)?"other":/mac|iphone|ipad|ipod/i.test(hint)?"mac":/windows|win32|win64/i.test(hint)?"windows":/linux|x11|bsd/i.test(hint)?"linux":"other";
@@ -147,12 +223,12 @@
 })();
 </script>
 <script defer src="site/analytics.js"></script>
-<script defer src="site/home.js"></script>
+<script defer src="site/desk.js"></script>
 <script defer src="site/yard.js"></script>
+<script defer src="site/v2.js"></script>
 </head>
-<body>
+<body class="v2">
 <a class="skip" href="#main">Skip to content</a>
-
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.37 12.6c-.02-2.3 1.88-3.4 1.97-3.46-1.07-1.57-2.74-1.78-3.33-1.8-1.42-.14-2.77.83-3.49.83-.72 0-1.83-.81-3.01-.79-1.55.02-2.98.9-3.78 2.29-1.61 2.8-.41 6.94 1.16 9.21.77 1.11 1.68 2.36 2.88 2.31 1.16-.05 1.6-.75 3-.75s1.79.75 3.01.72c1.25-.02 2.04-1.13 2.8-2.25.88-1.29 1.24-2.54 1.26-2.6-.03-.01-2.42-.93-2.47-3.71zM14.08 5.85c.64-.78 1.07-1.85.95-2.93-.92.04-2.04.61-2.7 1.39-.59.69-1.11 1.79-.97 2.85 1.03.08 2.07-.52 2.72-1.31z"/></symbol>
   <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.6 10.4 4.6v7H3zM11.4 4.4 21 3v8.6h-9.6zM3 12.4h7.4v7.1L3 18.4zM11.4 12.4H21V21l-9.6-1.4z"/></symbol>
@@ -198,44 +274,226 @@
   <symbol id="a-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m8.5 8.5 7 7M15.5 8.5l-7 7" stroke="#0b0c0f" stroke-width="2.4" stroke-linecap="round"/></symbol>
   </g>
 </svg>
+<canvas class="field" data-field aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
 
-<header class="nav" data-nav>
-  <div class="wrap nav-in">
-    <a class="brand" href="#main" aria-label="PullYard home"><img src="icon.svg" width="28" height="28" alt=""><span>PullYard</span></a>
-    <nav aria-label="Primary">
-      <ul class="nav-links">
-        <li><a href="#product">Product</a></li>
-        <li><a href="#agent">Agent</a></li>
-        <li><a href="#inside">Features</a></li>
-        <li><a href="#install">Install</a></li>
-        <li><a href="changelog.html">Changelog</a></li>
-      </ul>
-    </nav>
-    <div class="nav-end">
-      <button type="button" class="nav-k" data-pal-open aria-label="Open command palette"><kbd data-mod>⌘</kbd><kbd>K</kbd></button>
-      <a class="nav-gh" href="https://github.com/pullyard/pullyard" data-repo aria-label="PullYard on GitHub"><svg aria-hidden="true"><use href="#i-github"/></svg><span data-stars hidden></span></a>
-      <a class="btn btn-sm btn-light" href="#install" data-download-nav>Download</a>
-    </div>
+<header class="hud" data-hud>
+  <a class="hud-brand" href="#main" aria-label="PullYard home"><img src="icon.svg" width="22" height="22" alt=""><span>PullYard</span></a>
+  <nav class="hud-nav" aria-label="Primary">
+    <ul>
+      <li><a href="#product" data-nav-to="product">Product</a></li>
+      <li><a href="#agent" data-nav-to="agent">Agent</a></li>
+      <li><a href="#try" data-nav-to="try">Try it</a></li>
+      <li><a href="#inside" data-nav-to="inside">Features</a></li>
+      <li><a href="#install" data-nav-to="install">Install</a></li>
+      <li><a href="changelog.html">Changelog</a></li>
+    </ul>
+  </nav>
+  <div class="hud-end">
+    <a class="hud-gh" href="https://github.com/pullyard/pullyard" data-repo aria-label="PullYard on GitHub"><svg aria-hidden="true"><use href="#i-github"/></svg><span data-stars hidden></span></a>
+    <a class="pill pill-sm" href="#install" data-download-nav><span class="roll"><span>Download</span><span aria-hidden="true">Download</span></span></a>
   </div>
 </header>
+<div class="hud-low" aria-hidden="true">
+  <p class="hud-idx"><span data-hud-n>00</span><i></i><span data-hud-t>Intro</span></p>
+  <p class="hud-pct"><span>Scroll</span><b data-hud-pct>000</b></p>
+</div>
+<div class="rail" aria-hidden="true"><i data-rail></i></div>
 
 <main id="main" tabindex="-1">
 
-<section class="hero" aria-labelledby="hero-title">
-  <div class="wrap hero-copy">
-    <div class="logo-draw" data-logo aria-hidden="true"></div>
-    <p class="kicker" data-rise><span class="live" aria-hidden="true"></span><a href="changelog.html" data-release-line>New in 2.15: drafts survive a restart</a><span class="k-sep" aria-hidden="true">·</span><span>Free and open source</span></p>
-    <h1 id="hero-title" data-split>Pull requests,<br>out of the browser.</h1>
-    <p class="lead" data-rise style="--d:.25s">A native app for code review on macOS, Windows and Linux. Read big diffs without lag, hand review feedback to Claude Code in one click, merge when checks pass.</p>
-    <div class="cta" data-rise style="--d:.35s">
-      <a class="btn btn-light btn-lg" href="https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg" data-download>
-        <svg aria-hidden="true" data-download-icon><use href="#i-apple"/></svg><span data-download-label>Download for macOS</span>
+<section class="s-hero" data-scene="pr" data-hud-label="Intro" aria-labelledby="hero-title">
+  <p class="h-kick mono"><a href="changelog.html" data-release-line>2.15 · drafts survive a restart</a><span>Free and open source · MIT</span></p>
+  <h1 id="hero-title" class="h1" data-h1><span class="h1-a" data-letters>Pull requests,</span><span class="h1-b">out of the browser.</span></h1>
+  <div class="h-row">
+    <p class="h-lead">A native app for code review on macOS, Windows and Linux. Read big diffs without lag, hand review feedback to Claude Code in one click, merge when checks pass.</p>
+    <ul class="h-meta mono" aria-label="Platforms">
+      <li><span>macOS</span><em>SwiftUI · 14+</em></li>
+      <li><span>Windows</span><em>WinUI 3 · 10, 11</em></li>
+      <li><span>Linux</span><em>GTK 4 · deb, Flatpak</em></li>
+    </ul>
+    <div class="h-cta">
+      <a class="pill pill-lg" href="https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg" data-download data-magnet>
+        <svg aria-hidden="true" data-download-icon><use href="#i-apple"/></svg><span class="roll"><span data-download-label>Download for macOS</span><span aria-hidden="true" data-download-label2>Download for macOS</span></span>
       </a>
-      <a class="btn btn-line btn-lg" href="https://github.com/pullyard/pullyard" data-repo><svg aria-hidden="true"><use href="#i-github"/></svg>Source on GitHub</a>
+      <a class="ul-link" href="https://github.com/pullyard/pullyard" data-repo>Source on GitHub <svg aria-hidden="true"><use href="#i-out"/></svg></a>
+      <p class="h-note mono" data-os-note>macOS 14+, Apple Silicon and Intel.</p>
     </div>
-    <p class="hero-note" data-rise style="--d:.45s"><span data-os-note>macOS 14+, Apple Silicon and Intel.</span> <a href="#install">Windows and Linux</a></p>
   </div>
+  <p class="h-scroll mono" aria-hidden="true"><i></i>Follow #482 from review request to merge</p>
+</section>
 
+<section class="s-hosts" aria-label="Supported git hosts">
+  <div class="marq" aria-hidden="true"><div class="marq-in" data-marq>
+    <span>GitHub</span><i>✦</i><span>GitHub Enterprise</span><i>✦</i><span>GitLab</span><i>✦</i><span>Bitbucket</span><i>✦</i><span>Gitea</span><i>✦</i><span>Forgejo</span><i>✦</i>
+    <span>GitHub</span><i>✦</i><span>GitHub Enterprise</span><i>✦</i><span>GitLab</span><i>✦</i><span>Bitbucket</span><i>✦</i><span>Gitea</span><i>✦</i><span>Forgejo</span><i>✦</i>
+  </div></div>
+  <p class="sr-only">One inbox for GitHub, GitHub Enterprise, GitLab, Bitbucket, Gitea and Forgejo.</p>
+</section>
+
+<section class="s-man" data-scene="off" data-hud-label="Manifesto" aria-label="What PullYard does" data-man>
+  <div class="man-in">
+    <pre class="man-code" aria-hidden="true"><span><i>1</i>  import { useEffect, useState } from 'react'</span>
+<span><i>2</i>  import { fetchResults } from '../api/search'</span>
+<span><i>3</i>  </span>
+<span><i>4</i>  export function useSearch(query: string) {</span>
+<span class="d"><i>5</i>-   const results = fetchResults(query)</span>
+<span class="a"><i>6</i>+   const q = useDebounce(query, 200)</span>
+<span class="a"><i>7</i>+   const results = fetchResults(q)</span>
+<span class="a"><i>8</i>+   useAbortOnChange(q)</span>
+<span><i>9</i>    return results</span>
+<span><i>10</i>  }</span>
+<span><i>11</i>  </span>
+<span><i>12</i>  export function useDebounce&lt;T&gt;(value: T, ms: number) {</span>
+<span><i>13</i>    const [v, setV] = useState(value)</span>
+<span class="a"><i>14</i>+   useEffect(() =&gt; {</span>
+<span class="a"><i>15</i>+     const t = setTimeout(() =&gt; setV(value), ms)</span>
+<span class="a"><i>16</i>+     return () =&gt; clearTimeout(t)</span>
+<span class="a"><i>17</i>+   }, [value, ms])</span>
+<span><i>18</i>    return v</span>
+<span><i>19</i>  }</span>
+<span><i>20</i>  </span>
+<span class="d"><i>21</i>- for (let attempt = 0; attempt &lt; 1; attempt++) {</span>
+<span class="a"><i>22</i>+ for (let attempt = 0; attempt &lt; max; attempt++) {</span>
+<span><i>23</i>    const res = await deliver(hook, payload)</span>
+<span class="a"><i>24</i>+   if (res.status &gt;= 500 &amp;&amp; attempt &lt; max) {</span>
+<span class="a"><i>25</i>+     await sleep(backoff(attempt))</span>
+<span class="a"><i>26</i>+     continue</span>
+<span class="a"><i>27</i>+   }</span>
+<span><i>28</i>    return res</span>
+<span><i>29</i>  }</span>
+<span><i>30</i>  </span>
+<span><i>31</i>  describe('webhooks', () =&gt; {</span>
+<span class="a"><i>32</i>+   it('retries 5xx with backoff', async () =&gt; {</span>
+<span class="a"><i>33</i>+     expect(attempts).toBe(3)</span>
+<span class="a"><i>34</i>+   })</span>
+<span><i>35</i>  })</span>
+<span><i>36</i>  </span>
+<span class="d"><i>37</i>- const headers = file.headers</span>
+<span class="a"><i>38</i>+ const headers = pinned(file.headers)</span>
+<span><i>39</i>  render(headers, { sticky: true })</span>
+<span><i>40</i>  import { useEffect, useState } from 'react'</span>
+<span><i>41</i>  import { fetchResults } from '../api/search'</span>
+<span><i>42</i>  </span>
+<span><i>43</i>  export function useSearch(query: string) {</span>
+<span class="d"><i>44</i>-   const results = fetchResults(query)</span>
+<span class="a"><i>45</i>+   const q = useDebounce(query, 200)</span>
+<span class="a"><i>46</i>+   const results = fetchResults(q)</span>
+<span class="a"><i>47</i>+   useAbortOnChange(q)</span>
+<span><i>48</i>    return results</span>
+<span><i>49</i>  }</span>
+<span><i>50</i>  </span>
+<span><i>51</i>  export function useDebounce&lt;T&gt;(value: T, ms: number) {</span>
+<span><i>52</i>    const [v, setV] = useState(value)</span>
+<span class="a"><i>53</i>+   useEffect(() =&gt; {</span>
+<span class="a"><i>54</i>+     const t = setTimeout(() =&gt; setV(value), ms)</span>
+<span class="a"><i>55</i>+     return () =&gt; clearTimeout(t)</span>
+<span class="a"><i>56</i>+   }, [value, ms])</span>
+<span><i>57</i>    return v</span>
+<span><i>58</i>  }</span>
+<span><i>59</i>  </span>
+<span class="d"><i>60</i>- for (let attempt = 0; attempt &lt; 1; attempt++) {</span>
+<span class="a"><i>61</i>+ for (let attempt = 0; attempt &lt; max; attempt++) {</span>
+<span><i>62</i>    const res = await deliver(hook, payload)</span>
+<span class="a"><i>63</i>+   if (res.status &gt;= 500 &amp;&amp; attempt &lt; max) {</span>
+<span class="a"><i>64</i>+     await sleep(backoff(attempt))</span>
+<span class="a"><i>65</i>+     continue</span>
+<span class="a"><i>66</i>+   }</span>
+<span><i>67</i>    return res</span>
+<span><i>68</i>  }</span>
+<span><i>69</i>  </span>
+<span><i>70</i>  describe('webhooks', () =&gt; {</span>
+<span class="a"><i>71</i>+   it('retries 5xx with backoff', async () =&gt; {</span>
+<span class="a"><i>72</i>+     expect(attempts).toBe(3)</span>
+<span class="a"><i>73</i>+   })</span>
+<span><i>74</i>  })</span>
+<span><i>75</i>  </span>
+<span class="d"><i>76</i>- const headers = file.headers</span>
+<span class="a"><i>77</i>+ const headers = pinned(file.headers)</span>
+<span><i>78</i>  render(headers, { sticky: true })</span></pre>
+    <p class="mono man-l">( what it does )</p>
+    <p class="man-t"><span class="mw ">PullYard</span> <span class="mw ">reads</span> <span class="mw ">the</span> <span class="mw sky">diff<i class="mi mi-diff" aria-hidden="true"><b>+4</b><em>−1</em></i></span> <span class="mw ">with</span> <span class="mw ">you,</span> <span class="mw ">hands</span> <span class="mw ">the</span> <span class="mw ">feedback</span> <span class="mw ">to</span> <span class="mw coral">Claude</span> <span class="mw coral">Code,<i class="mi mi-spark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19"/></svg></i></span> <span class="mw k">waits</span> <span class="mw ">until</span> <span class="mw ">every</span> <span class="mw ">check</span> <span class="mw ">is</span> <span class="mw green">green,<i class="mi mi-ok" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7 12.5 3.2 3.2L17 9"/></svg></i></span> <span class="mw ">and</span> <span class="mw k">ships<i class="mi mi-box" aria-hidden="true"><span></span><span></span><span></span></i></span> <span class="mw ">it.</span> <span class="mw ">No</span> <span class="mw ">browser</span> <span class="mw ">tab.</span></p>
+  </div>
+</section>
+
+<section id="product" class="s-flow" data-hud-label="Flow" aria-labelledby="flow-title" data-flow>
+  <div class="flow-in">
+    <h2 id="flow-title" class="sr-only">From review request to merge, without a browser tab</h2>
+    <div class="flow-copy">
+      <article class="stop" data-stop="0">
+        <p class="mono st-k"><span>01</span>Inbox</p>
+        <h3><span class="ln"><span>Every review</span></span><span class="ln"><span>request. <em>One inbox.</em></span></span></h3>
+        <p class="st-p">GitHub, GitLab, Bitbucket and Gitea in one sidebar. It refreshes every 30 seconds, and a badge in the menu bar or tray counts what waits for you.</p>
+      </article>
+      <article class="stop" data-stop="1">
+        <p class="mono st-k"><span>02</span>Diff</p>
+        <h3><span class="ln"><span>Read the diff,</span></span><span class="ln"><span><em>not the page.</em></span></span></h3>
+        <p class="st-p">A native diff viewer with pinned file headers. Come back later and see only what changed since your last review, with risky files flagged.</p>
+      </article>
+      <article class="stop" data-stop="2">
+        <p class="mono st-k coral"><span>03</span>Fix with agent</p>
+        <h3><span class="ln"><span>One click hands</span></span><span class="ln"><span>it to <em class="c">Claude Code.</em></span></span></h3>
+        <p class="st-p">The unresolved comments go to the official Claude Code CLI on the pull request's branch. You approve tool calls and read a diff for every edit.</p>
+      </article>
+      <article class="stop" data-stop="3">
+        <p class="mono st-k green"><span>04</span>Checks</p>
+        <h3><span class="ln"><span>It waits</span></span><span class="ln"><span>for <em class="g">green.</em></span></span></h3>
+        <p class="st-p">Approvals, code owners, required checks, open threads and conflicts, each with the action that clears it. A failing log goes to the agent in one click.</p>
+      </article>
+      <article class="stop" data-stop="4">
+        <p class="mono st-k"><span>05</span>Merge</p>
+        <h3><span class="ln"><span>Merge.</span></span><span class="ln"><span><em>It ships.</em></span></span></h3>
+        <p class="st-p">Merge from the same window once the checklist is clear. Stacked pull requests show as one chain, so you see which layer still needs you.</p>
+      </article>
+    </div>
+    <div class="flow-shots" aria-hidden="true">
+      <div class="fs" data-shot="0"><img alt="" src="img/app/review.webp" decoding="async"><span class="fcus sky" style="left:43.4%;top:22.6%;width:55.9%;height:12.6%"><b>New review request</b></span></div>
+      <div class="fs" data-shot="1"><img alt="" src="img/app/review.webp" decoding="async"><span class="fcus sky" style="left:13.0%;top:39.0%;width:85.0%;height:24.0%"><b>dana · 1 unresolved thread</b></span><i class="scan"></i></div>
+      <div class="fs" data-shot="2"><img alt="" src="img/app/agent.webp" decoding="async"><span class="fcus coral" style="left:33.5%;top:62.0%;width:65.5%;height:35.5%"><b>Agent · working on the branch</b></span></div>
+      <div class="fs" data-shot="3"><img alt="" src="img/app/ready.webp" decoding="async"><span class="fcus green" style="left:2.0%;top:28.000000000000004%;width:96.0%;height:15.0%"><b>Approved · checks passed</b></span></div>
+      <div class="fs" data-shot="4"><img alt="" src="img/app/merged.webp" decoding="async"><span class="fcus green" style="left:33.0%;top:27.0%;width:66.0%;height:17.0%"><b>#482 merged into main</b></span></div>
+    </div>
+    <ol class="flow-steps mono" aria-hidden="true">
+      <li data-fs="0">Inbox</li><li data-fs="1">Diff</li><li data-fs="2">Agent</li><li data-fs="3">Checks</li><li data-fs="4">Merge</li>
+    </ol>
+  </div>
+</section>
+
+<section id="agent" class="s-agent" data-scene="off" data-hud-label="Agent" aria-labelledby="agent-title" data-agent-sec>
+  <div class="az-pin" data-az-pin>
+    <div class="az-stage">
+      <p class="az-meta mono" data-az-meta><span class="az-av"></span>dana · src/search/useSearch.ts · <b>changes requested</b></p>
+      <p class="az-quote" data-az-quote aria-hidden="true"><span class="azw">Fires</span> <span class="azw">a</span> <span class="azw">request</span> <span class="azw">on</span> <span class="azw">every</span> <span class="azw">keystroke.</span> <span class="azw">Debounce</span> <span class="azw">it</span> <span class="azw">and</span> <span class="azw">cancel</span> <span class="azw">the</span> <span class="azw">old</span> <span class="azw">request.</span></p>
+      <span class="az-btn" data-az-btn aria-hidden="true">Fix with agent</span>
+      <span class="az-flood" data-az-flood aria-hidden="true"></span>
+      <div class="az-term" data-az-term aria-hidden="true">
+        <p class="az-chrome"><i></i><i></i><i></i><span>harbor-api · fix/search-debounce · Claude Code</span><em data-az-state>working</em></p>
+        <div class="az-lines"><p class="azl dim" data-azl="› Read src/search/useSearch.ts"></p><p class="azl " data-azl="  The handler fires on every keystroke."></p><p class="azl add" data-azl="+ const q = useDebounce(query, 200)"></p><p class="azl add" data-azl="+ const results = fetchResults(q)"></p><p class="azl add" data-azl="+ useAbortOnChange(q)"></p><p class="azl cmd" data-azl="$ npm test search"></p><p class="azl ok" data-azl="✓ 14 passed · 0 failed"></p><span class="az-caret" data-az-caret></span></div>
+      </div>
+      <span class="az-stamp mono" data-az-stamp aria-hidden="true">Pushed · re-review requested</span>
+      <div class="az-copy" data-az-copy>
+        <h2 id="agent-title" class="az-t"><span class="cond">Fix with</span> <span class="ser">agent.</span></h2>
+        <p>PullYard runs the official Claude Code CLI in its own chat, beside the pull request, its files and the branch the agent works on. Nothing to copy between windows.</p>
+      </div>
+      <ol class="az-steps mono" aria-hidden="true"><li>Comment</li><li>Fix with agent</li><li>Agent works</li><li>Pushed</li></ol>
+    </div>
+  </div>
+  <div class="ag-more">
+    <ul class="ag-list">
+      <li><span class="mono">01</span><b>Sessions by project and branch</b><p>History is grouped by folder and branch, with the pull request for each session. Idle sessions sleep and wake on your next message.</p></li>
+      <li><span class="mono">02</span><b>You stay in control</b><p>Approve tool calls in the chat, and read a diff for every edit before it lands.</p></li>
+      <li><span class="mono">03</span><b>Messages wait their turn</b><p>Type while the agent works. The message is queued and goes out after the current turn.</p></li>
+      <li><span class="mono">04</span><b>Model, effort and limits</b><p>Change them mid-session. Context window and plan limits sit in one overlay, the same numbers the CLI shows.</p></li>
+      <li><span class="mono">05</span><b>It sees the pull request</b><p>A local MCP server gives the agent the review threads, checks and changed files you have open.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section id="try" class="s-try" data-scene="off" data-hud-label="Try it" aria-labelledby="try-title">
+  <div class="try-head">
+    <h2 id="try-title"><span class="cond" data-letters>Your turn.</span><span class="ser">Click anything.</span></h2>
+    <p>A light version of the app on a desktop. Open GitHub, the terminal or the pizza from the dock, switch the system, or paste a public pull request link.</p>
+  </div>
   <div class="desk-wrap" data-desk-wrap>
     <div class="desk-frame" data-desk-frame>
       <div class="desk" data-desk role="application" aria-label="A Mac desktop with PullYard open. Use the dock to open GitHub, Terminal, Downloads, What's new and Buy me a pizza.">
@@ -445,274 +703,109 @@
         <button type="submit" class="btn btn-light btn-sm">Open in PullYard</button>
       </form>
     </div>
-    <p class="desk-hint" data-try-msg>A working desktop: open apps from the dock, drag windows, press <b>Fix with agent</b>, or open one of your own pull requests above.</p>
+    <p class="desk-hint" data-try-msg>Play with it, or paste your own pull request above. Then follow <b>#482</b> down the page: the agent fixes it, CI goes green, and it ships at the very end.</p>
   </div>
+  <figure class="try-shot"><img src="img/app/desk-mac.webp" alt="PullYard on a Mac desktop with pull request #482 open" width="1800" height="1126" loading="lazy" decoding="async"></figure>
 </section>
 
-<section class="hosts" aria-label="Supported git hosts">
-  <div class="wrap hosts-in">
-    <p>One inbox for</p>
-    <ul><li>GitHub</li><li>GitHub Enterprise</li><li>GitLab</li><li>Bitbucket</li><li>Gitea</li><li>Forgejo</li></ul>
-  </div>
+<section class="s-vs" data-scene="off" data-hud-label="Compare" aria-labelledby="vs-title" data-vs>
+  <div class="vs-tabs" aria-hidden="true" data-vs-tabs><div class="vt-bar"><span class="vt" style="--i:0"><i></i>pull/482 · Debounce search<b>×</b></span><span class="vt" style="--i:1"><i></i>Files changed · 1<b>×</b></span><span class="vt" style="--i:2"><i></i>Checks · 6<b>×</b></span><span class="vt" style="--i:3"><i></i>CI log · test/unit<b>×</b></span><span class="vt" style="--i:4"><i></i>pull/488 · webhook retry<b>×</b></span><span class="vt" style="--i:5"><i></i>Slack · #reviews<b>×</b></span><span class="vt" style="--i:6"><i></i>Notifications<b>×</b></span><span class="vt" style="--i:7"><i></i>pull/479 · Pin headers<b>×</b></span><span class="vt" style="--i:8"><i></i>Actions · run 8812<b>×</b></span><span class="vt" style="--i:9"><i></i>Copilot<b>×</b></span><span class="vt" style="--i:10"><i></i>Docs · useDebounce<b>×</b></span><span class="vt" style="--i:11"><i></i>Stack Overflow<b>×</b></span><span class="vt" style="--i:12"><i></i>pull/476 · Retry loads<b>×</b></span><span class="vt" style="--i:13"><i></i>Compare · main...fix<b>×</b></span><span class="vt" style="--i:14"><i></i>Blame · useSearch.ts<b>×</b></span><span class="vt" style="--i:15"><i></i>Jenkins<b>×</b></span><span class="vt" style="--i:16"><i></i>pull/491 · Group sessions<b>×</b></span><span class="vt" style="--i:17"><i></i>Gist<b>×</b></span><span class="vt" style="--i:18"><i></i>Issues · 34<b>×</b></span><span class="vt" style="--i:19"><i></i>Settings · branches<b>×</b></span></div><span class="vt-one"><img src="icon.svg" alt="" width="14" height="14">PullYard</span></div>
+  <h2 id="vs-title"><span class="cond" data-letters>A browser tab,</span><span class="ser">or PullYard.</span></h2>
+  <p class="vs-sub">A GitHub Desktop alternative for the review side: GitHub Desktop handles commits and pushes, PullYard handles diffs, comments, approvals and merging. Most people use both.</p>
+  <table class="vs">
+    <thead><tr><th scope="col"><span class="sr-only">Topic</span></th><th scope="col">Browser tab</th><th scope="col">PullYard</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Where it runs</th><td><s>A tab next to everything else</s></td><td>Its own native window</td></tr>
+      <tr><th scope="row">Review inbox</th><td><s>Open the page to check</s></td><td>Refreshes every 30 seconds, badge in the menu bar or tray</td></tr>
+      <tr><th scope="row">Git hosts</th><td><s>One site per tab</s></td><td>GitHub, GitLab, Bitbucket and Gitea in one sidebar</td></tr>
+      <tr><th scope="row">Big diffs</th><td><s>A web page that slows down on very large diffs</s></td><td>Native diff view with pinned file headers</td></tr>
+      <tr><th scope="row">Fixing feedback</th><td><s>Copy comments to your agent by hand</s></td><td>Fix with agent, one click</td></tr>
+    </tbody>
+  </table>
 </section>
 
-<section id="product" class="tour" aria-labelledby="tour-title" data-tour>
-  <h2 id="tour-title" class="sr-only">How PullYard works</h2>
-  <div class="tour-sticky">
-    <div class="tour-bg" aria-hidden="true"><canvas data-tour-canvas></canvas></div>
-    <div class="wrap tour-grid">
-      <div class="tour-copy">
-        <p class="tour-count" aria-hidden="true"><b data-tour-n>01</b> / 05</p>
-        <ol class="tour-index" aria-hidden="true"><li></li><li></li><li></li><li></li><li></li></ol>
-        <div class="chapters">
-          <article class="chapter" data-ch="0">
-            <p class="ch-n">01 · Inbox</p>
-            <h3>Everything waiting on you, in one list.</h3>
-            <p>Review requests from every account and host land in a single inbox. It refreshes every 30 seconds, and a badge in the menu bar or tray counts what is waiting.</p>
-          </article>
-          <article class="chapter" data-ch="1">
-            <p class="ch-n">02 · Review</p>
-            <h3>A diff viewer that keeps up.</h3>
-            <p>Thousands of lines scroll without stutter. File headers stay pinned, viewed files get a checkmark, and comments go right on the line.</p>
-          </article>
-          <article class="chapter" data-ch="2">
-            <p class="ch-n">03 · Fix with agent</p>
-            <h3>Hand the feedback to Claude Code.</h3>
-            <p>One click sends the unresolved comments to the official Claude Code CLI on the right branch. You watch every command, approve tool calls and read a diff for each edit.</p>
-          </article>
-          <article class="chapter" data-ch="3">
-            <p class="ch-n">04 · Checks</p>
-            <h3>Know when it is ready.</h3>
-            <p>Required checks, code owners and reviews in one merge checklist. When CI fails, the log goes to the agent too.</p>
-          </article>
-          <article class="chapter" data-ch="4">
-            <p class="ch-n">05 · Merge</p>
-            <h3>Ship it without opening a tab.</h3>
-            <p>Re-request review after the push, then merge, squash or rebase when everything is green. Stacked pull requests move as one chain.</p>
-          </article>
-        </div>
+<section id="board" hidden data-min-version="2.16.0" class="s-board" data-scene="off" data-hud-label="Board" aria-labelledby="board-title">
+  <div class="bx-pin" data-bx-pin>
+    <div class="bx-stage">
+      <div class="bx-track" data-bx-track><div class="bx-col dim" data-bxcol="0"><p class="bx-h" aria-hidden="true">Todo</p><p class="bx-k mono"><i></i>Todo</p><div class="bx-card" style="left:8%;top:30%;--r:-3deg;--d:0.5"><b>Pin file headers</b><span><em>#479</em><i>diff</i></span></div><div class="bx-card" style="left:46%;top:62%;--r:2deg;--d:0.9"><b>Retry failed page loads</b><span><em>#476</em><i>bug</i></span></div></div><div class="bx-col amber" data-bxcol="1"><p class="bx-h" aria-hidden="true">In progress</p><p class="bx-k mono"><i></i>In progress</p><div class="bx-card" style="left:52%;top:26%;--r:3deg;--d:0.7"><b>Add retry to webhook sender</b><span><em>#488</em><i>backend</i></span></div><div class="bx-card" style="left:10%;top:66%;--r:-2deg;--d:1.1"><b>Flatpak runtime bump</b><span><em>#485</em><i>linux</i></span></div></div><div class="bx-col sky" data-bxcol="2"><p class="bx-h" aria-hidden="true">In review</p><p class="bx-k mono"><i></i>In review</p><div class="bx-card" style="left:12%;top:24%;--r:-2deg;--d:0.8"><b>Group agent sessions by branch</b><span><em>#491</em><i>agents</i></span></div><div class="bx-card" style="left:50%;top:64%;--r:3deg;--d:0.6"><b>Changes since last review</b><span><em>#480</em><i>diff</i></span></div></div><div class="bx-col green" data-bxcol="3"><p class="bx-h" aria-hidden="true">Done</p><p class="bx-k mono"><i></i>Done</p><div class="bx-card" style="left:48%;top:22%;--r:2deg;--d:0.9"><b>Drafts survive a restart</b><span><em>#470</em><i>2.15</i></span></div><div class="bx-card" style="left:8%;top:60%;--r:-3deg;--d:0.6"><b>Queue agent messages</b><span><em>#481</em><i>agents</i></span></div></div></div>
+      <div class="bx-copy">
+        <h2 id="board-title"><span class="cond">Your board,</span> <span class="ser">next to the diff.</span></h2>
+        <p>GitHub Projects open as a board in PullYard. Group cards by any field, filter them, drag a card to another column.</p>
       </div>
-
-      <div class="stage" aria-hidden="true" data-stage>
-        <div class="rig" data-rig>
-          <div class="ly ly-base">
-            <div class="b-bar"><i></i><i></i><i></i><span>PullYard</span></div>
-            <div class="b-side"><b>Review requests</b><span class="b-count" data-s-count>0</span></div>
-            <div class="b-main"></div>
-          </div>
-          <div class="ly ly-list" data-ly="list">
-            <div class="row r0" data-row="0"><span class="av av1"></span><span><b>Debounce search queries</b><em>harbor-api · #482</em></span></div>
-            <div class="row r1" data-row="1"><span class="av av2"></span><span><b>Pin file headers</b><em>pullyard · #479</em></span></div>
-            <div class="row r2" data-row="2"><span class="av av3"></span><span><b>Retry failed loads</b><em>web-console · #476</em></span></div>
-          </div>
-          <div class="ly ly-pr" data-ly="pr">
-            <div><b>Debounce search queries</b><em>#482 · fix/search-debounce → main</em></div>
-            <span class="rvw" data-rvw><i class="av av2"></i></span>
-            <span class="pill" data-pill>Review requested</span>
-          </div>
-          <div class="ly ly-diff" data-ly="diff">
-            <p class="f">src/search/useSearch.ts</p>
-            <p><i>12</i><code>export function useSearch(query) {</code></p>
-            <p class="del"><i>13</i><code>  return fetchResults(query)</code></p>
-            <p class="add"><i>13</i><code>  const q = useDebounce(query, 200)</code></p>
-            <p class="add"><i>14</i><code>  return fetchResults(q)</code></p>
-            <p class="add fx" data-fx="0"><i>15</i><code>  useAbortOnChange(q)</code></p>
-            <p class="add fx" data-fx="1"><i>16</i><code>  return results</code></p>
-            <p><i>17</i><code>}</code></p>
-            <span class="hl" data-hl></span>
-          </div>
-          <div class="ly ly-comment" data-ly="comment"><b>dana</b><span>Cancel the old request when the query changes.</span><em data-resolved>Resolved</em></div>
-          <div class="ly ly-agent" data-ly="agent">
-            <p class="ah"><span class="agent-dot"></span>Claude Code</p>
-            <ul>
-              <li data-task="0">Read the review comment</li>
-              <li data-task="1">Edit useSearch.ts <em class="a">+2</em></li>
-              <li data-task="2">npm test <em>14 passed</em></li>
-              <li data-task="3">Push fix/search-debounce</li>
-            </ul>
-          </div>
-          <div class="ly ly-checks" data-ly="checks">
-            <p class="ch">Checks</p>
-            <div class="ck" data-ck="0"><span class="cr"></span><b>build / macos</b><span class="cb"><i></i></span></div>
-            <div class="ck" data-ck="1"><span class="cr"></span><b>build / windows</b><span class="cb"><i></i></span></div>
-            <div class="ck" data-ck="2"><span class="cr"></span><b>test / unit</b><span class="cb"><i></i></span></div>
-            <div class="ck" data-ck="3"><span class="cr"></span><b>Code owners</b><span class="cb"><i></i></span></div>
-          </div>
-          <div class="ly ly-merge" data-ly="merge"><span class="mb"><b class="m1">Squash and merge</b><b class="m2"><svg><use href="#i-check"/></svg>Merged</b></span></div>
-          <div class="ly ly-commit" data-ly-commit><i></i><code>a1f3c9e</code></div>
-          <span class="ly ly-dana" data-ly-dana></span>
-          <div class="ly ly-badge" data-ly="badge"><img src="icon.svg" alt="" width="16" height="16"><b data-s-badge>0</b></div>
-        </div>
-        <p class="cap" data-cap aria-live="off"></p>
-      </div>
+      <div class="bx-hero" data-bx-hero aria-hidden="true"><span class="bx-st mono" data-bx-st>In progress</span><b>Debounce search queries</b><span class="bx-meta"><em>#482</em><i>performance</i><i>maya</i></span><svg class="bx-hand" viewBox="0 0 24 24"><path d="M5 3l14 8.5-6.2 1.3L10 19z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+      <ul class="bx-facts mono" aria-label="Board features"><li>Group by any field</li><li>Filter cards</li><li>Drag or Move to</li><li>GitHub Enterprise</li></ul>
     </div>
-    <div class="tour-ship" data-tour-ship aria-hidden="true">
-      <svg viewBox="440 340 460 420" width="120" height="110"><defs><linearGradient id="ts-h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FB7185"/><stop offset="1" stop-color="#D61F4E"/></linearGradient></defs>
-        <rect x="486" y="500" width="94" height="66" rx="7" fill="#9c8fe0"/><path d="M504 514v38M562 514v38" stroke="rgba(0,0,0,.22)" stroke-width="8" stroke-linecap="round"/>
-        <rect x="702" y="392" width="40" height="86" rx="8" fill="#E2E8F0"/><rect x="702" y="392" width="40" height="20" rx="6" fill="#FB7185"/>
-        <rect x="584" y="462" width="176" height="104" rx="16" fill="#F8FAFC"/><rect x="584" y="540" width="176" height="26" fill="#E2E8F0"/>
-        <rect x="610" y="488" width="38" height="34" rx="8" fill="#fde68a"/><rect x="664" y="488" width="38" height="34" rx="8" fill="#fde68a"/>
-        <path d="M470 566 L866 566 L800 728 L540 728 Z" fill="url(#ts-h)"/><path d="M470 566 L866 566 L857 590 L480 590 Z" fill="#FECDD3"/></svg>
-      <b>#482</b><span class="ts-wake"></span>
-    </div>
-    <p class="tour-keys" aria-hidden="true">Press <kbd>J</kbd> <kbd>K</kbd> to step through</p>
-    <div class="tour-progress" aria-hidden="true"><i data-tour-bar></i></div>
   </div>
 </section>
 
-<section id="agent" class="aws" aria-labelledby="aws-title">
+<section id="inside" class="s-idx" data-scene="off" data-hud-label="Features" aria-labelledby="inside-title">
+  <h2 id="inside-title"><span class="cond" data-letters>Everything</span><span class="ser">inside.</span></h2>
+  <p class="idx-sub">Built for the part of the day you spend reviewing. A real app on each platform, with no server of its own.</p>
+  <div class="idx-grid">
+  <ol class="idx" data-idx>
+    <li data-img="img/app/os-windows.webp"><span class="mono">01</span><h3>Native on every platform</h3><p>SwiftUI on macOS, WinUI 3 on Windows, GTK 4 on Linux. Not a web view in a window: each build follows its platform's controls, shortcuts and keychain.</p><em class="mono">macOS · Windows · Linux</em></li>
+    <li data-img="img/app/agent.webp"><span class="mono">02</span><h3>Agent workspace</h3><p>A chat for the official Claude Code CLI beside the pull request. Sessions by branch, model and effort per session, live tasks with their output, a usage overlay and separate work and personal accounts.</p><em class="mono">Claude Code</em></li>
+    <li data-img="img/app/agent.webp"><span class="mono">03</span><h3>Context for the agent</h3><p>PullYard runs a small local MCP server, so Claude can read the pull request, review threads, checks and changed files you have open, and leave notes on your stack.</p><em class="mono">Local MCP</em></li>
+    <li data-img="img/app/ready.webp"><span class="mono">04</span><h3>Merge checklist</h3><p>Approvals, code owners, required checks, open threads, conflicts and a branch that is behind, each with the action that clears it.</p><em class="mono">Ready to merge</em></li>
+    <li data-img="img/app/review.webp"><span class="mono">05</span><h3>Changes since your last review</h3><p>Come back to a pull request and see only what moved since you last looked. Risky files like secrets, migrations and CI config are flagged.</p><em class="mono">Re-review</em></li>
+    <li data-img="img/app/review.webp"><span class="mono">06</span><h3>Stacked pull requests</h3><p>Follow a stack as one chain in a list or a graph, see which layer needs you, and keep notes per layer that never leave your machine.</p><em class="mono">Stacks</em></li>
+    <li data-img="img/app/agent.webp"><span class="mono">07</span><h3>Fix failing CI</h3><p>The failing log goes to the agent with one click, and you get a notification when its fix turns green.</p><em class="mono">CI</em></li>
+    <li data-img="img/app/os-linux.webp"><span class="mono">08</span><h3>Private by default</h3><p>The token stays in the system keychain and the app talks to your git host directly. No backend, no analytics. Lock the app with a PIN or Touch ID.</p><em class="mono">Keychain</em></li>
+    <li data-img="img/app/review.webp"><span class="mono">09</span><h3>Keyboard first</h3><p>⌘K opens a command palette with about 35 commands. ⌘R refreshes, C jumps to the next comment, V marks a file viewed.</p><em class="mono">⌘K</em></li>
+    <li hidden data-min-version="2.16.0" data-img="img/app/review.webp"><span class="mono">10</span><h3>Projects board</h3><p>GitHub Projects as a board: group cards by any field, filter them, drag a card to another column or use Move to. Works with GitHub Enterprise.</p><em class="mono">Board</em></li>
+    <li data-img="img/app/merged.webp"><span class="mono" data-num-alt="10">11</span><h3>Updates itself</h3><p>Checks for a release every six hours, installs it and restarts. Or turn that off and update with Homebrew.</p><em class="mono">Every 6 h</em></li>
+  </ol>
+  <div class="idx-side" aria-hidden="true"><div class="idx-panel">
+    <div class="idx-num"><span class="in-col" data-in-col><b>01</b><b>02</b><b>03</b><b>04</b><b>05</b><b>06</b><b>07</b><b>08</b><b>09</b><b>10</b><b>11</b></span></div>
+    <figure class="idx-shot" data-idx-shot><img alt="" src="img/app/os-windows.webp" class="on"><img alt="" src="img/app/os-windows.webp"></figure>
+    <p class="idx-cap mono" data-idx-cap>macOS · Windows · Linux</p>
+  </div></div>
+  </div>
+</section>
+
+<section class="s-story" data-scene="off" data-hud-label="Story" aria-labelledby="story-title">
+  <h2 id="story-title" class="mono">( why it exists )</h2>
+  <blockquote class="story-q">
+    <p>I review pull requests every day, and for years that meant a pile of github.com tabs. A big diff made the fan spin, a reload lost my place, and every fix meant copying a comment into my editor and hunting for the thread again.</p>
+    <p>So I wrote the app I wanted. It does one job, and it does it natively on all three platforms.</p>
+  </blockquote>
+  <a class="story-by" href="https://github.com/Vaache"><span class="story-av">V</span><span><b>@Vaache</b><small>Maintainer · reads every issue</small></span></a>
+  <div class="glog" data-glog>
+    <svg class="glog-svg" aria-hidden="true" data-glog-svg><path class="gl-main" pathLength="1"/><path class="gl-b sky" pathLength="1"/><path class="gl-b sky" pathLength="1"/><path class="gl-b coral" pathLength="1"/><path class="gl-b green" pathLength="1"/></svg>
+    <p class="gl-head mono" aria-hidden="true">$ git log --graph --oneline</p>
+    <ol class="gl-rows" data-tl><li class="gl-row sky" data-gl-row><span class="gl-node"></span><span class="gl-br mono">pullyard</span><p class="gl-meta mono"><time>Oct 2026</time><b>v1.0</b></p><h3>First release of PullYard</h3><p class="gl-txt">A macOS app for one developer's review queue, put on GitHub in case it helped someone else.</p></li><li class="gl-row sky" data-gl-row><span class="gl-node"></span><span class="gl-br mono">windows-linux</span><p class="gl-meta mono"><time>Oct 15</time><b>v2.6</b></p><h3>PullYard on every platform</h3><p class="gl-txt">Native Windows and Linux apps arrive next to the Mac one.</p></li><li class="gl-row coral" data-gl-row><span class="gl-node"></span><span class="gl-br mono">fix-with-agent</span><p class="gl-meta mono"><time>Nov 10</time><b>v2.14</b></p><h3>Fix with agent and stacks</h3><p class="gl-txt">Stacked pull requests, Fix with agent and a merge-readiness view.</p></li><li class="gl-row green" data-gl-row><span class="gl-node"></span><span class="gl-br mono">drafts</span><p class="gl-meta mono"><time>Now</time><b>v2.15</b></p><h3>Pick up where you left off</h3><p class="gl-txt">Drafts survive a restart, a message queue for agents, a new look on Windows. <a href="roadmap.html">What's next</a></p></li></ol>
+  </div>
+</section>
+
+<section id="faq" class="s-faq" data-scene="off" data-hud-label="Questions" aria-labelledby="faq-title">
+  <div class="faq-side">
+    <h2 id="faq-title"><span class="cond" data-letters>Questions</span></h2>
+    <p class="faq-q" aria-hidden="true"><span data-faq-q>?</span><em class="mono"><b>14</b> answers</em></p>
+    <p class="define">PullYard is a free, MIT-licensed desktop app for reviewing GitHub, GitLab and Bitbucket pull requests outside the browser, with native builds for macOS, Windows and Linux and a Fix with agent button that hands review comments and failing CI logs to the Claude Code CLI.</p>
+  </div>
+  <div class="faq-list">
+    <details name="faq"><summary>Can I review pull requests without opening github.com?</summary><p>Yes. PullYard is a free desktop app that puts your review requests and your own pull requests in one inbox that refreshes every 30 seconds. You read diffs in a native viewer, leave inline comments, approve, request changes and merge, without a browser tab. It runs on macOS, Windows and Linux.</p></details>
+    <details name="faq"><summary>Is there a GitHub pull request app for Linux?</summary><p>Yes. PullYard has a native GTK 4 build for Linux on x86_64 and ARM64, shipped as a .deb package, a Flatpak and a tarball. It reviews GitHub and GitHub Enterprise pull requests, and GitLab and Bitbucket Cloud ones too. GitHub Desktop has no official Linux build.</p></details>
+    <details name="faq"><summary>How do I fix pull request review comments with Claude Code?</summary><p>Open the pull request in PullYard and click Fix with agent. The unresolved review comments go to the official Claude Code CLI, which you install yourself, on the pull request's branch. You approve tool calls, read a diff for each edit, then push and re-request review.</p></details>
+    <details name="faq"><summary>Does PullYard commit or push code?</summary><p>No. PullYard covers the review side: diffs, comments, approvals, checks and merging. It does not stage, commit or push local changes, so use it next to GitHub Desktop, GitKraken, Tower or the git command line.</p></details>
+    <details name="faq"><summary>Does PullYard support stacked pull requests?</summary><p>Yes. PullYard shows a stack of pull requests as one chain, as a list or a graph, with the status of every layer, and lets you keep notes on each layer that stay on your machine. It does not create or restack branches.</p></details>
+    <details name="faq"><summary>What does Claude Code see when it fixes a pull request?</summary><p>PullYard runs a small local MCP server. Through it, Claude Code can read the open pull request, its review threads, its checks and its changed files, and add notes to your stack. Nothing passes through a PullYard server, because there isn't one.</p></details>
+    <details name="faq"><summary>Is PullYard free?</summary><p>Yes. PullYard is free and open source under the MIT license, with no paid tier and no account. The app has no backend and no analytics, and talks to GitHub, GitLab or Bitbucket directly. Your token stays in the system keychain.</p></details>
+    <details name="faq"><summary>Is this an official GitHub or Anthropic app?</summary><p>No. PullYard is an independent open-source project. It uses the public GitHub API and runs the official Claude Code CLI, which you install yourself.</p></details>
+    <details name="faq"><summary>Is PullYard a GitHub Desktop alternative?</summary><p>For pull requests, yes. GitHub Desktop is for local git work: commits, branches and pushes. PullYard is for review: diffs, comments, approvals and merging, without the browser. Most people use both. <a href="github-desktop-alternative.html">PullYard vs GitHub Desktop</a></p></details>
+    <details name="faq"><summary>Does it work with GitLab, Bitbucket and Gitea?</summary><p>Yes. GitLab merge requests and Bitbucket Cloud pull requests open in the full review view: conversation, inline comments, approvals, pipelines and files. Gitea and Forgejo show your review requests and your own pull requests, and open in the browser for review. GitHub and GitHub Enterprise Server get every feature.</p></details>
+    <details name="faq"><summary>Do I need Claude Code?</summary><p>No. All the GitHub features work without it. The agent workspace and Fix with agent turn on once the CLI is installed and signed in.</p></details>
+    <details name="faq"><summary>How does sign-in to Claude work?</summary><p>PullYard never sees your Claude credentials. It runs <code>claude auth login</code>, which opens the official sign-in page in your browser.</p></details>
+    <details name="faq"><summary>Where does my data go?</summary><p>From your computer straight to api.github.com. Your token is stored in the macOS Keychain, Windows Credential Manager or the Secret Service keyring on Linux. The PullYard app has no backend and no analytics. This website counts page views with cookieless Umami.</p></details>
+    <details name="faq"><summary>How do I update?</summary><p>PullYard checks GitHub for a new release every 6 hours; you can turn that off in Settings. On macOS, choose PullYard → Check for Updates… at any time. The Windows installer build and the Linux tarball update themselves the same way. The portable build, the .deb and the Flatpak open the release page.</p></details>
+  </div>
+</section>
+
+<section id="install" class="s-inst" data-scene="off" data-hud-label="Install" aria-labelledby="install-title">
+  <div class="inst-glyph" aria-hidden="true"><svg data-inst-glyph><use href="#i-apple"/></svg></div>
   <div class="wrap">
     <div class="sec-head">
-      <h2 id="aws-title">An agent workspace next to the review.</h2>
-      <p>PullYard runs the official Claude Code CLI in its own chat, beside the pull request, its files and the branch the agent works on. Nothing to copy between windows.</p>
-    </div>
-    <div class="aws-grid">
-      <div class="aw" data-aw aria-hidden="true">
-        <div class="aw-tabs"><span class="aw-tab"><svg><use href="#a-agent"/></svg>Debounce search queries<em>harbor-api</em><i>×</i></span><span class="aw-plus">+</span></div>
-        <div class="aw-bar">
-          <b>harbor-api</b>
-          <code><svg><use href="#a-pr"/></svg>claude/fix-search-debounce</code>
-          <span class="aw-state" data-aw-state><svg><use href="#a-agent"/></svg>Working</span>
-          <span class="aw-model">opus · high</span>
-        </div>
-        <div class="aw-body">
-          <aside class="aw-side">
-            <p class="aw-h">harbor-api</p>
-            <span class="aw-s is-on"><i class="live" data-aw-live></i><span><b>Debounce search queries</b><code>fix/search-debounce · #482</code></span></span>
-            <span class="aw-s"><i></i><span><b>Retry webhook deliveries</b><code>fix/webhook-retry · #488</code></span></span>
-            <p class="aw-h">pullyard</p>
-            <span class="aw-s"><i></i><span><b>Pin file headers</b><code>diff/pinned-headers · #479</code></span></span>
-            <span class="aw-s"><i class="idle"></i><span><b>Group sessions by branch</b><code>agents/group · asleep</code></span></span>
-          </aside>
-          <div class="aw-chat">
-            <div class="aw-stream" data-aw-stream>
-              <div class="aw-msg aw-you" data-step="0"><b>Fix the review comment on #482</b><span>dana: “Fires a request on every keystroke. Debounce it and cancel the old request.”</span></div>
-              <div class="aw-msg" data-step="1"><p class="aw-who"><img src="icon.svg" alt="" width="14" height="14">Agent</p><p>I'll debounce the query and cancel the previous request when it changes.</p></div>
-              <div class="aw-msg" data-step="2"><span class="aw-chip"><svg><use href="#a-search"/></svg>Read 2 files, searched 1 pattern</span></div>
-              <div class="aw-msg" data-step="3"><div class="aw-edit"><p><span>✎ Edited <b>src/search/useSearch.ts</b></span><i class="a">+2</i></p><code class="add">+ const q = useDebounce(query, 200)</code><code class="add">+ useAbortOnChange(q)</code></div></div>
-              <div class="aw-msg" data-step="4"><div class="aw-ask" data-aw-ask><p>Run <code>npm test search</code>?</p><span><b data-aw-allow>Allow once</b><em>Always</em><em>Deny</em></span></div></div>
-              <div class="aw-msg" data-step="5"><span class="aw-chip ok"><svg><use href="#a-ok"/></svg>npm test search · 14 passed</span></div>
-              <div class="aw-msg" data-step="6"><span class="aw-chip"><svg><use href="#a-pr"/></svg>Pushed to fix/search-debounce · re-requested review</span></div>
-              <div class="aw-msg aw-you" data-step="7"><b>Also add a test for the cancel path</b><span class="aw-q">Was queued · sent after the last turn</span></div>
-            </div>
-            <div class="aw-working" data-aw-working><svg><use href="#a-agent"/></svg><span data-aw-wtext>Working…</span><i data-aw-secs>0s</i></div>
-            <div class="aw-compose">
-              <p data-aw-input>Message will be queued…</p>
-              <div class="aw-ctl"><span>Accept edits ▾</span><span>Default (recommended) ▾</span><span>effort</span><em class="aw-use">5h <b>23%</b> · wk <b>41%</b><i></i></em></div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <ul class="aws-list">
-        <li data-reveal><b>Sessions by project and branch</b><span>History is grouped by folder and branch, with the pull request for each session. Idle sessions sleep and wake on your next message.</span></li>
-        <li data-reveal style="--rd:.06s"><b>You stay in control</b><span>Approve tool calls in the chat, and read a diff for every edit before it lands.</span></li>
-        <li data-reveal style="--rd:.12s"><b>Messages wait their turn</b><span>Type while the agent works. The message is queued and goes out after the current turn.</span></li>
-        <li data-reveal style="--rd:.18s"><b>Model, effort and limits</b><span>Change them mid-session. Context window and plan limits sit in one overlay, the same numbers the CLI shows.</span></li>
-        <li data-reveal style="--rd:.24s"><b>It sees the pull request</b><span>A local MCP server gives the agent the review threads, checks and changed files you have open.</span></li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<section id="inside" class="inside" aria-labelledby="inside-title">
-  <div class="wrap">
-    <div class="sec-head">
-      <h2 id="inside-title">Built for the part of the day you spend reviewing.</h2>
-      <p>A browser tab can take a gigabyte of memory to show one diff, and it leaves the fixing to you. PullYard is a real app on each platform, with no server of its own.</p>
-    </div>
-    <div class="feat-grid">
-      <article class="feat feat-wide" data-reveal>
-        <div class="feat-copy">
-          <h3>Native on every platform</h3>
-          <p>SwiftUI on macOS, WinUI 3 on Windows, GTK 4 on Linux. Not a web view in a window: each build follows its platform's controls, shortcuts and keychain.</p>
-        </div>
-        <ul class="plat">
-          <li><svg aria-hidden="true"><use href="#i-apple"/></svg><b>macOS</b><span>SwiftUI · 14 or later</span></li>
-          <li><svg aria-hidden="true"><use href="#i-windows"/></svg><b>Windows</b><span>WinUI 3 · 10 and 11</span></li>
-          <li><svg aria-hidden="true"><use href="#i-linux"/></svg><b>Linux</b><span>GTK 4 · .deb, Flatpak, tarball</span></li>
-        </ul>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.00s">
-        <div class="viz viz-agent" aria-hidden="true"><p class="va-you">Fix the review comments on #482</p><p class="va-t" style="--i:0">Read useSearch.ts</p><p class="va-t" style="--i:1">Edit useSearch.ts <em>+2</em></p><p class="va-t" style="--i:2">npm test <em>14 passed</em></p></div>
-        <h3>Agent workspace</h3>
-        <p>A chat for the official Claude Code CLI beside the pull request. Sessions by branch, model and effort per session, live tasks with their output, a usage overlay and separate work and personal accounts.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.08s">
-        <div class="viz viz-mcp" aria-hidden="true"><code style="--i:0">get_pull_request</code><code style="--i:1">list_review_threads</code><code style="--i:2">list_checks</code><code style="--i:3">add_stack_note</code></div>
-        <h3>Context for the agent</h3>
-        <p>PullYard runs a small local MCP server, so Claude can read the pull request, review threads, checks and changed files you have open, and leave notes on your stack.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.16s">
-        <div class="viz viz-list" aria-hidden="true"><p style="--i:0">2 approvals</p><p style="--i:1">Code owners</p><p style="--i:2">Required checks</p><p style="--i:3">Threads resolved</p></div>
-        <h3>Merge checklist</h3>
-        <p>Approvals, code owners, required checks, open threads, conflicts and a branch that is behind, each with the action that clears it.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.00s">
-        <div class="viz viz-since" aria-hidden="true"><i></i><i></i><i class="n"></i><i class="n"></i><i></i><i class="n"></i><i></i><span>New since your review</span></div>
-        <h3>Changes since your last review</h3>
-        <p>Come back to a pull request and see only what moved since you last looked. Risky files like secrets, migrations and CI config are flagged.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.08s">
-        <div class="viz viz-stack" aria-hidden="true"><p style="--i:2">#480 API client</p><p style="--i:1">#481 Search hook</p><p style="--i:0">#482 Debounce</p></div>
-        <h3>Stacked pull requests</h3>
-        <p>Follow a stack as one chain in a list or a graph, see which layer needs you, and keep notes per layer that never leave your machine.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.16s">
-        <div class="viz viz-ci" aria-hidden="true"><p><span class="ci-ic"></span>test / unit</p><em>Fix with agent</em></div>
-        <h3>Fix failing CI</h3>
-        <p>The failing log goes to the agent with one click, and you get a notification when its fix turns green.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.00s">
-        <div class="viz viz-priv" aria-hidden="true"><b>PullYard</b><span class="wire"><i></i></span><b>api.github.com</b></div>
-        <h3>Private by default</h3>
-        <p>The token stays in the system keychain and the app talks to your git host directly. No backend, no analytics. Lock the app with a PIN or Touch ID.</p>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.08s">
-        <h3>Keyboard first</h3>
-        <ul class="keys">
-          <li><kbd>⌘K</kbd>Command palette, about 35 commands</li>
-          <li><kbd>⌘R</kbd>Refresh now</li>
-          <li><kbd>C</kbd>Next comment</li>
-          <li><kbd>V</kbd>Mark file viewed</li>
-        </ul>
-      </article>
-      <article class="feat" data-reveal style="--rd:0.16s">
-        <div class="viz viz-upd" aria-hidden="true"><p>PullYard 2.15.0</p><span class="bar"><i></i></span><em>Restarting…</em></div>
-        <h3>Updates itself</h3>
-        <p>Checks for a release every six hours, installs it and restarts. Or turn that off and update with Homebrew.</p>
-      </article>
-    </div>
-
-
-    <div class="nums" data-reveal>
-      <div><b data-count-to="36" data-releases>36</b><span>releases since October 2026</span></div>
-      <div><b data-count-to="3">3</b><span>native apps: SwiftUI, WinUI 3, GTK 4</span></div>
-      <div><b data-count-to="6">6</b><span>git hosts in one inbox</span></div>
-      <div><b data-count-to="0">0</b><span>servers between you and your code</span></div>
-    </div>
-
-    <div class="rel" data-reveal aria-hidden="true"><div class="rel-bars" data-rel-bars></div><p><span>Oct 13</span><span>Every release so far</span><span data-rel-last>Today</span></p></div>
-
-    <div class="compare" data-reveal>
-      <h3>A browser tab, or PullYard</h3>
-      <table>
-        <thead><tr><th scope="col"><span class="sr-only">Topic</span></th><th scope="col">Browser tab</th><th scope="col">PullYard</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Where it runs</th><td>A tab next to everything else</td><td>Its own native window</td></tr>
-          <tr><th scope="row">Review inbox</th><td>Open the page to check</td><td>Refreshes every 30 seconds, badge in the menu bar or tray</td></tr>
-          <tr><th scope="row">Git hosts</th><td>One site per tab</td><td>GitHub, GitLab, Bitbucket and Gitea in one sidebar</td></tr>
-          <tr><th scope="row">Big diffs</th><td>A page that can use a gigabyte of memory</td><td>Native diff view with pinned file headers</td></tr>
-          <tr><th scope="row">Fixing feedback</th><td>Copy comments to your agent by hand</td><td>Fix with agent, one click</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</section>
-
-<section id="install" class="install" aria-labelledby="install-title">
-  <div class="wrap">
-    <div class="sec-head">
-      <h2 id="install-title">Install</h2>
+      <h2 id="install-title"><span class="cond" data-letters>Install</span></h2>
       <p>Same app, a native build for each system. Free, no account with us.</p>
     </div>
     <div class="os-tabs" role="tablist" aria-label="Operating system">
@@ -782,65 +875,21 @@
   </div>
 </section>
 
-<section class="story-sec" aria-labelledby="story-title">
-  <div class="wrap story-grid">
-    <div class="maker" data-reveal>
-      <h2 id="story-title">Why it exists.</h2>
-      <blockquote>
-        <p>I review pull requests every day, and for years that meant a pile of github.com tabs. A big diff made the fan spin, a reload lost my place, and every fix meant copying a comment into my editor and hunting for the thread again.</p>
-        <p>So I wrote the app I wanted. It does one job, and it does it natively on all three platforms.</p>
-      </blockquote>
-      <a class="maker-by" href="https://github.com/Vaache"><span class="maker-av">V</span><span><b>@Vaache</b><small>Maintainer · reads every issue</small></span></a>
-    </div>
-    <ol class="tl" data-tl>
-      <li style="--i:0"><time>Oct 2026</time><b>First release, as Shipyard</b><span>A macOS app for one developer's review queue, put on GitHub in case it helped someone else.</span></li>
-      <li style="--i:1"><time>Oct 15 · 2.6</time><b>Shipyard becomes PullYard</b><span>Native Windows and Linux apps arrive, and the name changes with them.</span></li>
-      <li style="--i:2"><time>Nov 10 · 2.14</time><b>Fix with agent and stacks</b><span>Stacked pull requests, Fix with agent and a merge-readiness view.</span></li>
-      <li style="--i:3"><time>Now · 2.15</time><b>Pick up where you left off</b><span>Drafts survive a restart, a message queue for agents, a new look on Windows. <a href="roadmap.html">What's next</a></span></li>
-    </ol>
-  </div>
-</section>
-
-<section id="faq" class="faq" aria-labelledby="faq-title">
-  <div class="wrap faq-grid">
-    <h2 id="faq-title">Questions</h2>
-    <div class="faq-list">
-      <details><summary>Is this an official GitHub or Anthropic app?</summary><p>No. PullYard is an independent open-source project. It uses the public GitHub API and runs the official Claude Code CLI, which you install yourself.</p></details>
-      <details><summary>Is PullYard a GitHub Desktop alternative?</summary><p>For pull requests, yes. GitHub Desktop is for local git work: commits, branches and pushes. PullYard is for review: diffs, comments, approvals and merging, without the browser. Most people use both. <a href="github-desktop-alternative.html">PullYard vs GitHub Desktop</a></p></details>
-      <details><summary>Does it work with GitLab, Bitbucket and Gitea?</summary><p>Yes. GitLab merge requests and Bitbucket Cloud pull requests open in the full review view: conversation, inline comments, approvals, pipelines and files. Gitea and Forgejo show your review requests and your own pull requests, and open in the browser for review. GitHub and GitHub Enterprise Server get every feature.</p></details>
-      <details><summary>Do I need Claude Code?</summary><p>No. All the GitHub features work without it. The agent workspace and Fix with agent turn on once the CLI is installed and signed in.</p></details>
-      <details><summary>How does sign-in to Claude work?</summary><p>PullYard never sees your Claude credentials. It runs <code>claude auth login</code>, which opens the official sign-in page in your browser.</p></details>
-      <details><summary>Where does my data go?</summary><p>From your computer straight to api.github.com. Your token is stored in the macOS Keychain, Windows Credential Manager or the Secret Service keyring on Linux. The PullYard app has no backend and no analytics. This website counts page views with cookieless Umami.</p></details>
-      <details><summary>How do I update?</summary><p>PullYard checks GitHub for a new release every 6 hours; you can turn that off in Settings. On macOS, choose PullYard → Check for Updates… at any time. The Windows installer build and the Linux tarball update themselves the same way. The portable build, the .deb and the Flatpak open the release page.</p></details>
-    </div>
-  </div>
-</section>
-
-<section class="final" aria-labelledby="final-title" data-final>
-  <div class="final-sticky">
-    <div class="final-bg" aria-hidden="true"><img src="img/site/wall-a.webp" alt="" loading="lazy" decoding="async"></div>
-    <div class="wrap final-in">
-      <div class="logo-draw lg-final" data-logo aria-hidden="true"></div>
-      <h2 id="final-title">Close the tab. Open the yard.</h2>
-      <p>Free and open source, on macOS, Windows and Linux.</p>
-      <div class="fstack" data-fstack>
-        <span class="fcable" data-fcable aria-hidden="true"><i></i></span>
-        <span class="fbox" data-fbox style="--x:0;--y:1;--c:#5dbe8a" aria-hidden="true"><b>#476</b><em>merged</em></span>
-        <span class="fbox" data-fbox style="--x:1;--y:1;--c:#5bb8ec" aria-hidden="true"><b>#479</b><em>merged</em></span>
-        <span class="fbox" data-fbox style="--x:2;--y:1;--c:#5dbe8a" aria-hidden="true"><b>#482</b><em>merged</em></span>
-        <span class="fbox" data-fbox style="--x:3;--y:1;--c:#e8b44c" aria-hidden="true"><b>#488</b><em>merged</em></span>
-        <a class="fbox fcta" data-fbox data-download-final href="https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg" style="--x:1.5;--y:0;--c:#eceef2"><svg aria-hidden="true"><use href="#i-apple"/></svg><span data-final-label>Download PullYard</span></a>
-      </div>
-      <div class="cta final-cta">
-        <a class="btn btn-line btn-lg" href="https://github.com/pullyard/pullyard" data-repo><svg aria-hidden="true"><use href="#i-github"/></svg>Source on GitHub</a>
-        <a class="btn btn-line btn-lg" href="#install">Other platforms</a>
-      </div>
+<section class="s-end" data-voyage-from data-scene="off" data-hud-label="Ship it" aria-labelledby="final-title" data-end>
+  <div class="end-in">
+    <div class="end-tab" aria-hidden="true"><span class="et"><i class="et-fav"></i><b>github.com/acme/harbor-api/pull/482</b><em class="et-x">×</em></span><span class="et et-ghost"></span><span class="et et-ghost"></span><svg class="et-cur" viewBox="0 0 24 24"><path d="M5 3l14 8.5-6.2 1.3L10 19z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg></div>
+    <h2 id="final-title"><span class="cond end-a" data-letters>Close the tab.</span><span class="ser end-b">Open the yard.</span></h2>
+    <p class="end-p">Free and open source, on macOS, Windows and Linux.</p>
+    <div class="end-cta">
+      <a class="pill pill-xl" href="https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg" data-download-final data-magnet><span class="roll"><span data-final-label>Download PullYard</span><span aria-hidden="true" data-final-label2>Download PullYard</span></span></a>
+      <a class="ul-link" href="https://github.com/pullyard/pullyard" data-repo>Source on GitHub <svg aria-hidden="true"><use href="#i-out"/></svg></a>
+      <a class="ul-link" href="#install">Other platforms</a>
     </div>
   </div>
 </section>
 </main>
 
-<footer class="foot">
+<footer class="foot v2-foot" data-hud-label="Harbor" data-scene="off">
   <div class="wrap foot-grid">
     <div class="foot-brand">
       <a class="brand" href="#main"><img src="icon.svg" width="24" height="24" alt=""><span>PullYard</span></a>
@@ -848,10 +897,11 @@
       <p>© 2026 PullYard contributors · MIT license</p>
     </div>
     <nav aria-label="Product"><p>Product</p><ul><li><a href="changelog.html">Changelog</a></li><li><a href="roadmap.html">Roadmap</a></li><li><a href="#install">Install</a></li><li><a href="https://github.com/pullyard/pullyard" data-repo>GitHub</a></li></ul></nav>
-    <nav aria-label="Guides"><p>Guides</p><ul><li><a href="fix-review-comments-with-claude-code.html">Fix review comments</a></li><li><a href="fix-failing-ci-with-claude-code.html">Fix failing CI</a></li><li><a href="stacked-pull-requests.html">Stacked pull requests</a></li><li><a href="claude-code-pr-review-apps.html">PR review apps with Claude Code</a></li></ul></nav>
+    <nav aria-label="Guides"><p>Guides</p><ul><li><a href="fix-review-comments-with-claude-code.html">Fix review comments</a></li><li><a href="fix-failing-ci-with-claude-code.html">Fix failing CI</a></li><li><a href="stacked-pull-requests.html">Stacked pull requests</a></li><li><a href="claude-code-pr-review-apps.html">PR review apps with Claude Code</a></li><li><a href="github-pull-requests-linux.html">Pull requests on Linux</a></li><li><a href="gitlab-merge-request-desktop-app.html">GitLab and Bitbucket</a></li></ul></nav>
     <nav aria-label="Compare"><p>Compare</p><ul><li><a href="github-desktop-alternative.html">vs GitHub Desktop</a></li><li><a href="gitkraken-alternative.html">vs GitKraken</a></li><li><a href="pulldog-alternative.html">vs Pulldog</a></li></ul></nav>
     <nav aria-label="Project"><p>Project</p><ul><li><a href="about.html">About</a></li><li><a href="privacy.html">Privacy</a></li><li><a href="https://checkout.dodopayments.com/buy/pdt_0NpmyolvMAwxrA4eQBgpO?quantity=1">Buy me a pizza</a></li></ul></nav>
   </div>
+  <p class="foot-word" aria-hidden="true" data-foot-word>PullYard</p>
   <div class="yard" data-yard aria-hidden="true">
     <div class="yard-inner">
       <svg class="yard-svg" viewBox="0 0 440 150" width="440" height="150" focusable="false">
@@ -894,13 +944,5 @@
     </div>
   </div>
 </footer>
-<div class="pal" data-pal hidden>
-  <div class="pal-scrim" data-pal-close></div>
-  <div class="pal-box" role="dialog" aria-modal="true" aria-label="Command palette">
-    <div class="pal-in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input type="text" placeholder="Type a command" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" data-pal-input></div>
-    <ul id="pal-list" role="listbox" data-pal-list></ul>
-    <p class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span><span><kbd>esc</kbd> close</span></p>
-  </div>
-</div>
 </body>
 </html>
