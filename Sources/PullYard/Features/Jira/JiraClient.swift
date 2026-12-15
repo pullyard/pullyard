@@ -239,7 +239,13 @@ final class JiraConnections {
         guard let base = Self.normalizedSite(normalized) else { throw APIError(message: "Enter your Jira address, for example acme.atlassian.net") }
         guard !secret.isEmpty else { throw APIError(message: "Enter an API token") }
         let client = JiraClient(base: base, authorization: Self.authorization(email: mail, token: secret))
-        let me = try await client.myself()
+        let me: String
+        do {
+            me = try await client.myself()
+        } catch let error as APIError where error.status == 401 {
+            let who = mail.isEmpty ? "this Data Center token" : "the email \(mail) and this API token"
+            throw APIError(message: "\(base.host ?? "Jira") doesn't accept \(who). Check the token was created while signed in to id.atlassian.com as that same email, and that you copied all of it. Use “Create API token”, not “Create API token with scopes”: scoped tokens don't work with the site address.", status: 401, detail: "HTTP 401")
+        }
         try Keychain.save(secret, account: Self.keychainAccount(id))
         tokens[id] = secret
         let label = name.trimmingCharacters(in: .whitespaces)

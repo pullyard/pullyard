@@ -432,6 +432,7 @@ final class AppModel {
             return (self.cacheAccount, api.host)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = StackNotes.shared }
+        JiraAgentBridge.start()
         Task { await restore() }
     }
 

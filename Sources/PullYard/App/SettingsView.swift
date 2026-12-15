@@ -272,7 +272,12 @@ struct SettingsView: View {
             Section {
                 JiraConnectForm()
             } header: {
-                SettingsHeader(title: "Jira", icon: "ticket", color: .sySky)
+                SettingsHeader(title: "Jira in PullYard — board, pull requests", icon: "ticket", color: .sySky)
+            }
+            Section {
+                AtlassianMCPSection()
+            } header: {
+                SettingsHeader(title: "Atlassian MCP — for agents", icon: "point.3.connected.trianglepath.dotted", color: .syCoral)
             }
             Section {
                 JiraAttachmentCacheSection()
