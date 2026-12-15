@@ -472,7 +472,16 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					26F7A8D66C56C1106207498F = {
-						DevelopmentTeam = T5S7X9CM2J;
+						DevelopmentTeam = N37MBH85DV;
+					};
+					4E15EF5401B3B56ED15CB718 = {
+						DevelopmentTeam = N37MBH85DV;
+					};
+					9EF602F64C7557939CE43C5B = {
+						DevelopmentTeam = N37MBH85DV;
+					};
+					ED2D19BB879605B4AE0DD11B = {
+						DevelopmentTeam = N37MBH85DV;
 					};
 				};
 			};
@@ -703,9 +712,9 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = T5S7X9CM2J;
+				DEVELOPMENT_TEAM = N37MBH85DV;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -768,7 +777,6 @@
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = N37MBH85DV;
 				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PullYard;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -799,7 +807,6 @@
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = N37MBH85DV;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/Share-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = PullYard;
@@ -851,9 +858,9 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = T5S7X9CM2J;
+				DEVELOPMENT_TEAM = N37MBH85DV;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -950,7 +957,6 @@
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = N37MBH85DV;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Support/Widget-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = PullYard;
