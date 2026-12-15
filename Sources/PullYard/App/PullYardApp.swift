@@ -21,7 +21,40 @@ enum Main {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var workspace: ClaudeWorkspace?
+    static weak var app: AppModel?
     static var flushDrafts: (() -> Void)?
+    private var closeKeyMonitor: Any?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        closeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            Self.closeSessionInsteadOfWindow(event) ? nil : event
+        }
+    }
+
+    /// Closing a window (⌘W or the red button) never quits; only ⌘Q / Quit does.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Clicking the Dock icon with no window open brings the main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MenuBarStatusItem.shared.openWindow?("main") }
+        return true
+    }
+
+    /// ⌘W in the main window closes the agent session on screen rather than the whole window.
+    /// Other windows (detail, settings, shortcuts) and every other section keep the usual ⌘W.
+    private static func closeSessionInsteadOfWindow(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command, event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
+        guard let window = event.window ?? NSApp.keyWindow,
+              window.identifier?.rawValue.hasPrefix("main") == true,
+              window.attachedSheet == nil,
+              let app, app.phase == .loggedIn, app.section == .claude,
+              let ws = workspace, ws.pendingClose == nil,
+              let tab = ws.selectedTab
+        else { return false }
+        ws.requestClose(tab)
+        return true
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Self.flushDrafts?()

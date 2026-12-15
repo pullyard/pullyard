@@ -397,6 +397,7 @@ final class AppModel {
             if let self { PYLinkServer.shared.attach(self) }
             self?.claude.observeBadge()
             AppDelegate.workspace = self?.claude
+            AppDelegate.app = self
             AppDelegate.flushDrafts = { [weak self] in self?.flushDrafts() }
             ForegroundActivity.start()
             if let self { MorningDigest.shared.start(app: self) }

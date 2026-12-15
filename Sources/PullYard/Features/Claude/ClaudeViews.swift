@@ -43,6 +43,7 @@ struct ClaudeProjectsColumn: View {
     @State private var envDraft: AgentEnvironmentDraft?
     @State private var dropTarget: String?
     @AppStorage("agents.openCollapsed") private var openCollapsed = false
+    @AppStorage("agents.headerActions") private var headerActionsRaw = ""
     private var prefs: AgentSessionPrefs { AgentSessionPrefs.shared }
     @State private var ready = false
     @State private var cursor: String?
@@ -353,6 +354,18 @@ struct ClaudeProjectsColumn: View {
         let groups = groups
         if !groups.isEmpty, !(groups.count == 1 && groups[0].headerless && groups[0].sessions.isEmpty) {
             AgentSectionHeader(title: prefs.grouping == .none ? "Recent" : prefs.grouping == .account ? "Accounts" : "Projects") {
+                ForEach(headerActions) { action in
+                    Button { run(action) } label: {
+                        Image(systemName: action.symbol(showArchived: showArchived))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.syMuted)
+                    .help(action.title(showArchived: showArchived))
+                    .accessibilityLabel(action.title(showArchived: showArchived))
+                    .contextMenu {
+                        Button("Remove from Header") { toggleHeaderAction(action) }
+                    }
+                }
                 Menu {
                     groupMenu
                     if prefs.grouping == .folder {
@@ -360,6 +373,12 @@ struct ClaudeProjectsColumn: View {
                     }
                     Divider()
                     Button(showArchived ? "Hide archived sessions" : "Show archived sessions") { withAnimation(Motion.smooth) { showArchived.toggle() } }
+                    Divider()
+                    Menu("Show in Header") {
+                        ForEach(AgentHeaderAction.allCases) { action in
+                            Toggle(action.menuTitle, isOn: Binding(get: { pinnedHeaderActions.contains(action) }, set: { _ in toggleHeaderAction(action) }))
+                        }
+                    }
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease")
                 }
@@ -483,6 +502,32 @@ struct ClaudeProjectsColumn: View {
     private func toggle(_ group: SidebarGroup) {
         withAnimation(Motion.smooth) {
             if expanded.contains(group.id) { expanded.remove(group.id) } else { expanded.insert(group.id) }
+        }
+    }
+
+    private var pinnedHeaderActions: [AgentHeaderAction] {
+        headerActionsRaw.split(separator: ",").compactMap { AgentHeaderAction(rawValue: String($0)) }
+    }
+
+    /// Header buttons the user pinned from the filter menu, minus ones that do nothing in the current grouping.
+    private var headerActions: [AgentHeaderAction] {
+        pinnedHeaderActions.filter { $0 != .sort || prefs.grouping == .folder }
+    }
+
+    private func toggleHeaderAction(_ action: AgentHeaderAction) {
+        var list = pinnedHeaderActions
+        if let i = list.firstIndex(of: action) { list.remove(at: i) } else { list.append(action) }
+        headerActionsRaw = list.map(\.rawValue).joined(separator: ",")
+    }
+
+    private func run(_ action: AgentHeaderAction) {
+        withAnimation(Motion.smooth) {
+            switch action {
+            case .collapseAll: expanded = []
+            case .expandAll: expanded = Set(groups.map(\.id))
+            case .sort: prefs.sortAlphabetically(accountScoped)
+            case .archived: showArchived.toggle()
+            }
         }
     }
 
@@ -2999,5 +3044,34 @@ private struct TabReorder: ViewModifier {
                 withAnimation(Motion.smooth) { ws.moveTab(id, onto: tab.id) }
                 return true
             } isTargeted: { targeted = $0 }
+    }
+}
+
+/// Filter-menu actions that can be pinned as one-click buttons in the Projects header.
+enum AgentHeaderAction: String, CaseIterable, Identifiable {
+    case collapseAll, expandAll, sort, archived
+
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .collapseAll: return "Collapse All"
+        case .expandAll: return "Expand All"
+        case .sort: return "Sort A to Z"
+        case .archived: return "Show Archived Sessions"
+        }
+    }
+
+    func title(showArchived: Bool) -> String {
+        self == .archived ? (showArchived ? "Hide archived sessions" : "Show archived sessions") : menuTitle
+    }
+
+    func symbol(showArchived: Bool) -> String {
+        switch self {
+        case .collapseAll: return "rectangle.compress.vertical"
+        case .expandAll: return "rectangle.expand.vertical"
+        case .sort: return "textformat.abc"
+        case .archived: return showArchived ? "archivebox.fill" : "archivebox"
+        }
     }
 }

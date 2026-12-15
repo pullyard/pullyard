@@ -139,6 +139,7 @@ enum AppCommand: String, CaseIterable, Identifiable {
         case .back: return "⌘[  ⌘]"
         case .nextInQueue: return "⌥⌘↓  ⌥⌘↑"
         case .nextSession: return "⇧⌘]  ⇧⌘["
+        case .closeSession: return "⌘W  ⌥⌘W"
         default: return glyph
         }
     }
