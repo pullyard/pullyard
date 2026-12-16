@@ -235,7 +235,6 @@ final class Updater {
             let bundleID = Bundle.main.bundleIdentifier
             let version = release.version
             stagedApp = try await Task.detached { try Self.stage(dmg: dmg, version: version, bundleID: bundleID) }.value
-            WhatsNew.stash(release)
             state = .readyToRelaunch
         } catch {
             state = .failed(error.localizedDescription)

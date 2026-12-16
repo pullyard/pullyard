@@ -89,8 +89,13 @@ struct MainView: View {
             }
             .sheet(isPresented: $app.showOpenLink) { OpenLinkSheet() }
             .sheet(isPresented: $app.showQuickOpen) { AgentQuickOpen().environment(app) }
-            .sheet(item: Binding(get: { app.showOnboarding ? nil : WhatsNew.shared.pending }, set: { WhatsNew.shared.pending = $0 })) { WhatsNewSheet(notes: $0) }
-            .task { WhatsNew.shared.checkOnLaunch() }
+            .overlay {
+                if !app.showOnboarding, let notes = WhatsNew.shared.pending {
+                    WhatsNewPanel(release: notes) { WhatsNew.shared.pending = nil }
+                        .id(notes.id)
+                }
+            }
+            .task { await WhatsNew.shared.checkOnLaunch() }
             .confirmationDialog(
                 "Close “\(app.claude.pendingClose?.title ?? "")”?",
                 isPresented: Binding(get: { app.claude.pendingClose != nil }, set: { if !$0 { app.claude.pendingClose = nil } }),

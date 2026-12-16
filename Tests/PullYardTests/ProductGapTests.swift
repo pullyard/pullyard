@@ -110,14 +110,69 @@ final class ProductGapTests: XCTestCase {
         XCTAssertEqual(URLComponents(url: try XCTUnwrap(FeedbackLinks.url(.feature, appVersion: "1", macOS: "1", forge: "GitHub")), resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "enhancement")
     }
 
-    func testWhatsNewOnlyAfterAnUpdateWithNotes() {
-        let notes = WhatsNewNotes(version: "2.16.0", notes: "- New")
-        XCTAssertNil(WhatsNew.shouldShow(current: "2.16.0", lastSeen: nil, stashed: notes))
-        XCTAssertNil(WhatsNew.shouldShow(current: "2.16.0", lastSeen: "2.16.0", stashed: notes))
-        XCTAssertNil(WhatsNew.shouldShow(current: "2.16.0", lastSeen: "2.15.0", stashed: nil))
-        XCTAssertNil(WhatsNew.shouldShow(current: "2.17.0", lastSeen: "2.15.0", stashed: notes))
-        XCTAssertEqual(WhatsNew.shouldShow(current: "2.16.0", lastSeen: "2.15.0", stashed: notes), notes)
-        XCTAssertEqual(WhatsNew.lines("## Highlights\n- One\n\n* Two"), ["Highlights", "• One", "• Two"])
+    func testWhatsNewOnlyAfterAnUpdate() {
+        XCTAssertFalse(WhatsNew.isUpdate(current: "2.16.0", lastSeen: nil))
+        XCTAssertFalse(WhatsNew.isUpdate(current: "2.16.0", lastSeen: "2.16.0"))
+        XCTAssertFalse(WhatsNew.isUpdate(current: "2.15.0", lastSeen: "2.16.0"))
+        XCTAssertTrue(WhatsNew.isUpdate(current: "2.16.0", lastSeen: "2.15.0"))
+        XCTAssertTrue(WhatsNew.isUpdate(current: "2.16.1", lastSeen: "2.16.0"))
+    }
+
+    func testWhatsNewReadsTheChangelogEntryForMac() throws {
+        let html = """
+        <article class="release" id="v2.16.0">
+          <div class="side"><time class="date" datetime="2026-12-20">December 20, 2026</time></div>
+          <div class="body">
+            <h2>Boards &amp; more</h2>
+            <p class="lede">A <b>new</b> board.</p>
+            <div class="group g-new">
+              <h3><i></i>New</h3>
+              <ul>
+                <li data-os="mac windows linux"><b>Jira board.</b> Drag cards with <code>⌘</code> held &rarr; done.</li>
+                <li data-os="windows">Windows only.</li>
+                <li><b>Sort lists</b> by updated.</li>
+              </ul>
+            </div>
+            <div class="group g-fixed">
+              <h3><i></i>Fixed</h3>
+              <ul><li data-os="linux">Linux only.</li></ul>
+            </div>
+          </div>
+        </article>
+        <article class="release" id="v2.15.0">
+          <div class="body"><h2>Older</h2>
+            <div class="group g-improved"><h3><i></i>Improved</h3><ul><li>Faster.</li></ul></div>
+          </div>
+        </article>
+        """
+        let release = try XCTUnwrap(WhatsNewChangelog.parse(html, version: "2.16.0"))
+        XCTAssertEqual(release.title, "Boards & more")
+        XCTAssertEqual(release.lede, "A new board.")
+        XCTAssertEqual(release.date, "December 20, 2026")
+        XCTAssertEqual(release.groups.map(\.kind), [.new])
+        XCTAssertEqual(release.groups[0].title, "New")
+        XCTAssertEqual(release.groups[0].items.map(\.headline), ["Jira board", nil])
+        XCTAssertEqual(String(release.groups[0].items[0].text.characters), "Drag cards with ⌘ held → done.")
+        XCTAssertEqual(String(release.groups[0].items[1].text.characters), "Sort lists by updated.")
+        XCTAssertEqual(WhatsNewChangelog.versions(html), ["2.16.0", "2.15.0"])
+        XCTAssertNil(WhatsNewChangelog.parse(html, version: "2.17.0"))
+        XCTAssertEqual(WhatsNewChangelog.latest(html, upTo: "2.15.4")?.version, "2.15.0")
+        XCTAssertEqual(WhatsNewChangelog.latest(html, upTo: "2.17.0")?.version, "2.16.0")
+    }
+
+    func testWhatsNewPreviewHasEveryGroup() throws {
+        let release = try XCTUnwrap(WhatsNewPreview.release)
+        XCTAssertEqual(release.groups.map(\.kind), [.new, .improved, .fixed, .security])
+        XCTAssertEqual(release.itemCount, 16)
+    }
+
+    func testWhatsNewParsesTheShippedChangelog() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../docs/changelog.html")
+        let html = try String(contentsOf: url, encoding: .utf8)
+        let release = try XCTUnwrap(WhatsNewChangelog.parse(html, version: "2.15.0"))
+        XCTAssertFalse(release.title.isEmpty)
+        XCTAssertGreaterThan(release.itemCount, 5)
+        XCTAssertFalse(release.groups.flatMap(\.items).contains { String($0.text.characters).contains("<") || String($0.text.characters).contains("&") && String($0.text.characters).contains(";") })
     }
 
     func testMorningDigestDecision() {

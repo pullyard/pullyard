@@ -37,6 +37,7 @@ if [ ! -f Resources/AppIcon.icns ]; then
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/THIRD-PARTY-NOTICES.txt LICENSE "$APP/Contents/Resources/"
+cp docs/changelog.html "$APP/Contents/Resources/changelog.html"
 
 codesign --force --options runtime --sign "${SIGN_ID:--}" "$APP/Contents/Helpers/pullyard-mcp"
 codesign --force --options runtime --entitlements Resources/PullYard.entitlements --sign "${SIGN_ID:--}" "$APP"

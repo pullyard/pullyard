@@ -239,6 +239,7 @@ struct HelpCommands: View {
     var body: some View {
         Button("Welcome Tour") { withAnimation(Motion.smooth) { app.showOnboarding = true } }
             .disabled(app.phase != .loggedIn)
+        Button("What’s New in PullYard") { WhatsNew.shared.showCurrent() }
         Button("Keyboard Shortcuts") { openWindow(id: "shortcuts") }
             .keyboardShortcut(AppCommand.shortcuts)
         Button("PullYard Website") { openInBrowser("https://pullyard.app") }

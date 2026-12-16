@@ -154,6 +154,20 @@ struct SettingsView: View {
                     }
                     .disabled(Updater.shared.isBusy)
                 }
+                HStack {
+                    Text("Preview with sample notes")
+                        .foregroundStyle(Color.syMuted)
+                    Spacer()
+                    Button("What’s New") {
+                        NSApp.keyWindow?.performClose(nil)
+                        WhatsNew.shared.showPreview()
+                    }
+                    Button("Update available") {
+                        UpdatePreview.shared.start()
+                        openWindow(id: "update")
+                    }
+                    .disabled(Updater.shared.isBusy)
+                }
             } header: {
                 SettingsHeader(title: "Updates", icon: "arrow.down.circle", color: .syGreen)
             }
