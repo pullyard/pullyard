@@ -5,7 +5,8 @@ import Foundation
 enum SessionTitler {
     private static let instructions = """
     You name chat sessions. Reply with only a title for the user's request: 2 to 5 words, \
-    in the same language as the request, sentence case, no quotes, no trailing punctuation.
+    always in English (translate the request if it is in another language), sentence case, \
+    no quotes, no trailing punctuation.
     """
 
     /// Asks Claude (Haiku, no tools, no MCP, nothing saved) for a title.

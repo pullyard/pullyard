@@ -23,20 +23,37 @@ final class ChatTextView: NSTextView {
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
 
     override func paste(_ sender: Any?) {
-        let pb = NSPasteboard.general
-        if let png = pb.data(forType: .png) {
-            onPasteImage?(png, "image/png")
-            return
+        let images = Self.pastedImages(from: .general)
+        guard !images.isEmpty else { return pasteAsPlainText(sender) }
+        for image in images { onPasteImage?(image.data, image.type) }
+    }
+
+    /// Images on the pasteboard: copied image files (Finder), or image data
+    /// from a screenshot or another app. Screenshot tools often put the file
+    /// name next to the picture as plain text, so image data wins over text
+    /// unless the copy is rich text (a document that happens to hold a picture).
+    static func pastedImages(from pb: NSPasteboard) -> [(data: Data, type: String)] {
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let files = urls.compactMap { url -> (Data, String)? in
+            guard let type = UTType(filenameExtension: url.pathExtension.lowercased()), type.conforms(to: .image),
+                  let data = try? Data(contentsOf: url) else { return nil }
+            return image(data, type: type)
         }
-        if pb.string(forType: .string) == nil, let tiff = pb.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-            onPasteImage?(png, "image/png")
-            return
+        if !files.isEmpty { return files }
+        if !urls.isEmpty { return [] }
+        let types = pb.types ?? []
+        let rich = types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html)
+        if rich, pb.string(forType: .string)?.isEmpty == false { return [] }
+        for t in [NSPasteboard.PasteboardType.png, .init(UTType.jpeg.identifier), .init(UTType.gif.identifier), .init(UTType.webP.identifier), .init(UTType.heic.identifier), .tiff] {
+            if let data = pb.data(forType: t), let type = UTType(t.rawValue), let out = image(data, type: type) { return [out] }
         }
-        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], let img = urls.first(where: { ["png", "jpg", "jpeg", "gif", "webp"].contains($0.pathExtension.lowercased()) }), let data = try? Data(contentsOf: img) {
-            onPasteImage?(data, img.pathExtension.lowercased() == "png" ? "image/png" : img.pathExtension.lowercased() == "gif" ? "image/gif" : img.pathExtension.lowercased() == "webp" ? "image/webp" : "image/jpeg")
-            return
-        }
-        pasteAsPlainText(sender)
+        return []
+    }
+
+    private static func image(_ data: Data, type: UTType) -> (Data, String)? {
+        if let mime = [UTType.png: "image/png", .jpeg: "image/jpeg", .gif: "image/gif", .webP: "image/webp"][type] { return (data, mime) }
+        guard let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return (png, "image/png")
     }
 }
 
