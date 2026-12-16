@@ -166,8 +166,8 @@ final class AtlassianMCPAccounts {
             await describe(accountID)
             return accounts[index]
         }
-        let account = AtlassianMCPAccount(id: accountID, name: "Atlassian", slug: uniqueSlug("account"), serverURL: serverURL)
-        accounts.append(account)
+        let created = AtlassianMCPAccount(id: accountID, name: "Atlassian", slug: uniqueSlug("account"), serverURL: serverURL)
+        accounts.append(created)
         save()
         await describe(accountID)
         if let merged = mergeDuplicate(of: accountID) { return merged }
@@ -175,7 +175,7 @@ final class AtlassianMCPAccounts {
             let guess = accounts[i].sites.first.flatMap { URL(string: $0)?.host }.map(JiraConnections.shortName) ?? accounts[i].email?.split(separator: "@").first.map(String.init)
             if let guess { rename(accountID, to: guess) }
         }
-        return self.account(accountID) ?? account
+        return self.account(accountID) ?? created
     }
 
     func rename(_ id: String, to raw: String) {
