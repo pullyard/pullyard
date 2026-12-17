@@ -1125,16 +1125,23 @@
       const spark = document.getElementById("o-spark");
       if (snaps.length > 1) lineChart(spark, { compact: true, height: 56, area: true, labels: snaps.map(x => ({ short: shortDate(x.d), long: longDate(x.d) })), series: [{ name: "Downloads", color: "var(--accent)", values: snaps.map(x => totalFor(x.dl, x.up, "all")) }] });
       else spark.replaceChildren();
-      let split = document.getElementById("o-split");
-      if (!split) {
-        split = h("div", { class: "split", id: "o-split" });
-        spark.after(split);
-      }
-      split.replaceChildren(
-        h("div", { class: "split-bar", role: "img", "aria-label": PLATFORMS.map(p => `${p.name} ${pct(d.agg.dl[p.id], total)}`).join(", ") },
-          PLATFORMS.map(p => h("span", { style: { "flex-grow": d.agg.dl[p.id] || 0, background: p.color } }))),
-        h("ul", { class: "split-keys" }, PLATFORMS.map(p =>
-          h("li", null, h("i", { class: "key-rect", style: { background: p.color } }), h("span", null, p.name), h("b", null, nf.format(d.agg.dl[p.id] || 0))))));
+      const rel = d.agg.rows.filter(r => PLATFORMS.some(p => r.dl[p.id] > 0));
+      const latest = [...rel].reverse().find(r => !r.pre);
+      const first = rel[0];
+      document.getElementById("o-facts").replaceChildren(...[
+        latest ? ["Latest release", `v${latest.tag}`, `${nf.format(totalFor(latest.dl, latest.up, "all"))} · ${ago(Date.parse(latest.date))}`] : null,
+        ["Releases", nf.format(rel.length), first ? `since ${shortDate(first.date)}` : ""],
+        ["Auto-updates", nf.format(total - est), pct(total - est, total)]
+      ].filter(Boolean).map(([k, v, sub]) => h("div", null, h("dt", null, k), h("dd", null, h("b", null, v), sub ? h("span", null, sub) : null))));
+      if (latest) setText("o-meta", `${REPO} · v${latest.tag} published ${ago(Date.parse(latest.date))}`);
+      const recent = rel.slice(-16);
+      setText("o-releases-sub", recent.length < rel.length ? `· last ${recent.length} of ${rel.length}` : "");
+      stackedColumns(document.getElementById("o-releases"), {
+        height: 280,
+        ariaLabel: "Downloads per release, stacked by platform",
+        cats: recent.map(r => ({ short: r.tag, long: `v${r.tag} · ${shortDate(r.date)}${r.pre ? " · pre-release" : ""}` })),
+        series: PLATFORMS.map(p => ({ name: p.name, color: p.color, values: recent.map(r => countFor(r.dl, r.up, p.id, "all")) }))
+      });
 
       const plat = card("o-platforms");
       const platBox = h("div"), kindBox = h("div");
@@ -1157,17 +1164,16 @@
       setText("o-clicks-sub", sum.visitors ? `${Math.round((sum.clicks / sum.visitors) * 100)} per 100 visitors` : "");
     } else {
       const text = conn.umami === "off" ? "Connect Umami" : conn.umami === "error" ? "Fix connection" : "Loading…";
-      for (const id of ["o-visitors", "o-clicks"]) setNode(id, conn.umami === "pending" ? h("span", { class: "skel" }) : lockedValue(text, "umami"));
-      setText("o-visitors-sub", "");
-      setText("o-clicks-sub", "");
+      for (const id of ["o-visitors", "o-clicks"]) setNode(id, conn.umami === "pending" ? h("span", { class: "skel" }) : h("span", { class: "dash" }, "—"));
+      for (const id of ["o-visitors-sub", "o-clicks-sub"]) conn.umami === "pending" ? setText(id, "") : setNode(id, lockedValue(text, "umami"));
     }
 
     if (d && d.traffic) {
       setText("o-repo", nf.format(d.traffic.views.uniques));
       setText("o-repo-sub", `${nf.format(d.traffic.views.count)} views`);
     } else if (d) {
-      setNode("o-repo", lockedValue(state.token ? "Fix token" : "Add GitHub token", "github"));
-      setText("o-repo-sub", "");
+      setNode("o-repo", h("span", { class: "dash" }, "—"));
+      setNode("o-repo-sub", lockedValue(state.token ? "Fix token" : "Add GitHub token", "github"));
     }
 
     if (d && d.repo) {
@@ -1249,7 +1255,26 @@
     const hc = card("history");
     const snaps = d.snaps || [];
     if (snaps.length < 2) {
-      empty(hc.chart, "The trend starts today. Open this page again tomorrow to see it grow.");
+      const byDate = rows.filter(r => PLATFORMS.some(p => r.dl[p.id] > 0)).slice().sort((x, y) => Date.parse(x.date) - Date.parse(y.date));
+      hc.chart.replaceChildren();
+      if (byDate.length < 2) {
+        empty(hc.chart, "The trend starts today. Open this page again tomorrow to see it grow.");
+      } else {
+        const host = h("div");
+        hc.chart.append(legend(PLATFORMS, "line"), host);
+        const run = Object.fromEntries(PLATFORMS.map(p => [p.id, 0]));
+        const points = byDate.map(r => {
+          for (const p of PLATFORMS) run[p.id] += countFor(r.dl, r.up, p.id, mode);
+          return { r, v: { ...run } };
+        });
+        lineChart(host, {
+          height: 220,
+          ariaLabel: "Running total of downloads by release date, per platform.",
+          labels: points.map(x => ({ short: shortDate(x.r.date), long: `v${x.r.tag} · ${longDate(String(x.r.date).slice(0, 10))}` })),
+          series: PLATFORMS.map(p => ({ name: p.name, color: p.color, values: points.map(x => x.v[p.id]) }))
+        });
+        hc.chart.append(h("p", { class: "note-inline" }, "Running total by release date until daily history builds up."));
+      }
     } else {
       const days = dailyRange(snaps[0].d, snaps[snaps.length - 1].d);
       const byDay = Object.fromEntries(snaps.map(x => [x.d, x]));

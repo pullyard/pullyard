@@ -52,6 +52,9 @@
   <p class="banner" id="banner" role="alert" hidden></p>
 
   <section class="panel" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="-1">
+    <div class="section-h">
+      <div><h2>Overview</h2><p class="section-sub" id="o-meta">PullYard downloads, website and repository in one place</p></div>
+    </div>
     <article class="setup" id="setup" hidden>
       <div>
         <h2>Finish setting up</h2>
@@ -62,11 +65,18 @@
 
     <div class="overview-kpis">
       <article class="tile tile-hero">
-        <div class="tile-head" data-icon="download" data-tone="blue"><h2 class="tile-label">Downloads</h2><button class="help" type="button" data-help="downloads" aria-label="About downloads">?</button></div>
-        <p class="tile-value" id="o-downloads">–</p>
-        <p class="tile-sub" id="o-downloads-sub"></p>
-        <div class="spark" id="o-spark"></div>
-        <button class="goto" type="button" data-goto="downloads">Open downloads <span aria-hidden="true">→</span></button>
+        <div class="hero-main">
+          <div class="tile-head" data-icon="download" data-tone="blue"><h2 class="tile-label">Downloads</h2><button class="help" type="button" data-help="downloads" aria-label="About downloads">?</button></div>
+          <p class="tile-value" id="o-downloads">–</p>
+          <p class="tile-sub" id="o-downloads-sub"></p>
+          <dl class="facts" id="o-facts"></dl>
+          <div class="spark" id="o-spark"></div>
+          <button class="goto" type="button" data-goto="downloads">Open downloads <span aria-hidden="true">→</span></button>
+        </div>
+        <div class="hero-chart">
+          <p class="hero-chart-t">Downloads per release <span id="o-releases-sub"></span></p>
+          <div id="o-releases"></div>
+        </div>
       </article>
       <article class="tile">
         <div class="tile-head" data-icon="users" data-tone="violet"><h2 class="tile-label">Website visitors · 30 days</h2><button class="help" type="button" data-help="siteVisitors" aria-label="About website visitors">?</button></div>
