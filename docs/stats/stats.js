@@ -16,15 +16,15 @@
   const regionNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames([LOCALE, "en"], { type: "region" }) : null;
   const languageNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames([LOCALE, "en"], { type: "language" }) : null;
   const DOWNLOAD_PLATFORMS = [
-    { id: "macos", name: "macOS", color: "var(--c1)" },
-    { id: "windows", name: "Windows", color: "var(--c2)" },
-    { id: "linux", name: "Linux", color: "var(--c3)" }
+    { id: "macos", name: "macOS", color: "var(--mac)" },
+    { id: "windows", name: "Windows", color: "var(--win)" },
+    { id: "linux", name: "Linux", color: "var(--lin)" }
   ];
   const ACTION_NAMES = { github: "GitHub repo", "releases-page": "Releases page", "copy-command": "Install command copied", "download-other": "Other file" };
   const PLATFORMS = [
-    { id: "mac", name: "macOS", color: "var(--c1)" },
-    { id: "win", name: "Windows", color: "var(--c2)" },
-    { id: "linux", name: "Linux", color: "var(--c3)" }
+    { id: "mac", name: "macOS", color: "var(--mac)" },
+    { id: "win", name: "Windows", color: "var(--win)" },
+    { id: "linux", name: "Linux", color: "var(--lin)" }
   ];
   const STALE_MS = 60 * 60 * 1000;
   const DAY_MS = 86400000;
@@ -367,7 +367,7 @@
     host.append(h("ul", { class: "hbars" }, rows.map(r =>
       h("li", { class: "hrow" },
         h("span", { class: "hlabel" }, r.color ? h("i", { class: "key-rect", style: { background: r.color } }) : null, r.icon ? h("b", { class: "hflag", "aria-hidden": "true" }, r.icon) : null, h("span", { title: r.title || r.label }, r.label), r.tag ? h("em", { class: "htag", title: r.tagTitle || null }, r.tag) : null),
-        h("span", { class: "htrack" }, h("span", { class: "hfill", style: { width: (r.value / max) * 100 + "%", "--bar": r.color || color || "var(--c1)" } })),
+        h("span", { class: "htrack" }, h("span", { class: "hfill", style: { width: (r.value / max) * 100 + "%", "--bar": r.color || color || "var(--bar-n)" } })),
         h("span", { class: "hval" }, nf.format(r.value), r.sub ? h("small", null, r.sub) : null)))));
   }
 
@@ -777,7 +777,7 @@
     return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
   };
 
-  const TONES = { blue: "var(--c1)", coral: "var(--c2)", green: "var(--c3)", violet: "var(--c4)", amber: "var(--c5)", cyan: "var(--c6)" };
+  const TONES = { blue: "var(--spark)", coral: "var(--spark)", green: "var(--spark)", violet: "var(--spark)", amber: "var(--spark)", cyan: "var(--spark)" };
   const ICONS = {
     users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75",
     visits: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4 M10 17l5-5-5-5 M15 12H3",
@@ -833,7 +833,7 @@
   }
 
   function tileIcon(name, tone) {
-    return h("span", { class: "tile-ico", style: { "--tone": TONES[tone] || TONES.blue } }, icon(name));
+    return null;
   }
 
   function deltaPill(delta, label) {
@@ -863,7 +863,6 @@
   function showEmpty(box, cfg) {
     box.hidden = false;
     box.replaceChildren(
-      h("div", { class: "empty-icon", "aria-hidden": "true" }, cfg.icon || "i"),
       h("div", null,
         h("h3", null, cfg.title),
         h("p", null, cfg.text),
@@ -925,8 +924,8 @@
 
     const tc = card("ws-traffic");
     const series = [
-      { name: "Page views", color: "var(--c1)", values: days.map(k => pv[k] || 0) },
-      { name: "Visits", color: "var(--c2)", values: days.map(k => ss[k] || 0) }
+      { name: "Page views", color: "var(--accent)", values: days.map(k => pv[k] || 0) },
+      { name: "Visits", color: "var(--second)", values: days.map(k => ss[k] || 0) }
     ];
     const label = k => ({ short: shortDate(k + "T00:00:00Z"), long: longDate(k + "T00:00:00Z") });
     tc.chart.replaceChildren();
@@ -953,8 +952,8 @@
     }
 
     const rows = (list, name) => list.filter(e => e.x).map(e => ({ label: name ? name(e.x) : e.x, value: num(e.y) }));
-    hbars(card("ws-channels").chart, rows(d.channels, x => CHANNEL_NAMES[x] || words(x)).sort((a, b) => b.value - a.value), "var(--c1)");
-    hbars(card("ws-referrers").chart, rows(d.referrers), "var(--c1)");
+    hbars(card("ws-channels").chart, rows(d.channels, x => CHANNEL_NAMES[x] || words(x)).sort((a, b) => b.value - a.value), "var(--bar-n)");
+    hbars(card("ws-referrers").chart, rows(d.referrers), "var(--bar-n)");
     renderLocations(d, sum.visitors);
 
     const pc = card("ws-pages");
@@ -969,8 +968,8 @@
     } else {
       const a = h("div"), b = h("div");
       cc.chart.append(h("h4", { class: "sub-h first" }, "Source"), a, h("h4", { class: "sub-h" }, "Campaign"), b);
-      hbars(a, src, "var(--c1)");
-      hbars(b, camp, "var(--c1)");
+      hbars(a, src, "var(--bar-n)");
+      hbars(b, camp, "var(--bar-n)");
     }
 
     const tech = card("ws-tech").chart;
@@ -1029,7 +1028,7 @@
     });
     const shown = state.ws.locAll ? all : all.slice(0, LOCATION_TOP);
     lc.chart.style.setProperty("--rows", Math.ceil(shown.length / 2));
-    hbars(lc.chart, shown, "var(--c1)");
+    hbars(lc.chart, shown, "var(--bar-n)");
 
     const bots = (d.cities || []).filter(e => DATA_CENTER_CITIES.has(e.x)).reduce((a, e) => a + num(e.y), 0);
     const note = document.getElementById("ws-loc-note");
@@ -1124,8 +1123,18 @@
         setText("o-downloads-sub", `About ${nf.format(est)} new installs, the rest are auto-updates`);
       }
       const spark = document.getElementById("o-spark");
-      if (snaps.length > 1) lineChart(spark, { compact: true, height: 56, area: true, labels: snaps.map(x => ({ short: shortDate(x.d), long: longDate(x.d) })), series: [{ name: "Downloads", color: "var(--c1)", values: snaps.map(x => totalFor(x.dl, x.up, "all")) }] });
+      if (snaps.length > 1) lineChart(spark, { compact: true, height: 56, area: true, labels: snaps.map(x => ({ short: shortDate(x.d), long: longDate(x.d) })), series: [{ name: "Downloads", color: "var(--accent)", values: snaps.map(x => totalFor(x.dl, x.up, "all")) }] });
       else spark.replaceChildren();
+      let split = document.getElementById("o-split");
+      if (!split) {
+        split = h("div", { class: "split", id: "o-split" });
+        spark.after(split);
+      }
+      split.replaceChildren(
+        h("div", { class: "split-bar", role: "img", "aria-label": PLATFORMS.map(p => `${p.name} ${pct(d.agg.dl[p.id], total)}`).join(", ") },
+          PLATFORMS.map(p => h("span", { style: { "flex-grow": d.agg.dl[p.id] || 0, background: p.color } }))),
+        h("ul", { class: "split-keys" }, PLATFORMS.map(p =>
+          h("li", null, h("i", { class: "key-rect", style: { background: p.color } }), h("span", null, p.name), h("b", null, nf.format(d.agg.dl[p.id] || 0))))));
 
       const plat = card("o-platforms");
       const platBox = h("div"), kindBox = h("div");
@@ -1174,7 +1183,7 @@
       setText("o-sources-sub", "Website visitors by channel · 30 days");
       const box = h("div");
       sc.chart.append(box);
-      hbars(box, ws.channels.filter(e => e.x).map(e => ({ label: CHANNEL_NAMES[e.x] || words(e.x), value: num(e.y) })).sort((a, b) => b.value - a.value).slice(0, 6), "var(--c1)");
+      hbars(box, ws.channels.filter(e => e.x).map(e => ({ label: CHANNEL_NAMES[e.x] || words(e.x), value: num(e.y) })).sort((a, b) => b.value - a.value).slice(0, 6), "var(--bar-n)");
       if (ws.countries.length) {
         sc.chart.append(h("h4", { class: "sub-h" }, "Top countries"));
         const c = h("div");
@@ -1186,7 +1195,7 @@
       setText("o-sources-sub", "Sites that sent people to the GitHub repo · 14 days");
       const box = h("div");
       sc.chart.append(box);
-      hbars(box, d.traffic.referrers.slice(0, 6).map(r => ({ label: r.referrer, value: r.count, sub: `${nf.format(r.uniques)} unique` })), "var(--c1)");
+      hbars(box, d.traffic.referrers.slice(0, 6).map(r => ({ label: r.referrer, value: r.count, sub: `${nf.format(r.uniques)} unique` })), "var(--bar-n)");
       sc.chart.append(h("p", { class: "note-inline" }, "Website sources appear here once Umami has visits."));
     } else {
       setText("o-sources-sub", "");
@@ -1350,8 +1359,8 @@
       const tc = card("traffic");
       tc.chart.replaceChildren();
       const series = [
-        { name: totalName, color: "var(--c1)", values: days.map(k => valueAt(k, "c")) },
-        { name: uniqName, color: "var(--c2)", values: days.map(k => valueAt(k, "u")) }
+        { name: totalName, color: "var(--accent)", values: days.map(k => valueAt(k, "c")) },
+        { name: uniqName, color: "var(--second)", values: days.map(k => valueAt(k, "u")) }
       ];
       const host = h("div");
       tc.chart.append(legend(series, "line"), host);
@@ -1359,7 +1368,7 @@
       table(tc.table, [{ key: "d", label: "Date" }, { key: "c", label: totalName, num: true }, { key: "u", label: uniqName, num: true }],
         [...days].reverse().map(k => ({ d: longDate(k), c: valueAt(k, "c"), u: valueAt(k, "u") })));
 
-      hbars(card("referrers").chart, d.traffic.referrers.slice(0, 10).map(r => ({ label: r.referrer, value: r.count, sub: `${nf.format(r.uniques)} unique` })), "var(--c1)");
+      hbars(card("referrers").chart, d.traffic.referrers.slice(0, 10).map(r => ({ label: r.referrer, value: r.count, sub: `${nf.format(r.uniques)} unique` })), "var(--bar-n)");
 
       const pc = card("paths");
       if (!d.traffic.paths.length) empty(pc.table, "No page views in the last 14 days");
@@ -1394,7 +1403,7 @@
       const days = dailyRange(from, dayKey(Date.now()));
       let i = 0, cum = 0;
       const values = days.map(k => { while (i < stars.length && dayKey(stars[i].starred_at) <= k) { cum++; i++; } return cum; });
-      lineChart(sc.chart, { height: 220, area: true, ariaLabel: "Total stars per day. Use arrow keys to move between days.", labels: days.map(k => ({ short: shortDate(k), long: longDate(k) })), series: [{ name: "Stars", color: "var(--c1)", values }] });
+      lineChart(sc.chart, { height: 220, area: true, ariaLabel: "Total stars per day. Use arrow keys to move between days.", labels: days.map(k => ({ short: shortDate(k), long: longDate(k) })), series: [{ name: "Stars", color: "var(--accent)", values }] });
       setText("stars-sub", `Since the repo was created on ${shortDate(d.repo.created_at)}`);
       table(sc.table, [{ key: "d", label: "Date" }, { key: "who", label: "Starred by" }, { key: "n", label: "Total", num: true }],
         stars.map((x, k) => ({ d: longDate(x.starred_at), who: x.user.login, n: k + 1 })).reverse());
@@ -1555,8 +1564,10 @@
     }
     const on = nav.querySelector('[aria-selected="true"]');
     if (!on) return;
-    ink.style.setProperty("width", Math.max(0, on.offsetWidth - 20) + "px");
-    ink.style.setProperty("transform", `translateX(${on.offsetLeft + 10}px)`);
+    const cs = getComputedStyle(on);
+    const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0;
+    ink.style.setProperty("width", Math.max(0, on.offsetWidth - pl - pr) + "px");
+    ink.style.setProperty("transform", `translateX(${on.offsetLeft + pl}px)`);
   }
 
   function refreshInks() {
