@@ -40,19 +40,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// ⌘W in the main window closes the agent session on screen rather than the whole window.
-    /// Other windows (detail, settings, shortcuts) and every other section keep the usual ⌘W.
+    /// ⌘W never closes the main window. It closes the agent session on screen when there is one,
+    /// and otherwise does nothing. Other windows (detail, settings, shortcuts) keep the usual ⌘W.
     private static func closeSessionInsteadOfWindow(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard mods == .command, event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
         guard let window = event.window ?? NSApp.keyWindow,
-              window.identifier?.rawValue.hasPrefix("main") == true,
-              window.attachedSheet == nil,
-              let app, app.phase == .loggedIn, app.section == .claude,
-              let ws = workspace, ws.pendingClose == nil,
-              let tab = ws.selectedTab
+              window.identifier?.rawValue.hasPrefix("main") == true
         else { return false }
-        ws.requestClose(tab)
+        if window.attachedSheet == nil,
+           let app, app.phase == .loggedIn, app.section == .claude,
+           let ws = workspace, ws.pendingClose == nil,
+           let tab = ws.selectedTab {
+            ws.requestClose(tab)
+        }
         return true
     }
 
