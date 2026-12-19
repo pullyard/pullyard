@@ -61,7 +61,7 @@ enum ClaudeLauncher {
             return
         }
         if target == .desktop {
-            guard let bin = claudeBinary else { throw APIError(message: "claude CLI not found") }
+            guard let bin = claudeBinary else { throw APIError(message: "Claude Code isn’t installed. Install it, then try again.") }
             copyToPasteboard(prompt)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)

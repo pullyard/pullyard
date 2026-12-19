@@ -21,7 +21,41 @@ enum Main {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var workspace: ClaudeWorkspace?
+    static weak var app: AppModel?
     static var flushDrafts: (() -> Void)?
+    private var closeKeyMonitor: Any?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        closeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            Self.closeSessionInsteadOfWindow(event) ? nil : event
+        }
+    }
+
+    /// Closing a window (⌘W or the red button) never quits; only ⌘Q / Quit does.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Clicking the Dock icon with no window open brings the main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MenuBarStatusItem.shared.openWindow?("main") }
+        return true
+    }
+
+    /// ⌘W never closes the main window. It closes the agent session on screen when there is one,
+    /// and otherwise does nothing. Other windows (detail, settings, shortcuts) keep the usual ⌘W.
+    private static func closeSessionInsteadOfWindow(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command, event.charactersIgnoringModifiers?.lowercased() == "w" else { return false }
+        guard let window = event.window ?? NSApp.keyWindow,
+              window.identifier?.rawValue.hasPrefix("main") == true
+        else { return false }
+        if window.attachedSheet == nil,
+           let app, app.phase == .loggedIn, app.section == .claude,
+           let ws = workspace, ws.pendingClose == nil,
+           let tab = ws.selectedTab {
+            ws.requestClose(tab)
+        }
+        return true
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Self.flushDrafts?()
@@ -41,20 +75,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct PullYardApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var app = AppModel()
+    @State private var app: AppModel
+
+    init() {
+        let app = AppModel()
+        _app = State(initialValue: app)
+        DispatchQueue.main.async {
+            ScrollActivity.start()
+            ScrollProbe.start(app: app)
+            ChatFixture.start(app: app)
+        }
+    }
 
     var body: some Scene {
         Window("PullYard", id: "main") {
             ThemedRoot {
-                RootView()
-                    .environment(app)
-                    .frame(minWidth: 960, minHeight: 600)
-                    .onOpenURL { app.handle(url: $0) }
+                WindowRootFrame(minWidth: 960, minHeight: 600) {
+                    RootView()
+                        .environment(app)
+                        .onOpenURL { app.handle(url: $0) }
+                        .modifier(MenuBarStatusAttach(app: app))
+                }
             }
         }
         .defaultSize(width: 1380, height: 860)
         .commands {
+            CommandGroup(after: .newItem) {
+                OpenInNewWindowCommand(app: app)
+            }
             ToolbarCommands()
+            SidebarCommands()
+            CommandMenu("Pull Request") {
+                PullRequestCommands(app: app)
+            }
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton()
                 Button("Buy Me a Pizza…") { openInBrowser(Support.pizzaURL) }
@@ -62,12 +115,12 @@ struct PullYardApp: App {
             CommandGroup(after: .pasteboard) {
                 Divider()
                 Button("Copy Short Link") { if let ref = app.frontItem { app.copyShortLink(ref) } }
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .keyboardShortcut(AppCommand.copyShortLink)
                     .disabled(app.frontItem == nil)
             }
             CommandGroup(after: .toolbar) {
                 Button("Refresh") { app.refresh() }
-                    .keyboardShortcut("r")
+                    .keyboardShortcut(AppCommand.refresh)
                     .disabled(app.phase != .loggedIn)
                 BlameCommand()
                 Divider()
@@ -76,51 +129,56 @@ struct PullYardApp: App {
             }
             CommandMenu("Go") {
                 Button("Command Palette…") { app.showCommandPalette.toggle() }
-                    .keyboardShortcut("k")
+                    .keyboardShortcut(AppCommand.palette)
                     .disabled(app.phase != .loggedIn)
                 Button("Open by Link…") { app.showOpenLink = true }
-                    .keyboardShortcut("l")
+                    .keyboardShortcut(AppCommand.openLink)
                     .disabled(app.phase != .loggedIn || app.forge != nil)
                 Button("Back") { app.goBack() }
-                    .keyboardShortcut("[")
+                    .keyboardShortcut(AppCommand.back)
                     .disabled(app.detailPath.isEmpty || app.section == .claude)
                 Button("Forward") { app.goForward() }
-                    .keyboardShortcut("]")
+                    .keyboardShortcut(AppCommand.forward)
                     .disabled(app.forwardRoutes.isEmpty || app.section == .claude)
                 Divider()
                 GoSectionCommands(app: app)
                 Divider()
                 Button("Go to Session…") { app.showQuickOpen = true }
-                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .keyboardShortcut(AppCommand.goToSession)
                     .disabled(app.phase != .loggedIn)
                 Button("New Agent Session") { app.newAgentSession() }
-                    .keyboardShortcut("n")
+                    .keyboardShortcut(AppCommand.newSession)
                     .disabled(app.phase != .loggedIn)
                 Button("Close Session") { if let tab = app.claude.selectedTab { app.claude.requestClose(tab) } }
-                    .keyboardShortcut("w", modifiers: [.command, .option])
+                    .keyboardShortcut(AppCommand.closeSession)
                     .disabled(app.section != .claude || app.claude.selectedTab == nil)
                 Button("Next Session") { app.claude.cycleTab(1) }
-                    .keyboardShortcut("]", modifiers: [.command, .shift])
+                    .keyboardShortcut(AppCommand.nextSession)
                     .disabled(app.phase != .loggedIn || app.section != .claude)
                 Button("Previous Session") { app.claude.cycleTab(-1) }
-                    .keyboardShortcut("[", modifiers: [.command, .shift])
+                    .keyboardShortcut(AppCommand.previousSession)
                     .disabled(app.phase != .loggedIn || app.section != .claude)
                 Divider()
                 Button("Lock Now") { app.lockNow() }
-                    .keyboardShortcut("l", modifiers: [.command, .control])
+                    .keyboardShortcut(AppCommand.lock)
                     .disabled(!app.canLock)
             }
             CommandGroup(replacing: .help) {
-                HelpCommands()
+                HelpCommands(app: app)
             }
         }
 
-        MenuBarExtra(isInserted: Binding(get: { app.showMenuBar }, set: { app.showMenuBar = $0 })) {
-            ThemedRoot { MenuBarView().environment(app) }
-        } label: {
-            MenuBarLabel(app: app)
+        WindowGroup("Detail", for: Route.self) { $route in
+            ThemedRoot {
+                if let route {
+                    WindowRootFrame(minWidth: 720, minHeight: 520) {
+                        DetachedRouteWindow(route: route).environment(app)
+                    }
+                }
+            }
         }
-        .menuBarExtraStyle(.window)
+        .defaultSize(width: 1120, height: 820)
+        .commandsRemoved()
 
         Window("Software Update", id: "update") {
             ThemedRoot { UpdateView() }
@@ -151,6 +209,9 @@ struct GoSectionCommands: View {
     var body: some View {
         let forge = app.forge != nil
         Group {
+        if !forge {
+            Button("Overview") { app.section = .overview }.keyboardShortcut(AppCommand.overview)
+        }
         Button("Review Requests") { app.section = .prs(.reviewRequested) }
             .keyboardShortcut("1")
             .disabled(forge && !app.forgeSupports(.prs(.reviewRequested)))
@@ -173,68 +234,36 @@ struct GoSectionCommands: View {
 }
 
 struct HelpCommands: View {
+    let app: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        Button("Welcome Tour") { withAnimation(Motion.smooth) { app.showOnboarding = true } }
+            .disabled(app.phase != .loggedIn)
+        Button("What’s New in PullYard") { WhatsNew.shared.showCurrent() }
         Button("Keyboard Shortcuts") { openWindow(id: "shortcuts") }
-            .keyboardShortcut("/", modifiers: .command)
+            .keyboardShortcut(AppCommand.shortcuts)
         Button("PullYard Website") { openInBrowser("https://pullyard.app") }
-        Button("Report an Issue…") { openInBrowser("https://github.com/pullyard/pullyard/issues") }
+        Divider()
+        Button("Report a Problem…") { FeedbackLinks.open(.problem, provider: app.provider) }
+        Button("Suggest a Feature…") { FeedbackLinks.open(.feature, provider: app.provider) }
     }
 }
 
 struct ShortcutsView: View {
-    private static let groups: [(title: String, rows: [(keys: String, action: String)])] = [
-        ("Navigation", [
-            ("⌘K", "Command palette"),
-            ("⌘L", "Open by link"),
-            ("⌘1 – ⌘6", "Review requests, mine, notifications, repositories, projects, agents"),
-            ("⌘[  ⌘]", "Back and forward"),
-            ("⌃⌘S", "Show or hide the sidebar"),
-            ("⌘R", "Refresh"),
-            ("⌃⌘L", "Lock now")
-        ]),
-        ("Pull request", [
-            ("⌥⌘1 – ⌥⌘9", "Switch tab"),
-            ("⇧⌘R", "Write review"),
-            ("⇧⌘A", "Approve"),
-            ("⇧⌘M", "Merge"),
-            ("⇧⌘C", "Copy short link"),
-            ("⌘↩", "Send comment")
-        ]),
-        ("Files changed", [
-            ("N  P", "Next and previous file"),
-            ("]  [", "Next and previous hunk"),
-            ("C  ⇧C", "Next and previous comment"),
-            ("V", "Mark file as viewed"),
-            ("W", "Wrap lines"),
-            ("S", "Split view")
-        ]),
-        ("Agents", [
-            ("⌘N", "New agent session"),
-            ("⇧⌘K", "Go to session"),
-            ("⇧⌘]  ⇧⌘[", "Next and previous session"),
-            ("⌥⌘W", "Close session")
-        ]),
-        ("View", [
-            ("⌘+  ⌘−  ⌘0", "Text size"),
-            ("⌥⌘B", "Blame")
-        ])
-    ]
-
     var body: some View {
-        ScrollView {
+        PYScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                ForEach(Self.groups, id: \.title) { group in
+                ForEach(CommandGroupKind.allCases, id: \.self) { group in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(group.title).font(.syHeadline).foregroundStyle(Color.syText)
-                        ForEach(group.rows, id: \.keys) { row in
+                        Text(group.rawValue).font(.syHeadline).foregroundStyle(Color.syText)
+                        ForEach(AppCommand.listed(in: group)) { command in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Text(row.keys)
+                                Text(command.listGlyph)
                                     .font(.syCallout.monospaced())
                                     .foregroundStyle(Color.syText)
                                     .frame(width: 130, alignment: .leading)
-                                Text(row.action).font(.syCallout).foregroundStyle(Color.syMuted)
+                                Text(command.listTitle).font(.syCallout).foregroundStyle(Color.syMuted)
                                 Spacer(minLength: 0)
                             }
                             .accessibilityElement(children: .combine)
@@ -244,8 +273,8 @@ struct ShortcutsView: View {
             }
             .padding(20)
         }
-        .frame(width: 520, height: 560)
-        .surface(.panel)
+        .frame(width: 520, height: 600)
+        .glassSheetBackground()
     }
 }
 
@@ -254,13 +283,13 @@ struct TextZoomCommands: View {
 
     var body: some View {
         Button("Actual Size") { zoom.reset() }
-            .keyboardShortcut("0")
+            .keyboardShortcut(AppCommand.actualSize)
             .disabled(zoom.isDefault)
         Button("Zoom In") { zoom.zoomIn() }
-            .keyboardShortcut("+")
+            .keyboardShortcut(AppCommand.zoomIn)
             .disabled(!zoom.canZoomIn)
         Button("Zoom Out") { zoom.zoomOut() }
-            .keyboardShortcut("-")
+            .keyboardShortcut(AppCommand.zoomOut)
             .disabled(!zoom.canZoomOut)
     }
 }
@@ -281,7 +310,7 @@ struct BlameCommand: View {
 
     var body: some View {
         Toggle("Blame", isOn: Binding(get: { blame ?? false }, set: { blame = $0 }))
-            .keyboardShortcut("b", modifiers: [.command, .option])
+            .keyboardShortcut(AppCommand.blame)
             .disabled(blame == nil)
     }
 }

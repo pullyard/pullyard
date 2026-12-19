@@ -1,24 +1,19 @@
 import SwiftUI
 
-struct MenuBarLabel: View {
+struct MenuBarStatusAttach: ViewModifier {
     let app: AppModel
+    @Environment(\.openWindow) private var openWindow
 
-    var body: some View {
-        let count = app.reviewRequestCount
-        if count > 0 {
-            HStack(spacing: 2) {
-                Image(systemName: "ferry").accessibilityLabel("PullYard")
-                Text("\(count)")
-            }
-        } else {
-            Image(systemName: "ferry").accessibilityLabel("PullYard")
+    func body(content: Content) -> some View {
+        content.onAppear {
+            MenuBarStatusItem.shared.openWindow = { id in openWindow(id: id) }
+            MenuBarStatusItem.shared.attach(app)
         }
     }
 }
 
 struct MenuBarView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openWindow) private var openWindow
     @State private var rows = RowAppearTracker()
     @State private var ready = false
     @State private var refreshing = false
@@ -33,7 +28,7 @@ struct MenuBarView: View {
                 }
                 Spacer()
                 if refreshing {
-                    ProgressView().controlSize(.small).accessibilityLabel("Refreshing")
+                    PYLoader(size: 16).accessibilityLabel("Refreshing")
                 } else {
                     Button {
                         refreshing = true
@@ -52,7 +47,7 @@ struct MenuBarView: View {
             .background(Theme.isBrand ? Color.syBar : Color.clear)
             Rectangle().fill(Color.syLine).frame(height: 1)
             if let until = app.rateLimitedUntil {
-                Label("\(app.provider.title) rate limit — live updates paused until \(until.formatted(date: .omitted, time: .shortened))", systemImage: "hourglass")
+                Label("\(app.provider.title) rate limit reached. Updates resume at \(until.formatted(date: .omitted, time: .shortened)).", systemImage: "hourglass")
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
                     .padding(.horizontal, 12)
@@ -60,12 +55,12 @@ struct MenuBarView: View {
                 Rectangle().fill(Color.syLine).frame(height: 1)
             }
             if let error = app.syncError, app.rateLimitedUntil == nil {
-                Label("Can't refresh — showing the last known data", systemImage: "wifi.exclamationmark")
+                Label(RefreshFailure(error, rateLimitedUntil: nil).banner(service: app.provider.title, updated: app.lastBadgeRefresh), systemImage: "wifi.exclamationmark")
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .help(error)
+                    .help(RefreshText.withCode(error))
                 Rectangle().fill(Color.syLine).frame(height: 1)
             }
             if let version = Updater.shared.availableVersion {
@@ -89,8 +84,13 @@ struct MenuBarView: View {
             } else if ready {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
+                        agentsSection
+                        let ready = app.myPRSummary.ready
+                        if !ready.isEmpty {
+                            readySection(ready)
+                        }
                         section("Review requests", count: app.reviewRequestCount, items: app.reviewRequests, filter: .reviewRequested, empty: "No reviews waiting")
-                        section("My open \(app.provider.requestShort)s", count: app.myPRCount, items: app.myPRs, filter: .mine, empty: "No open \(app.provider.requestShort)s")
+                        section("My open \(app.provider.requestShort)s", count: app.myPRCount, items: Array(app.myPRs.prefix(10)), filter: .mine, empty: "No open \(app.provider.requestShort)s")
                         if app.forge == nil || app.forgeCaps.hasInbox {
                             Button {
                                 app.section = .notifications
@@ -117,7 +117,7 @@ struct MenuBarView: View {
             HStack {
                 Button("Open window") { show(nil) }
                 Spacer()
-                Button("Buy me a pizza 🍕") { openInBrowser(Support.pizzaURL) }.foregroundStyle(Color.syMuted)
+                Button("Buy me a pizza") { openInBrowser(Support.pizzaURL) }.foregroundStyle(Color.syMuted)
                 Button("Quit") { NSApp.terminate(nil) }.foregroundStyle(Color.syMuted)
             }
             .buttonStyle(.borderless)
@@ -144,7 +144,7 @@ struct MenuBarView: View {
         } label: {
             HStack(spacing: 6) {
                 IconTile(systemImage: filter.tileIcon, color: filter.tint, size: 16)
-                Text(title.uppercased()).font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
+                Text(title).font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
                 Spacer()
                 Text("\(count)").font(.syCaption.weight(.semibold)).foregroundStyle(count > 0 ? filter.tint : Color.syDim)
             }
@@ -160,7 +160,7 @@ struct MenuBarView: View {
                     StateBadge(state: item.visualState, compact: true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.title).fontWeight(.medium).foregroundStyle(Color.syText).lineLimit(1)
-                        Text("\(item.repository.nameWithOwner)\(app.provider.numberPrefix)\(item.number) · \(item.author?.login ?? "") · \(Fmt.rel(item.updatedAt))")
+                        (Text(item.repository.nameWithOwner) + Text(verbatim: "\(app.provider.numberPrefix)\(item.number)").foregroundColor(item.isPR ? item.visualState.color : nil) + Text(" · \(item.author?.login ?? "") · \(Fmt.rel(item.updatedAt))"))
                             .font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
@@ -186,6 +186,90 @@ struct MenuBarView: View {
         Spacer().frame(height: 6)
     }
 
+    @ViewBuilder
+    private var agentsSection: some View {
+        let tabs = app.claude.tabs.filter { $0.state == .waiting || $0.state == .working }.sorted { a, b in (a.state == .waiting ? 0 : 1) < (b.state == .waiting ? 0 : 1) }
+        if !tabs.isEmpty {
+            Button {
+                app.section = .claude
+                show(nil)
+            } label: {
+                HStack(spacing: 6) {
+                    IconTile(systemImage: "terminal.fill", color: .syCoral, size: 16)
+                    Text("Agents").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
+                    Spacer()
+                    Text("\(tabs.count)").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syCoralInk)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MenuRowStyle())
+            ForEach(tabs.prefix(5)) { tab in
+                Button {
+                    app.section = .claude
+                    app.claude.selectedTabID = tab.id
+                    show(nil)
+                } label: {
+                    HStack(spacing: 8) {
+                        Group {
+                            if tab.state == .waiting {
+                                Image(systemName: "hand.raised.fill").foregroundStyle(Color.syCoral)
+                            } else {
+                                PYLoader(size: 12, label: "Agent working")
+                            }
+                        }
+                        .font(.syIcon(10))
+                        .frame(width: 22, height: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(tab.title).fontWeight(.medium).foregroundStyle(Color.syText).lineLimit(1)
+                            Text(tab.state == .waiting ? tab.waitDetail : "Working")
+                                .font(.syCaption)
+                                .foregroundStyle(tab.state == .waiting ? Color.syCoralInk : Color.syMuted)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MenuRowStyle())
+                .help(tab.title)
+            }
+            Spacer().frame(height: 6)
+        }
+    }
+
+    @ViewBuilder
+    private func readySection(_ items: [SearchItem]) -> some View {
+        Button {
+            app.section = .prs(.mine)
+            show(nil)
+        } label: {
+            HStack(spacing: 6) {
+                IconTile(systemImage: "arrow.triangle.merge", color: .syGreen, size: 16)
+                Text("Ready to merge").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
+                Spacer()
+                Text("\(items.count)").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syGreen)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MenuRowStyle())
+        ForEach(items.prefix(5)) { item in
+            Button { open(item) } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    StateBadge(state: item.visualState, compact: true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).fontWeight(.medium).foregroundStyle(Color.syText).lineLimit(1)
+                        Text((item.lastApproval?.nodes.first?.author?.login).map { "\(item.repository.nameWithOwner)\(app.provider.numberPrefix)\(item.number) · approved by @\($0)" } ?? "\(item.repository.nameWithOwner)\(app.provider.numberPrefix)\(item.number) · approved, checks green")
+                            .font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(MenuRowStyle())
+            .help(item.title)
+        }
+        Spacer().frame(height: 6)
+    }
+
     private func menuLabel(_ item: SearchItem) -> String {
         var parts = [item.title, "\(item.repository.nameWithOwner)\(app.provider.numberPrefix)\(item.number)"]
         if let login = item.author?.login, !login.isEmpty { parts.append("by \(login)") }
@@ -199,6 +283,11 @@ struct MenuBarView: View {
         if app.section == .claude || app.section == nil { app.section = .prs(app.forgeCaps.pullFilters.first ?? .mine) }
         app.forgeSelection = item
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func openWindow(id: String) {
+        MenuBarStatusItem.shared.close()
+        MenuBarStatusItem.shared.openWindow?(id)
     }
 
     private func show(_ route: Route?) {

@@ -13,15 +13,29 @@ struct TabStrip<ID: Hashable>: View {
     let items: [TabItem<ID>]
     @Binding var selection: ID
     var shortcuts = false
+    /// Leading/trailing inset under glass (PR detail aligns its strip with the page's 16pt
+    /// inset); 8 otherwise and with glass off.
+    var glassInset: CGFloat? = nil
     @Namespace private var ns
     @State private var hovered: ID?
+    @State private var available: CGFloat = 0
+    @State private var fullWidth: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Under glass the tabs are chips: the app-wide selection capsule, a hover capsule, no
+    /// accent underline (design rules: one selection colour for the whole app).
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+    private var inset: CGFloat { glass ? (glassInset ?? 8) : 8 }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            strip(titles: true)
-            strip(titles: false)
-        }
-        .animation(Motion.spring, value: selection)
+        let titles = fullWidth == 0 || available == 0 || fullWidth <= available
+        strip(titles: titles)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+            .clipped()
+            .onChange(of: items.map { "\($0.title)|\($0.badge ?? "")" }) { fullWidth = 0 }
+            .animation(Motion.smooth, value: selection)
     }
 
     private func strip(titles: Bool) -> some View {
@@ -38,39 +52,54 @@ struct TabStrip<ID: Hashable>: View {
                         }
                         if let badge = item.badge {
                             Text(badge)
+                                .contentTransition(.numericText())
+                                .animation(Motion.count, value: badge)
                                 .font(.syCaption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(item.badgeColor)
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(selected ? Color.syAccent.opacity(0.16) : Color.syLine))
+                                .background(Capsule().fill(glass ? Color.syText.opacity(scheme == .dark ? 0.08 : 0.07) : Color.syLine))
                         }
                     }
                     .font(.syCallout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected || hovered == item.id ? Color.syText : Color.syMuted)
                     .padding(.horizontal, titles ? 12 : 10)
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
+                    .padding(.vertical, glass ? 5 : 6)
+                    .padding(.vertical, glass ? 0 : 2)
+                    .background {
+                        if glass {
+                            if selected {
+                                GlassSelection(shape: Capsule())
+                                    .matchedGeometryEffect(id: titles ? "chip" : "chip.compact", in: ns)
+                            } else if hovered == item.id {
+                                Capsule().fill(GlassChrome.hoverFill(dark: scheme == .dark))
+                            }
+                        }
+                    }
+                    .contentShape(glass ? AnyShape(Capsule()) : AnyShape(Rectangle()))
                     .overlay(alignment: .bottom) {
-                        if selected {
-                            Capsule()
-                                .fill(Color.syAccent)
+                        if selected, !glass {
+                            Rectangle()
+                                .fill(Color.sySky)
                                 .frame(height: 2)
+                                .padding(.horizontal, titles ? 12 : 10)
                                 .matchedGeometryEffect(id: titles ? "underline" : "underline.compact", in: ns)
                         }
                     }
                 }
-                .buttonStyle(.plain)
-                .onHover { h in withAnimation(Motion.fade) { hovered = h ? item.id : (hovered == item.id ? nil : hovered) } }
+                .buttonStyle(PYPress())
+                .onScrollSafeHover { h in withAnimation(Motion.fade) { hovered = h ? item.id : (hovered == item.id ? nil : hovered) } }
                 .modifier(OptionalShortcut(key: shortcuts && index < 9 ? Character("\(index + 1)") : nil))
                 .help(shortcuts && index < 9 ? "\(item.title) (⌥⌘\(index + 1))" : item.title)
                 .accessibilityLabel(item.badgeLabel.map { "\(item.title), \($0)" } ?? item.badge.map { "\(item.title), \($0)" } ?? item.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
+        .fixedSize()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if titles { fullWidth = $0 + 2 * inset } }
+        .padding(.horizontal, inset)
     }
 }
 

@@ -2,23 +2,35 @@ import AppKit
 import SwiftUI
 
 enum MDSegment {
-    case prose([MDBlock])
+    case prose([MDBlock], continued: Bool)
     case block(MDBlock)
 
-    static func group(_ blocks: [MDBlock]) -> [MDSegment] {
+    var isProse: Bool {
+        if case .prose = self { return true }
+        return false
+    }
+
+    static func group(_ blocks: [MDBlock], chunk: Int = .max, continuing: Bool = false) -> [MDSegment] {
         var out: [MDSegment] = []
         var run: [MDBlock] = []
+        var continued = continuing
         for block in blocks {
             switch block {
             case .heading, .paragraph, .bullet, .quote:
                 run.append(block)
+                if run.count >= chunk {
+                    out.append(.prose(run, continued: continued))
+                    run = []
+                    continued = true
+                }
             default:
-                if !run.isEmpty { out.append(.prose(run)) }
+                if !run.isEmpty { out.append(.prose(run, continued: continued)) }
                 run = []
+                continued = false
                 out.append(.block(block))
             }
         }
-        if !run.isEmpty { out.append(.prose(run)) }
+        if !run.isEmpty { out.append(.prose(run, continued: continued)) }
         return out
     }
 }
@@ -78,6 +90,7 @@ final class ProseTextView: NSTextView {
         container.lineFragmentPadding = 0
         container.widthTracksTextView = false
         layout.addTextContainer(container)
+        layout.allowsNonContiguousLayout = true
         super.init(frame: .zero, textContainer: container)
         isEditable = false
         isSelectable = true
@@ -159,6 +172,10 @@ enum ProseRenderer {
         return c
     }()
     private static var heights: [ObjectIdentifier: (width: CGFloat, height: CGFloat)] = [:]
+
+    static func paragraphGap(base: NSFont.TextStyle, zoom: CGFloat) -> CGFloat {
+        round(font(base, zoom: zoom).pointSize * 0.62)
+    }
 
     static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
         let id = ObjectIdentifier(text)

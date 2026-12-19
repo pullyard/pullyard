@@ -102,6 +102,7 @@ public enum StackNotesMCPServer {
             guard let i = arguments.firstIndex(of: name), i + 1 < arguments.count else { return nil }
             return arguments[i + 1]
         }
+        if let remote = value("--remote") { RemoteMCPProxy.run(account: remote) }
         let server = Server(account: value("--account"), host: value("--host") ?? "github.com")
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty, let data = line.data(using: .utf8),
@@ -118,11 +119,13 @@ public enum StackNotesMCPServer {
         public let account: String?
         public let host: String
         public let contextDirectory: URL
+        public let agentSocket: String
 
-        public init(account: String?, host: String, contextDirectory: URL = PRContextStore.defaultDirectory) {
+        public init(account: String?, host: String, contextDirectory: URL = PRContextStore.defaultDirectory, agentSocket: String = AgentSocket.path) {
             self.account = account
             self.host = host
             self.contextDirectory = contextDirectory
+            self.agentSocket = agentSocket
         }
 
         public func handle(_ message: [String: Any]) -> [String: Any]? {
@@ -134,7 +137,7 @@ public enum StackNotesMCPServer {
                     "protocolVersion": Self.versions.contains(params["protocolVersion"] as? String ?? "") ? params["protocolVersion"] as! String : Self.versions[0],
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "pullyard", "version": "1.0"],
-                    "instructions": "PullYard stack notes and pull request context. Use add_stack_note when the user asks you to leave a note, question or decision on a pull request in their stack, or when you finish work on a stacked PR and something is worth remembering for the reviewer. Notes stay on the user's Mac and are never posted to GitHub. The read-only tools get_pull_request, list_review_threads, list_checks and list_changed_files return what PullYard last loaded for a pull request the user opened: merge requirements, required checks, review threads, code owners and changes since the user's last review.",
+                    "instructions": "PullYard stack notes and pull request context. Use add_stack_note when the user asks you to leave a note, question or decision on a pull request in their stack, or when you finish work on a stacked PR and something is worth remembering for the reviewer. Notes stay on the user's Mac and are never posted to GitHub. The read-only tools get_pull_request, list_review_threads, list_checks and list_changed_files return what PullYard last loaded for a pull request the user opened: merge requirements, required checks, review threads, code owners and changes since the user's last review. jira_list_sites, jira_get_issue and jira_search reach every Jira site the user connected in PullYard (several accounts and companies), routed by project key; prefer them over any other Jira or Atlassian tool, which may only see one account.",
                 ])
             case "ping":
                 return result(id, [:])
@@ -156,6 +159,12 @@ public enum StackNotesMCPServer {
         }
 
         private func call(_ id: Any, name: String?, args: [String: Any]) -> [String: Any] {
+            if let name, name.hasPrefix("jira_") {
+                guard let reply = AgentSocket.call(["tool": name, "args": args], path: agentSocket) else {
+                    return text(id, "PullYard isn't answering. Ask the user to open PullYard, then try again.", error: true)
+                }
+                return text(id, reply["text"] as? String ?? "", error: reply["error"] as? Bool ?? false)
+            }
             guard let repoName = args["repo"] as? String, repoName.split(separator: "/").count == 2, !repoName.hasPrefix("/"), !repoName.hasSuffix("/"),
                   let number = (args["pr"] as? Int) ?? (args["pr"] as? String).flatMap(Int.init), number > 0 else {
                 return text(id, "Pass repo as \"owner/name\" and pr as the pull request number.", error: true)
@@ -231,6 +240,31 @@ public enum StackNotesMCPServer {
                     "name": "list_checks",
                     "description": "CI checks on the pull request head commit, failing first, marked required or optional when GitHub reports it.",
                     "inputSchema": ["type": "object", "properties": target, "required": ["repo", "pr"]],
+                    "annotations": ["readOnlyHint": true],
+                ],
+                [
+                    "name": "jira_list_sites",
+                    "description": "Jira sites the user connected in PullYard: name, address, signed-in user and the project keys each one owns. Use it to see which site a project key lives on.",
+                    "inputSchema": ["type": "object", "properties": [String: Any]()],
+                    "annotations": ["readOnlyHint": true],
+                ],
+                [
+                    "name": "jira_get_issue",
+                    "description": "A Jira work item from whichever connected site owns its project key: summary, type, status, priority, people, parent, description, subtasks, linked work items and attachments.",
+                    "inputSchema": ["type": "object", "properties": [
+                        "key": ["type": "string", "description": "Work item key, e.g. ABC-123"],
+                        "site": ["type": "string", "description": "Optional site name or address from jira_list_sites, when the key exists on several sites"],
+                    ], "required": ["key"]],
+                    "annotations": ["readOnlyHint": true],
+                ],
+                [
+                    "name": "jira_search",
+                    "description": "Search Jira with JQL. Without site it searches every connected site and labels each result with its site.",
+                    "inputSchema": ["type": "object", "properties": [
+                        "jql": ["type": "string", "description": "JQL, e.g. project = ABC AND statusCategory != Done ORDER BY updated DESC"],
+                        "site": ["type": "string", "description": "Optional site name or address from jira_list_sites"],
+                        "limit": ["type": "integer", "description": "Max results per site, default 25, up to 100"],
+                    ], "required": ["jql"]],
                     "annotations": ["readOnlyHint": true],
                 ],
                 [

@@ -101,6 +101,7 @@ struct DiagnosticsView: View {
     @State private var selection = Set<RequestRecord.ID>()
     @State private var groupSelection = Set<RequestGroup.ID>()
     @State private var exportError: String?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var requests: [RequestRecord] {
         let q = filter.trimmingCharacters(in: .whitespaces)
@@ -123,14 +124,14 @@ struct DiagnosticsView: View {
         }
         .padding(16)
         .frame(minWidth: 820, minHeight: 480)
-        .surface(.panel)
+        .glassSheetBackground()
         .task {
             while !Task.isCancelled {
                 if !isHolding { refreshSnapshot() }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        .alert("Couldn't export diagnostics", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+        .alert("Couldn’t export diagnostics", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
             Button("OK") {}
         } message: {
             Text(exportError ?? "")
@@ -171,7 +172,7 @@ struct DiagnosticsView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.syRaised, in: RoundedRectangle(cornerRadius: 8))
+        .glassSwitch { $0.glassCardStyle(radius: 12) } plain: { $0.background(Color.syRaised, in: RoundedRectangle(cornerRadius: 8)) }
     }
 
     private func metric(_ title: String, _ value: String, detail: String? = nil) -> some View {
@@ -196,19 +197,23 @@ struct DiagnosticsView: View {
 
     private func toolbar(_ stats: DiagnosticsStats, _ filtered: [RequestRecord]) -> some View {
         HStack {
-            Picker("View", selection: $tab) {
-                ForEach(DiagnosticsTab.allCases) { Text($0.title).tag($0) }
+            if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                GlassSegmented(selection: $tab, options: DiagnosticsTab.allCases.map { ($0, $0.title) })
+            } else {
+                Picker("View", selection: $tab) {
+                    ForEach(DiagnosticsTab.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).tint(Color.sySlateFill)
+                .labelsHidden()
+                .frame(width: 360)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 360)
             TextField("Filter by name", text: $filter)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField()
                 .frame(maxWidth: 240)
             Spacer()
             Toggle(isHolding && !paused ? "Paused (selection)" : "Pause", isOn: $paused)
                 .toggleStyle(.button)
-            Button("Copy Summary") { copySummary(stats, filtered) }
+            Button("Copy summary") { copySummary(stats, filtered) }
             Button("Export…") { export() }
             Button("Clear", role: .destructive) {
                 Diagnostics.shared.clear()
@@ -217,6 +222,7 @@ struct DiagnosticsView: View {
                 refreshSnapshot()
             }
         }
+        .glassSheetPills()
     }
 
     @ViewBuilder
