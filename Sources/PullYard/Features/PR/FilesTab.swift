@@ -12,6 +12,9 @@ struct FilesTab: View {
     @AppStorage(DiffPrefs.wrapKey) private var wrap = true
     @AppStorage(DiffPrefs.splitKey) private var split = false
     @AppStorage(DiffPrefs.filesWidthKey) private var listWidth: Double = 260
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     var body: some View {
         Group {
@@ -125,13 +128,13 @@ struct FilesTab: View {
             Image(systemName: icon).foregroundStyle(color)
             Text(text).foregroundStyle(Color.syText).lineLimit(2)
             Spacer(minLength: 8)
-            Button(action, action: run).controlSize(.small)
+            Button(action, action: run).prGlassSecondary().controlSize(.small)
         }
         .font(.syCallout)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(color.opacity(0.08))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        .unlessGlass(glass) { $0.background(color.opacity(0.08)).overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) } }
+        .modifier(GlassInsetBanner(color: color, on: glass))
         .help(help ?? "")
     }
 
@@ -157,7 +160,12 @@ struct FilesTab: View {
                     navButton("chevron.down", "Next comment", key: "C") { perform("c") }
                 }
             }
-            if let reviewed = model.lastReviewed {
+            if let reviewed = model.lastReviewed, glass {
+                GlassSegmented(selection: $model.diffScope, options: [(DiffScope.all, "All changes"), (DiffScope.sinceReview, sinceTitle(reviewed))], height: 24)
+                    .fixedSize()
+                    .help("Show only what changed since your last review")
+                    .accessibilityLabel("Changes to show")
+            } else if let reviewed = model.lastReviewed {
                 Picker("Changes", selection: $model.diffScope) {
                     Text("All changes").tag(DiffScope.all)
                     Text(sinceTitle(reviewed)).tag(DiffScope.sinceReview)
@@ -173,13 +181,21 @@ struct FilesTab: View {
                 .toggleStyle(.checkbox)
                 .help("Wrap long lines (W)")
                 .accessibilityLabel("Wrap lines")
-            Picker("Diff layout", selection: Binding(get: { splitActive }, set: { split = $0 })) {
-                Text("Unified").tag(false)
-                Text("Split").tag(true)
+            Group {
+                if glass {
+                    GlassSegmented(selection: Binding(get: { splitActive }, set: { split = $0 }), options: [(false, "Unified"), (true, "Split")], height: 24)
+                        .fixedSize()
+                        .opacity(splitAvailable ? 1 : 0.5)
+                } else {
+                    Picker("Diff layout", selection: Binding(get: { splitActive }, set: { split = $0 })) {
+                        Text("Unified").tag(false)
+                        Text("Split").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
             .disabled(!splitAvailable)
             .help(splitAvailable ? "Unified or side-by-side diff (S)" : "Widen the window to use split view")
             .accessibilityLabel("Diff layout")
@@ -222,13 +238,13 @@ struct FilesTab: View {
                 Text(text).font(.syCaption).foregroundStyle(Color.syMuted)
                 Spacer()
                 if model.interdiffError != nil {
-                    Button("Retry") { Task { await model.loadInterdiff(force: true) } }.controlSize(.small)
+                    Button("Retry") { Task { await model.loadInterdiff(force: true) } }.prGlassSecondary().controlSize(.small)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(Color.syAmber.opacity(Tint.banner))
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+            .unlessGlass(glass) { $0.background(Color.syAmber.opacity(Tint.banner)).overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) } }
+            .modifier(GlassInsetBanner(color: .syAmber, on: glass))
         } else {
             Text("Read-only: comments are hidden while comparing with your last review. Switch to All changes to comment.")
                 .font(.syCaption)
@@ -674,9 +690,7 @@ struct FileHeader: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Theme.isBrand ? AnyShapeStyle(Color.syRaised) : AnyShapeStyle(.bar))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
-        .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        .modifier(FileHeaderBackground())
         .padding(.top, 8)
     }
 }
@@ -773,9 +787,9 @@ struct InlineThreadView: View {
                 if thread.isResolved { Text("resolved").font(.syCaption2).foregroundStyle(Color.ghGreen) }
                 Spacer()
                 if thread.isResolved, thread.viewerCanUnresolve {
-                    Button("Unresolve") { Task { await model.setResolved(thread.id, false) } }.controlSize(.small)
+                    Button("Unresolve") { Task { await model.setResolved(thread.id, false) } }.prGlassSecondary().controlSize(.small)
                 } else if !thread.isResolved, thread.viewerCanResolve {
-                    Button("Resolve") { Task { await model.setResolved(thread.id, true) } }.controlSize(.small)
+                    Button("Resolve") { Task { await model.setResolved(thread.id, true) } }.prGlassSecondary().controlSize(.small)
                 }
             }
             .padding(.horizontal, 10)
@@ -822,10 +836,12 @@ struct InlineThreadView: View {
                                         let body = reply.wrappedValue
                                         Task { if await model.reply(thread.id, body: body) { model.replyDrafts[thread.id] = nil } }
                                     }
+                                    .prGlassPrimary()
                                     .buttonStyle(.borderedProminent)
                                     .keyboardShortcut(.return, modifiers: .command)
                                     .disabled(reply.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
                                 }
+                                .prGlassSecondary()
                                 .controlSize(.small)
                             }
                             .padding(8)
@@ -840,7 +856,7 @@ struct InlineThreadView: View {
             }
         }
         .font(.syCallout)
-        .card(radius: 10)
+        .prGlassCard(radius: 12, fallback: .syRaised, fallbackRadius: 10)
         .padding(.horizontal, 12)
         .padding(.leading, 96)
         .padding(.vertical, 6)
@@ -905,6 +921,7 @@ extension PendingCommentView {
 struct InlineComposer: View {
     @Bindable var model: PRDetailModel
     let anchor: DiffAnchor
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focused: Bool
     @State private var confirmDiscard = false
 
@@ -933,14 +950,16 @@ struct InlineComposer: View {
                     .disabled(empty)
                     .help("Save as pending and submit with the review")
                 Button("Add single comment") { submit(immediately: true) }
+                    .prGlassPrimary()
                     .buttonStyle(.borderedProminent)
                     .disabled(empty || model.busy)
             }
+            .prGlassSecondary()
             .controlSize(.small)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syAccent.opacity(0.5)))
+        .prGlassCard(radius: 12, fallback: .syRaised)
+        .overlay(RoundedRectangle(cornerRadius: PRGlass.isOn(reduceTransparency) ? 12 : 10, style: PRGlass.isOn(reduceTransparency) ? .continuous : .circular).strokeBorder(Color.syAccent.opacity(0.5)))
         .padding(.horizontal, 12)
         .padding(.leading, 96)
         .padding(.vertical, 6)
@@ -969,5 +988,51 @@ struct InlineComposer: View {
     private func submit(immediately: Bool) {
         let body = model.composerDraft
         Task { _ = await model.addInline(anchor, body: body, immediately: immediately) }
+    }
+}
+
+/// Notice/banner above the diff: full-bleed strip with glass off; under glass an inset rounded
+/// tinted banner (design rules: no full-bleed strips).
+private struct GlassInsetBanner: ViewModifier {
+    let color: Color
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .prGlassBanner(color, radius: 10)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+        } else {
+            content
+        }
+    }
+}
+
+/// Per-file header in the diff (pinned while its file scrolls). Glass off: bar material /
+/// raised fill with hairlines as before. Under glass: an opaque, flat lift of the content
+/// layer colour (it floats over scrolling diff lines, so it must stay opaque but cheap).
+private struct FileHeaderBackground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if PRGlass.isOn(reduceTransparency) {
+            let dark = scheme == .dark
+            content
+                .background {
+                    ZStack {
+                        GlassChrome.contentColor(dark: dark)
+                        Color.syText.opacity(dark ? 0.05 : 0.04)
+                    }
+                }
+                .overlay(alignment: .bottom) { Rectangle().fill(PRGlass.cardRing(dark: dark)).frame(height: 0.5) }
+                .overlay(alignment: .top) { Rectangle().fill(PRGlass.cardRing(dark: dark)).frame(height: 0.5) }
+        } else {
+            content
+                .background(Theme.isBrand ? AnyShapeStyle(Color.syRaised) : AnyShapeStyle(.bar))
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        }
     }
 }

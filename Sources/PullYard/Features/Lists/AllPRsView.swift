@@ -35,7 +35,7 @@ struct AllPRsView: View {
                 projectsBar
                 if repo != nil { authorBar }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Theme.usesGlass ? 2 : 10)
             .padding(.top, 8)
             .padding(.bottom, 2)
             if let repo {
@@ -47,13 +47,20 @@ struct AllPRsView: View {
                 if loadingRepos && repos.isEmpty {
                     PullYardLoader(size: 40)
                 } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "rectangle.stack").font(.system(size: 30)).foregroundStyle(Color.syDim)
-                        Text("Choose your projects").font(.syTitle3.weight(.semibold)).foregroundStyle(Color.syText)
+                    let glass = Theme.usesGlass
+                    VStack(spacing: glass ? 8 : 10) {
+                        Image(systemName: "rectangle.stack").font(.system(size: glass ? 26 : 30)).foregroundStyle(Color.syDim)
+                        Text("Choose your projects").font(glass ? .sy(size: 13, weight: .semibold) : .syTitle3.weight(.semibold)).foregroundStyle(Color.syText)
                         Text(error ?? "Pick which repositories show up here, then switch between them to see every pull request.")
-                            .font(.syCallout).foregroundStyle(Color.syMuted).multilineTextAlignment(.center).frame(maxWidth: 320)
-                        Button("Choose projects…") { showProjects = true }
-                            .buttonStyle(.borderedProminent)
+                            .font(glass ? .sy(size: 12) : .syCallout).foregroundStyle(Color.syMuted).multilineTextAlignment(.center).frame(maxWidth: 320)
+                        if glass {
+                            Button("Choose projects…") { showProjects = true }
+                                .buttonStyle(GlassPrimaryButtonStyle())
+                                .padding(.top, 4)
+                        } else {
+                            Button("Choose projects…") { showProjects = true }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
                 Spacer()
@@ -99,9 +106,8 @@ struct AllPRsView: View {
             .help("Choose which projects show up here")
             .popover(isPresented: $showProjects, arrowEdge: .bottom) { projectsPanel }
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.syText.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+        .padding(Theme.usesGlass ? 0 : 4)
+        .modifier(ProjectsTrack())
     }
 
     // MARK: Projects panel
@@ -166,6 +172,7 @@ struct AllPRsView: View {
             }
         }
         .frame(width: 380)
+        .glassSheetRoot()
     }
 
     private func loadOrgs() async {
@@ -214,13 +221,9 @@ struct AllPRsView: View {
                     }
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Color.syDim)
                 }
-                .font(.syCallout.weight(.medium))
+                .font(Theme.usesGlass ? .sy(size: 12.5, weight: .medium) : .syCallout.weight(.medium))
                 .foregroundStyle(Color.syText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(Color.syText.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(Color.syLine))
-                .contentShape(Capsule())
+                .modifier(AuthorPill())
             }
             .buttonStyle(PYPress())
             .help("Filter by author")
@@ -235,6 +238,7 @@ struct AllPRsView: View {
                     showAuthors = false
                     setAuthor(id.isEmpty ? nil : id)
                 }
+                .glassSheetRoot()
             }
             if author != nil {
                 Button { setAuthor(nil) } label: {
@@ -360,6 +364,7 @@ private struct ProjectSegment: View {
     let selected: Bool
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
@@ -379,10 +384,24 @@ private struct ProjectSegment: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? Color.syRaised : (hover ? Color.syText.opacity(0.05) : Color.clear)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(selected ? Color.syLineStrong : Color.clear))
+            .background {
+                if Theme.usesGlass {
+                    if selected {
+                        GlassSelection(shape: Capsule())
+                    } else if hover {
+                        Capsule().fill(GlassChrome.hoverFill(dark: scheme == .dark))
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(selected ? Color.syRaised : (hover ? Color.syText.opacity(0.05) : Color.clear))
+                }
+            }
+            .overlay {
+                if !Theme.usesGlass {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(selected ? Color.syLineStrong : Color.clear)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())
@@ -443,7 +462,7 @@ struct PickerPanel: View {
                     }
                 }
                 .onChange(of: query) { _, _ in addError = nil }
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField(height: 26)
                 .controlSize(.small)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
@@ -513,6 +532,7 @@ private struct PickerPanelRow: View {
     let selected: Bool
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
@@ -547,7 +567,14 @@ private struct PickerPanelRow: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear))
+            .background {
+                if Theme.usesGlass {
+                    if selected { GlassSelection() }
+                    else if hover { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark)) }
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())
@@ -560,4 +587,34 @@ private struct PickerPanelRow: View {
 enum OrgCache {
     static var orgs: [String: [GitHubOwner]] = [:]
     static var repos: [String: [String]] = [:]
+}
+
+/// The All PRs projects bar container: bare under glass (column 2 never gets a panel, the chips
+/// sit straight on the backdrop); otherwise the old faint card.
+private struct ProjectsTrack: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content
+        } else {
+            content
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.syText.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+        }
+    }
+}
+
+/// The author filter button: the design's raised capsule pill under glass.
+private struct AuthorPill: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content.glassPill(height: 26, horizontal: 10)
+        } else {
+            content
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.syText.opacity(0.06)))
+                .overlay(Capsule().strokeBorder(Color.syLine))
+                .contentShape(Capsule())
+        }
+    }
 }

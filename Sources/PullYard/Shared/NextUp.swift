@@ -71,8 +71,7 @@ struct NextUpPanel: View {
         }
         .padding(12)
         .frame(maxWidth: 240, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: Radius.card).fill(Color.syRaised))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.syLine))
+        .modifier(NextUpCard())
     }
 
     private func itemRow(_ item: SearchItem) -> some View {
@@ -105,6 +104,8 @@ struct NextUpPanel: View {
 
 struct FirstRunChecklist: View {
     static let completeKey = "onboarding.checklistComplete"
+    /// Glass only: span the column like the other Overview cards instead of the fixed 420pt.
+    var fullWidth = false
     @Environment(AppModel.self) private var app
     @AppStorage("onboarding.checklistDismissed") private var dismissed = false
     @AppStorage(FirstRunChecklist.completeKey) private var complete = false
@@ -128,9 +129,7 @@ struct FirstRunChecklist: View {
                 }
             }
             .padding(14)
-            .frame(width: 420, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Radius.card).fill(Color.syRaised))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.syLine))
+            .modifier(ChecklistCard(fullWidth: fullWidth))
             .onAppear { login.refresh() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login.refresh() }
             .task(id: allDone) {
@@ -159,8 +158,8 @@ struct FirstRunChecklist: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Get set up")
-                    .font(.sy(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.syMuted)
+                    .font(.sy(size: Theme.usesGlass ? 12 : 10, weight: .semibold))
+                    .foregroundStyle(Theme.usesGlass ? Color.syDim : Color.syMuted)
                 Spacer()
                 Button { dismissed = true } label: { Image(systemName: "xmark").font(.syIcon(9)) }
                     .buttonStyle(.borderless)
@@ -225,8 +224,44 @@ struct FirstRunChecklist: View {
             }
             Spacer(minLength: 8)
             if !done, let actionTitle {
-                Button(actionTitle, action: action).controlSize(.small)
+                if Theme.usesGlass {
+                    Button(actionTitle, action: action).buttonStyle(GlassPillButtonStyle())
+                } else {
+                    Button(actionTitle, action: action).controlSize(.small)
+                }
             }
+        }
+    }
+}
+
+/// The checklist's card: the shared glass card (column width when `fullWidth`) under glass,
+/// the old fixed-width raised card otherwise (unchanged).
+private struct ChecklistCard: ViewModifier {
+    let fullWidth: Bool
+
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content
+                .frame(maxWidth: fullWidth ? .infinity : 420, alignment: .leading)
+                .glassCardStyle(radius: 14)
+        } else {
+            content
+                .frame(width: 420, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Radius.card).fill(Color.syRaised))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.syLine))
+        }
+    }
+}
+
+/// A Next Up card: the shared glass card under glass, the old raised card otherwise.
+private struct NextUpCard: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content.glassCardStyle(radius: 13)
+        } else {
+            content
+                .background(RoundedRectangle(cornerRadius: Radius.card).fill(Color.syRaised))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.syLine))
         }
     }
 }

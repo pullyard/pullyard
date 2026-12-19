@@ -149,28 +149,28 @@ struct ForgeListView: View {
         let items = visible
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Picker("", selection: $stateFilter) {
-                    ForEach(StateFilter.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                ListStatePicker(selection: $stateFilter, options: StateFilter.allCases.map { ($0, $0.title) })
                 if canGroup {
                     Menu {
                         Toggle("Group by project", isOn: Binding(get: { kind.grouped }, set: { on in
                             app.setGroupsMinePRsByProject(on)
                         }))
                     } label: {
-                        PYPillMenuLabel(icon: "square.stack", title: kind.grouped ? "Grouped" : "List")
+                        if Theme.usesGlass {
+                            ListPillLabel(icon: "square.stack", title: kind.grouped ? "Grouped" : "List")
+                        } else {
+                            PYPillMenuLabel(icon: "square.stack", title: kind.grouped ? "Grouped" : "List")
+                        }
                     }
-                    .menuStyle(.borderlessButton)
+                    .listPillMenuStyle()
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .pyPill()
+                    .glassPill()
                     .help(kind.grouped ? "Grouped by project" : "Group by project")
                     .accessibilityLabel("Grouping")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Theme.usesGlass ? 2 : 12)
             .padding(.top, 8)
             .padding(.bottom, 6)
             FocusBanner()
@@ -223,7 +223,7 @@ struct ForgeListView: View {
         ItemRow(item: item, showRepo: showRepo, numberPrefix: item.isPR ? app.provider.numberPrefix : "#")
             .rowAppear(item.id, model.rows)
             .tag(item.id)
-            .pyListRow(selected: app.forgeSelection?.id == item.id)
+            .glassListRow(selected: app.forgeSelection?.id == item.id)
             .contextMenu { ForgeItemContextMenu(item: item) }
     }
 

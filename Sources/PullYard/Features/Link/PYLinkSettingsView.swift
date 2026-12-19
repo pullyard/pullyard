@@ -60,6 +60,7 @@ struct PYLinkSettingsView: View {
                     }
                 } else {
                     Button("Show pairing code") { server.beginPairing() }
+                        .settingsPrimaryButton(plainProminent: false)
                     if let error = server.lastError, server.port != nil {
                         Text(error).foregroundStyle(Color.syRed)
                     }
@@ -88,7 +89,7 @@ struct PYLinkSettingsView: View {
                 SettingsHeader(title: "Paired iPhones", icon: "iphone", color: .syIndigo)
             }
         }
-        .formStyle(.grouped)
+        .settingsFormStyle()
         .surface(.panel)
     }
 

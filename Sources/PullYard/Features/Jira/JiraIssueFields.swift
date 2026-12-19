@@ -97,7 +97,7 @@ struct JiraIssueFields: View {
         .disabled(!can || saving != nil)
         .help(can ? "Change \(label.lowercased())" : label)
         .popover(isPresented: Binding(get: { open == f }, set: { if !$0, open == f { open = nil } }), arrowEdge: .bottom) {
-            panel(f)
+            panel(f).glassSheetRoot()
         }
     }
 
@@ -201,8 +201,11 @@ struct JiraPickRow<Icon: View>: View {
     @ViewBuilder let icon: () -> Icon
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         Button(action: action) {
             HStack(spacing: 10) {
                 icon().frame(width: 24, height: 24)
@@ -216,7 +219,13 @@ struct JiraPickRow<Icon: View>: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear))
+            .background {
+                if glass {
+                    if selected { GlassSelection() } else if hover { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark)) }
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())
@@ -255,7 +264,7 @@ struct JiraPeoplePicker: View {
         VStack(alignment: .leading, spacing: 2) {
             JiraPanelTitle(title)
             TextField("Search people", text: $query)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField(height: 26)
                 .controlSize(.small)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
@@ -418,7 +427,7 @@ struct JiraDescriptionEditor: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.sySunken))
+        .workSunken(radius: 12)
         .task {
             guard let client = JiraConnections.shared.client(for: issue.connectionID) else { return }
             do {

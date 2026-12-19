@@ -144,7 +144,7 @@ struct StacksListView: View {
             ForEach(visible) { entry in
                 StackRow(entry: entry)
                     .tag(Route.pr(entry.ref))
-                    .pyListRow(selected: app.detailRoot == Route.pr(entry.ref))
+                    .glassListRow(selected: app.detailRoot == Route.pr(entry.ref))
             }
         }
         .overlay {

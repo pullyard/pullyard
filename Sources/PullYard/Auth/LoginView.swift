@@ -4,6 +4,7 @@ struct LoginView: View {
     var embedded = false
     var onDone: (() -> Void)?
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("loginProvider") private var providerRaw = GitProvider.github.rawValue
     @State private var host = ""
     @State private var scrollProxy = PYScrollProxy()
@@ -78,11 +79,16 @@ struct LoginView: View {
                     card {
                         DisclosureGroup(isExpanded: Binding(get: { showOther || provider != .github || !hasPrimary }, set: { showOther = $0 })) {
                             VStack(alignment: .leading, spacing: 14) {
-                                Picker("Service", selection: $providerRaw) {
-                                    ForEach(GitProvider.allCases) { Text($0.shortTitle).tag($0.rawValue) }
+                                if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                                    GlassSegmented(selection: $providerRaw, options: GitProvider.allCases.map { ($0.rawValue, $0.shortTitle) }, fill: true)
+                                        .accessibilityLabel("Service")
+                                } else {
+                                    Picker("Service", selection: $providerRaw) {
+                                        ForEach(GitProvider.allCases) { Text($0.shortTitle).tag($0.rawValue) }
+                                    }
+                                    .pickerStyle(.segmented).tint(Color.sySlateFill)
+                                    .labelsHidden()
                                 }
-                                .pickerStyle(.segmented).tint(Color.sySlateFill)
-                                .labelsHidden()
                                 otherMethods
                             }
                             .padding(.top, 10)
@@ -155,7 +161,7 @@ struct LoginView: View {
                 } label: {
                     Label("Sign in with GitHub", systemImage: "arrow.right.circle").frame(maxWidth: .infinity)
                 }
-                .pyGlassButton(prominent: true)
+                .glassSheetPYPrimary()
                 .controlSize(.large)
                 .disabled(busy)
             }
@@ -172,7 +178,7 @@ struct LoginView: View {
                     } label: {
                         Label("Sign in with GitHub", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
                     }
-                    .pyGlassButton(prominent: true)
+                    .glassSheetPYPrimary()
                     .controlSize(.large)
                     .disabled(deviceStarting)
                 }
@@ -185,7 +191,7 @@ struct LoginView: View {
         if provider.hostEditable {
             section("\(provider.title) server", icon: "server.rack", color: .syTeal) {
                 TextField(provider.hostPlaceholder, text: $host)
-                    .textFieldStyle(.roundedBorder)
+                    .glassSheetTextField()
             }
         }
 
@@ -213,15 +219,15 @@ struct LoginView: View {
             Text(provider.tokenHint).font(.syCallout).foregroundStyle(Color.syMuted)
             if provider == .bitbucket {
                 TextField("Atlassian account email", text: $email)
-                    .textFieldStyle(.roundedBorder)
+                    .glassSheetTextField()
                     .textContentType(.username)
             }
             HStack {
                 SecureField(provider.tokenPlaceholder, text: $token)
-                    .textFieldStyle(.roundedBorder)
+                    .glassSheetTextField()
                     .onSubmit(loginWithToken)
                 Button("Sign in", action: loginWithToken)
-                    .pyGlassButton(prominent: !hasPrimary || provider != .github)
+                    .glassSheetPYPrimary(!hasPrimary || provider != .github)
                     .disabled(!canSubmitToken || busy)
             }
             if let url = provider.tokenCreateURL(host: effectiveHost) {
@@ -247,6 +253,7 @@ struct LoginView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .glassSheetPills()
     }
 
     @ViewBuilder
@@ -269,6 +276,7 @@ struct LoginView: View {
                             Button("Sign in again") { prefill(a) }
                         }
                     }
+                    .glassSheetPills()
                 }
             }
         }
@@ -278,7 +286,7 @@ struct LoginView: View {
     private var deviceContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(deviceHelp).font(.syCallout).foregroundStyle(Color.syMuted)
-            TextField(provider == .gitlab ? "Application ID" : "Client ID", text: $clientID).textFieldStyle(.roundedBorder)
+            TextField(provider == .gitlab ? "Application ID" : "Client ID", text: $clientID).glassSheetTextField()
             if let device, !deviceUsesBundled {
                 deviceCodeRow(device)
             } else {
@@ -286,6 +294,7 @@ struct LoginView: View {
                     .disabled(deviceStarting || clientID.trimmingCharacters(in: .whitespaces).isEmpty || effectiveHost.isEmpty)
             }
         }
+        .glassSheetPills()
     }
 
     private func deviceCodeRow(_ device: DeviceCode) -> some View {
@@ -297,12 +306,12 @@ struct LoginView: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .card(radius: 8, fill: .sySunken)
+                    .glassCardOr(radius: 8, fill: .sySunken, glassRadius: 10)
                 Button("Copy and open") {
                     copyToPasteboard(device.userCode)
                     openInBrowser(device.verificationUri)
                 }
-                .pyGlassButton(prominent: true)
+                .glassSheetPYPrimary()
                 WakeLoader()
                 Spacer(minLength: 0)
                 Button("Cancel") {
@@ -334,7 +343,7 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 8, content: content)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .pyCardSurface(radius: 14)
+            .glassSwitch { $0.glassCardStyle(radius: 14) } plain: { $0.pyCardSurface(radius: 14) }
     }
 
     private func cardTitle(_ title: String, icon: String, color: Color) -> some View {
@@ -550,3 +559,4 @@ private extension View {
         modifier(WelcomeStage(delay: delay, enabled: enabled))
     }
 }
+

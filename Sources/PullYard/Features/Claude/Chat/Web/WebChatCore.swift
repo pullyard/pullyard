@@ -289,8 +289,28 @@ enum WebChatTheme {
         lines.append(String(format: "--zoom: %.3f;", zoom * chatScale))
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         lines.append("color-scheme: \(dark ? "dark" : "light");")
-        return ":root{" + lines.joined() + "}"
+        let glass = GlassChrome.isActive(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+        guard glass else { return ":root{" + lines.joined() + "}" }
+        return ":root{" + lines.joined() + glassRoot(dark: dark) + "}" + glassRules
     }
+
+    /// Glass: the opaque sunken / raised tokens read as near-black code blocks and off-hue grey
+    /// cards on the tinted content layer. Translucent shades of the content instead (the shared
+    /// card tokens: black@.22 / .18 dark, text@.04 / .06 light) plus a 0.5px ring.
+    private static func glassRoot(dark: Bool) -> String {
+        dark
+            ? "--sy-sunken: rgba(0,0,0,.22);--sy-raised: rgba(0,0,0,.18);--sy-glass-ring: rgba(255,255,255,.08);"
+            : "--sy-sunken: color-mix(in srgb, var(--sy-text) 4%, transparent);"
+                + "--sy-raised: color-mix(in srgb, var(--sy-text) 6%, transparent);--sy-glass-ring: rgba(0,0,0,.08);"
+    }
+
+    /// Glass-only rings on the blocks that use those tokens. `html` prefix outranks the base rules.
+    private static let glassRules = """
+    html .md-code::after, html .tl-mono::after, html .tl-diff::after, html .tl-card:not(.err):not(.denied):not(.pending)::after
+      { border-width: .5px; border-color: var(--sy-glass-ring); }
+    html .tl-mono { background: var(--sy-sunken); }
+    html .md-tbl, html .perm .cmd, html .eb, html .wl, html .uw .u-bubble { box-shadow: inset 0 0 0 .5px var(--sy-glass-ring); }
+    """
 }
 
 // MARK: - SwiftUI view
@@ -432,6 +452,7 @@ private struct WebChatRepresentable: NSViewRepresentable {
         c.controller = controller
         if web.dropChat !== ctx.chat { web.dropChat = ctx.chat }
         c.update(ctx: ctx, entries: entries, highlight: highlight, zoom: zoom, brand: brand)
+        c.setInsets(top: controller.insets.top, bottom: controller.insets.bottom)
     }
 
     static func dismantleNSView(_ web: WebChatWebView, coordinator: WebChatCoordinator) {
@@ -465,6 +486,11 @@ final class WebChatCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, Ch
     private var sentTab: UUID?
     private var sentHighlight: String?
     private var sentTheme: String?
+    private var insetTop: CGFloat = 0
+    private var insetBottom: CGFloat = 0
+    private var sentInsets: (CGFloat, CGFloat) = (0, 0)
+    private var insetsScheduled = false
+    private var lastInsetsSend = Date.distantPast
 
     func update(ctx: WebChatContext, entries: [WebChatEntry], highlight: String?, zoom: CGFloat, brand: Bool) {
         self.ctx = ctx
@@ -489,9 +515,32 @@ final class WebChatCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, Ch
         web.evaluateJavaScript("py.theme(\(Self.jsString(css)), \(Motion.reduced))", completionHandler: nil)
     }
 
+    /// Only sent when the values change (the chrome resized), never per scroll frame. While the
+    /// composer animates its height, sends are throttled to one per 0.1 s plus a trailing one.
+    func setInsets(top: CGFloat, bottom: CGFloat) {
+        insetTop = top.rounded()
+        insetBottom = bottom.rounded()
+        guard sentInsets != (insetTop, insetBottom), !insetsScheduled else { return }
+        let wait = 0.1 - Date().timeIntervalSince(lastInsetsSend)
+        guard wait > 0 else { return pushInsets() }
+        insetsScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            self?.insetsScheduled = false
+            self?.pushInsets()
+        }
+    }
+
+    private func pushInsets() {
+        guard ready, let web, sentInsets != (insetTop, insetBottom) else { return }
+        sentInsets = (insetTop, insetBottom)
+        lastInsetsSend = Date()
+        web.evaluateJavaScript("py.insets(\(Int(insetTop)), \(Int(insetBottom)))", completionHandler: nil)
+    }
+
     private func flush() {
         guard ready, let web, let ctx else { return }
         pushTheme()
+        pushInsets()
         let reset = sentTab != ctx.tab.id
         if reset {
             sent.removeAll()
@@ -540,6 +589,7 @@ final class WebChatCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, Ch
         ready = true
         sentTheme = nil
         sentTab = nil
+        sentInsets = (0, 0)
         flush()
         // Dev: scripted interaction checks (see ChatFixture).
         if let path = ProcessInfo.processInfo.environment["PULLYARD_WEBCHAT_EVAL"], let script = try? String(contentsOfFile: path, encoding: .utf8) {
@@ -587,6 +637,12 @@ final class WebChatCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, Ch
 protocol ChatScrollDriver: AnyObject {
     func scroll(to id: String)
     func scrollToBottomAnimated()
+    func setInsets(top: CGFloat, bottom: CGFloat)
+}
+
+extension ChatScrollDriver {
+    /// Only the web transcript draws under floating glass chrome.
+    func setInsets(top: CGFloat, bottom: CGFloat) {}
 }
 
 /// Toggles WebKit's internal feature flags (the ones Safari's Develop › Feature Flags menu shows)
@@ -642,6 +698,8 @@ enum WebChatCoreModule: WebChatModule {
     static let css = #"""
     :root { --py-ease: cubic-bezier(.22,1,.36,1); --py-dur-micro: .12s; --py-dur-fast: .18s; --py-dur-base: .24s; --py-dur-slow: .36s; --py-dur-arrive: 1.2s; }
     html, body { margin: 0; padding: 0; background: transparent; }
+    /* --py-inset-*: space under floating glass chrome (top panel, composer); 0 without glass. */
+    html { scroll-padding-top: var(--py-inset-top, 0px); scroll-padding-bottom: var(--py-inset-bottom, 0px); }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       font-size: var(--fs-body); line-height: 1.45; color: var(--sy-text);
@@ -649,7 +707,13 @@ enum WebChatCoreModule: WebChatModule {
       --mono: ui-monospace, "SF Mono", Menlo, monospace;
     }
     ::selection { background: color-mix(in srgb, var(--sy-accent) 30%, transparent); }
-    #log { max-width: 920px; margin: 0 auto; padding: 20px 28px 20px; box-sizing: border-box; }
+    #log { max-width: 920px; margin: 0 auto; box-sizing: border-box;
+      padding: calc(20px + var(--py-inset-top, 0px)) 28px calc(20px + var(--py-inset-bottom, 0px)); }
+    /* Floating glass chrome (insets set): the mockup's .col (max-width 800, padding 0 30) and
+       no page scrollbar (a permanent legacy one would sit on the content layer). */
+    html.floating #log { max-width: 800px; padding-left: 30px; padding-right: 30px; }
+    html.floating { scrollbar-width: none; }
+    html.floating::-webkit-scrollbar, html.floating body::-webkit-scrollbar { width: 0; height: 0; background: transparent; }
     .e { position: relative; margin-bottom: 14px; }
     .e.start { margin-top: 28px; }
     .e:first-child { margin-top: 0; }
@@ -677,6 +741,7 @@ enum WebChatCoreModule: WebChatModule {
     const entries = new Map();      // id -> last entry
     let stick = true;
     let initial = true;
+    let insetTop = 0, insetBottom = 0;
 
     const py = window.py = {
       renderers: {},
@@ -697,6 +762,20 @@ enum WebChatCoreModule: WebChatModule {
         document.documentElement.classList.toggle('reduced', py.reduced);
       },
       follow() { if (stick) scrollBottom(); },
+      // Set once per chrome resize from Swift (never per scroll frame).
+      insets(top, bottom) {
+        if (top === insetTop && bottom === insetBottom) return;
+        // Following the end before the change (pinned, or within reach of it): stay there when
+        // a strip above the composer appears and the bottom inset grows.
+        const pin = stick || py.atBottom();
+        insetTop = top; insetBottom = bottom;
+        const root = document.documentElement;
+        root.classList.toggle('floating', top > 0 || bottom > 0);
+        root.style.setProperty('--py-inset-top', top + 'px');
+        root.style.setProperty('--py-inset-bottom', bottom + 'px');
+        // Padding doesn't change #log's content box, so the ResizeObserver won't fire.
+        if (pin) { stick = true; scrollBottom(); requestAnimationFrame(() => { if (stick) scrollBottom(); }); }
+      },
       atBottom() { return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 60; },
       entry(id) { return entries.get(id); },
       wrapper(id) { return wrappers.get(id); },
@@ -767,7 +846,9 @@ enum WebChatCoreModule: WebChatModule {
         if (!target) return;
         stick = false;
         const r = target.getBoundingClientRect();
-        window.scrollTo({ top: window.scrollY + r.top + r.height / 2 - window.innerHeight / 2, behavior: py.reduced ? 'auto' : 'smooth' });
+        // Centre in the band left visible between the floating top panel and the composer.
+        const mid = insetTop + Math.max(0, window.innerHeight - insetTop - insetBottom) / 2;
+        window.scrollTo({ top: window.scrollY + r.top + r.height / 2 - mid, behavior: py.reduced ? 'auto' : 'smooth' });
       },
 
       scrollToBottom(animated) {
@@ -802,6 +883,8 @@ enum WebChatCoreModule: WebChatModule {
     // Follow the bottom while pinned: content that grows (streaming, expanding, images loading)
     // keeps the latest line in view; once the user scrolls up, stay put.
     new ResizeObserver(() => { if (stick) scrollBottom(); }).observe(log);
+    // The viewport shrinking (window resize) doesn't resize #log either.
+    window.addEventListener('resize', () => { if (stick) scrollBottom(); }, { passive: true });
 
     let lastY = window.scrollY, reported = true;
     window.addEventListener('scroll', () => {

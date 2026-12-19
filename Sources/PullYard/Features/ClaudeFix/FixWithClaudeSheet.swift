@@ -4,6 +4,17 @@ enum FixSource: Hashable {
     case reviewer, composed, ci
 }
 
+/// Where the fix prompt goes: a new agent session (folder, worktree, Open in, Mode) or a session
+/// that already exists (an open agent tab, or a past session of this repo from history).
+enum FixDestination: Hashable {
+    case new, existing
+}
+
+enum FixSessionChoice: Hashable {
+    case tab(UUID)
+    case history(String)
+}
+
 struct FixWithClaudeSheet: View {
     let model: PRDetailModel
     let pr: PullRequestDetail
@@ -34,6 +45,9 @@ struct FixWithClaudeSheet: View {
     @State private var tickets: [JiraIssue] = []
     @State private var installing = false
     @State private var claudeInstalled = ClaudeLauncher.claudeBinary != nil
+    @State private var destination: FixDestination = .new
+    @State private var sessionChoice: FixSessionChoice?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var allFailing: [CheckContext] { CIFailureCollector.failing(pr.checks) }
     private var failing: [CheckContext] { CIFailureCollector.shown(allFailing, focus: ci?.focus) }
@@ -71,10 +85,11 @@ struct FixWithClaudeSheet: View {
         }
         .padding(20)
         .frame(width: 780, height: 680)
-        .surface(.panel)
+        .glassSheetBackground()
     }
 
     private var privacyLine: String {
+        if destination == .existing { return "The prompt goes to the chosen agent session on this Mac. It keeps its own folder and mode. Nothing passes through PullYard." }
         if target == .copy { return "The prompt goes to your clipboard. Nothing passes through PullYard." }
         let raw = target == .app ? app.claude.mode.rawValue : mode.rawValue
         let approves = target != .desktop && (raw == "default" || raw == "plan")
@@ -88,7 +103,7 @@ struct FixWithClaudeSheet: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Fix with agent").font(.syHeadline).foregroundStyle(Color.syText)
                     HStack(spacing: 6) {
-                        Text("#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
+                        Text(verbatim: "#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
                         Text(pr.title).foregroundStyle(Color.syMuted).lineLimit(1)
                     }
                     .font(.syCallout)
@@ -108,16 +123,26 @@ struct FixWithClaudeSheet: View {
             .toggleStyle(.checkbox)
             .onChange(of: options.push) { _, push in if !push { options.replyAndResolve = false } }
             promptEditor
-            ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting, clone: CloneRoot.remote(fromPR: pr.url).map { CloneSource(remote: $0, isGitHub: model.provider.isGitHub) })
-            if !claudeInstalled, target != .copy {
-                ClaudeMissingRow(install: { installing = true }, checked: {
-                    claudeInstalled = true
-                    if !target.available { target = .app }
-                })
+            destinationPicker
+            if destination == .existing {
+                sessionList
+                if !claudeInstalled {
+                    ClaudeMissingRow(install: { installing = true }, checked: { claudeInstalled = true })
+                }
+                if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
+                sendRow
+            } else {
+                ClaudeFolderRow(repo: model.ref.repo, folder: $folder, detecting: detecting, clone: CloneRoot.remote(fromPR: pr.url).map { CloneSource(remote: $0, isGitHub: model.provider.isGitHub) })
+                if !claudeInstalled, target != .copy {
+                    ClaudeMissingRow(install: { installing = true }, checked: {
+                        claudeInstalled = true
+                        if !target.available { target = .app }
+                    })
+                }
+                ClaudeWorktreeRow(folder: folder, number: pr.number, target: target, isolate: $isolate, worktreePath: $worktreePath)
+                if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
+                ClaudeLaunchRow(target: $target, mode: $mode, profileID: Binding(get: { ClaudeProfiles.shared.profile(id: profileID).map { p in ClaudeProfiles.shared.visible.contains(p) ? p.id : ClaudeProfiles.shared.activeID } ?? ClaudeProfiles.shared.activeID }, set: { profileID = $0 }), canLaunch: !launching && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (target == .copy || folder != nil) && !(source == .ci && (ciLoading || ciSelected.isEmpty)), onLaunch: launch)
             }
-            ClaudeWorktreeRow(folder: folder, number: pr.number, target: target, isolate: $isolate, worktreePath: $worktreePath)
-            if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
-            ClaudeLaunchRow(target: $target, mode: $mode, profileID: Binding(get: { ClaudeProfiles.shared.profile(id: profileID).map { p in ClaudeProfiles.shared.visible.contains(p) ? p.id : ClaudeProfiles.shared.activeID } ?? ClaudeProfiles.shared.activeID }, set: { profileID = $0 }), canLaunch: !launching && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (target == .copy || folder != nil) && !(source == .ci && (ciLoading || ciSelected.isEmpty)), onLaunch: launch)
             Text(privacyLine)
                 .font(.syCaption)
                 .foregroundStyle(Color.syMuted)
@@ -172,7 +197,9 @@ struct FixWithClaudeSheet: View {
 
     @ViewBuilder
     private var sourcePicker: some View {
-        if found != nil || !failing.isEmpty {
+        if found != nil || !failing.isEmpty, PRGlass.isOn(reduceTransparency) {
+            GlassSegmented(selection: $source, options: sourceOptions)
+        } else if found != nil || !failing.isEmpty {
             Picker("", selection: $source) {
                 if let found {
                     Text("Fix prompt by @\(found.author)" + (found.date.map { " · \(Fmt.rel($0))" } ?? "")).tag(FixSource.reviewer)
@@ -189,6 +216,14 @@ struct FixWithClaudeSheet: View {
                 .font(.syCallout)
                 .foregroundStyle(Color.syMuted)
         }
+    }
+
+    private var sourceOptions: [(value: FixSource, title: String)] {
+        var out: [(value: FixSource, title: String)] = []
+        if let found { out.append((.reviewer, "Fix prompt by @\(found.author)" + (found.date.map { " · \(Fmt.rel($0))" } ?? ""))) }
+        out.append((.composed, "Build from comments" + " (\(threads.count))"))
+        if !failing.isEmpty { out.append((.ci, "Failing checks (\(failing.count))")) }
+        return out
     }
 
     private var composedOptions: some View {
@@ -231,7 +266,7 @@ struct FixWithClaudeSheet: View {
                 .padding(8)
             }
             .frame(maxHeight: 130)
-            .card(radius: 8)
+            .glassCardOr(radius: 8)
         }
     }
 
@@ -270,7 +305,7 @@ struct FixWithClaudeSheet: View {
                 .padding(8)
             }
             .frame(maxHeight: 130)
-            .card(radius: 8)
+            .glassCardOr(radius: 8)
         }
     }
 
@@ -331,6 +366,225 @@ struct FixWithClaudeSheet: View {
         }
     }
 
+    // MARK: - Destination: new or existing session
+
+    @ViewBuilder
+    private var destinationPicker: some View {
+        if PRGlass.isOn(reduceTransparency) {
+            GlassSegmented(selection: $destination, options: [(FixDestination.new, "New session"), (FixDestination.existing, "Existing session")])
+        } else {
+            Picker("", selection: $destination) {
+                Text("New session").tag(FixDestination.new)
+                Text("Existing session").tag(FixDestination.existing)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
+    /// True when `path` is the PR's local clone, inside it (e.g. `.claude/worktrees/pr-N`) or a
+    /// legacy sibling worktree folder. Without a detected clone: same folder name as the repo.
+    private func inRepo(_ path: String) -> Bool {
+        let p = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard let folder else { return (p as NSString).lastPathComponent.lowercased() == model.ref.repo.name.lowercased() }
+        let f = URL(fileURLWithPath: folder).standardizedFileURL.path
+        return p == f || p.hasPrefix(f + "/") || p.hasPrefix(f + "-worktrees/")
+    }
+
+    /// Open agent tabs, this repo's first (then most recently started).
+    private var openTabs: [ClaudeTab] {
+        app.claude.tabs.sorted { a, b in
+            let ra = inRepo(a.folder), rb = inRepo(b.folder)
+            if ra != rb { return ra }
+            return a.startedAt > b.startedAt
+        }
+    }
+
+    /// Past sessions of this repo that are not open in a tab, newest first.
+    private var historySessions: [ClaudeSessionInfo] {
+        let open = Set(app.claude.tabs.map(\.sessionId))
+        return app.claude.projects
+            .filter { inRepo($0.path) }
+            .flatMap(\.sessions)
+            .filter { !open.contains($0.id) && !$0.archived }
+            .sorted { $0.modified > $1.modified }
+            .prefix(10)
+            .map { $0 }
+    }
+
+    private var sessionList: some View {
+        let tabs = openTabs
+        let history = historySessions
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Send to").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
+            PYScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if tabs.isEmpty && history.isEmpty {
+                        Text(app.claude.loadingProjects ? "Loading sessions…" : "No open agent sessions and no past sessions for this repository")
+                            .font(.syCallout)
+                            .foregroundStyle(Color.syDim)
+                            .padding(6)
+                    }
+                    if !tabs.isEmpty {
+                        sectionHeader("Open")
+                        ForEach(tabs) { tab in
+                            sessionRow(.tab(tab.id), title: tab.title, folder: tab.folder, detail: stateTitle(tab), dot: stateColor(tab), disabled: tab.chat == nil, disabledReason: "Terminal sessions can’t receive prompts from here")
+                        }
+                    }
+                    if !history.isEmpty {
+                        sectionHeader("Recent in \(model.ref.repo.name)")
+                        ForEach(history) { s in
+                            sessionRow(.history(s.id), title: AgentSessionPrefs.shared.title(s), folder: s.cwd, detail: Fmt.rel(s.modified), dot: .syDim, disabled: false, disabledReason: nil)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            }
+            .frame(height: 170)
+            .glassCardOr(radius: 8)
+        }
+        .task { await app.claude.reloadProjects(force: false) }
+        .onAppear(perform: preselectSession)
+        .onChange(of: tabs.map(\.id)) { preselectSession() }
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.syCaption2.weight(.semibold))
+            .foregroundStyle(Color.syDim)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+    }
+
+    private func sessionRow(_ choice: FixSessionChoice, title: String, folder: String, detail: String, dot: Color, disabled: Bool, disabledReason: String?) -> some View {
+        let selected = sessionChoice == choice
+        let glass = PRGlass.isOn(reduceTransparency)
+        return Button {
+            sessionChoice = choice
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(dot).frame(width: 7, height: 7)
+                Text(title.isEmpty ? "Untitled session" : title)
+                    .font(.syCallout.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(disabled ? Color.syDim : Color.syText)
+                    .lineLimit(1)
+                Text((folder as NSString).lastPathComponent)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(disabled ? "Terminal" : detail)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syDim)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background {
+                if selected {
+                    if glass {
+                        GlassSelection()
+                    } else {
+                        RoundedRectangle(cornerRadius: 6).fill(Color.syAccent.opacity(0.14))
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(disabled ? (disabledReason ?? "") : folder)
+        .accessibilityLabel("\(title), \((folder as NSString).lastPathComponent), \(disabled ? "terminal, unavailable" : detail)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func stateColor(_ tab: ClaudeTab) -> Color {
+        switch tab.state {
+        case .working: return .syAccent
+        case .waiting: return .syAmber
+        case .active: return .syGreen
+        case .sleeping, .stopped: return .syDim
+        }
+    }
+
+    private func stateTitle(_ tab: ClaudeTab) -> String {
+        switch tab.state {
+        case .working: return "Working"
+        case .waiting: return "Waiting for you"
+        case .active: return "Idle"
+        case .sleeping: return "Asleep"
+        case .stopped: return "Stopped"
+        }
+    }
+
+    /// Keeps a valid choice: the first chat tab of this repo, else the newest past session.
+    private func preselectSession() {
+        switch sessionChoice {
+        case .tab(let id)? where app.claude.tabs.contains(where: { $0.id == id && $0.chat != nil }): return
+        case .history(let id)? where historySessions.contains(where: { $0.id == id }): return
+        default: break
+        }
+        if let tab = openTabs.first(where: { $0.chat != nil && inRepo($0.folder) }) {
+            sessionChoice = .tab(tab.id)
+        } else if let s = historySessions.first {
+            sessionChoice = .history(s.id)
+        } else {
+            sessionChoice = openTabs.first(where: { $0.chat != nil }).map { .tab($0.id) }
+        }
+    }
+
+    private var canSend: Bool {
+        sessionChoice != nil && claudeInstalled && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(source == .ci && (ciLoading || ciSelected.isEmpty))
+    }
+
+    private var sendRow: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Button("Cancel") { dismiss() }
+                .prGlassSecondary()
+                .keyboardShortcut(.cancelAction)
+            Button("Send to session", action: sendToSession)
+                .prGlassPrimary(.syCoralFill)
+                .buttonStyle(.borderedProminent)
+                .tint(Color.syCoralFill)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!canSend)
+        }
+    }
+
+    /// Sends the prompt to the chosen session: selects the open tab (or reopens the past
+    /// session), shows Agents, wakes the agent if asleep and sends; a busy agent queues it.
+    private func sendToSession() {
+        let ws = app.claude
+        var tab: ClaudeTab?
+        switch sessionChoice {
+        case .tab(let id)?:
+            tab = ws.tabs.first { $0.id == id }
+        case .history(let id)?:
+            if let s = historySessions.first(where: { $0.id == id }) { tab = ws.resume(s, kind: .chat) }
+        case nil:
+            break
+        }
+        guard let tab, tab.chat != nil else {
+            error = "That session can’t receive prompts. Pick a chat session."
+            return
+        }
+        ws.selectedTabID = tab.id
+        app.section = .claude
+        ws.send(prompt, to: tab)
+        let launch = CIFixLaunch(tabID: tab.id, target: .app, headOid: pr.headRefOid, at: Date())
+        if source == .ci { ws.ciFixes[model.ref] = launch }
+        ws.prFixes[model.ref] = launch
+        if source != .ci {
+            let ids = (source == .composed ? threads.filter { selected.contains($0.id) } : threads).map(\.id)
+            if !ids.isEmpty { ws.reviewFixes[model.ref] = ReviewFixLaunch(threadIDs: ids, headOid: pr.headRefOid, at: Date()) }
+        }
+        dismiss()
+    }
+
     private var promptEditor: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -352,7 +606,7 @@ struct FixWithClaudeSheet: View {
                 .foregroundStyle(Color.syText)
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .card(radius: 10, fill: .sySunken)
+                .glassCardOr(radius: 10, fill: .sySunken)
         }
     }
 
@@ -397,7 +651,7 @@ struct ClaudeFixBanner: View {
         }
         if pr.isOpen, unresolved > 0 || found != nil {
             HStack(spacing: 8) {
-                IconTile(systemImage: "wrench.and.screwdriver", color: .syCoral, size: 18)
+                PRBannerGlyph(systemImage: "wrench.and.screwdriver", color: .syCoral)
                 if unresolved > 0 {
                     Text(plural(unresolved, "unresolved comment", "unresolved comments"))
                         .foregroundStyle(Color.syText)
@@ -413,6 +667,7 @@ struct ClaudeFixBanner: View {
                 }
                 Spacer()
                 Button("Fix with agent", action: action)
+                    .prGlassPrimary(.syCoralFill)
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color.syCoralFill)
@@ -420,7 +675,7 @@ struct ClaudeFixBanner: View {
             .font(.syCallout)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.syCoral.opacity(0.08)))
+            .prGlassBanner(.syCoral, classic: 0.08)
             .padding(.horizontal, 16)
             .padding(.top, 6)
         }
@@ -453,7 +708,7 @@ struct ReReviewBanner: View {
                 .transition(.opacity)
             } else if canAct, !logins.isEmpty {
                 banner {
-                    IconTile(systemImage: "arrow.triangle.2.circlepath", color: .sySky, size: 18)
+                    PRBannerGlyph(systemImage: "arrow.triangle.2.circlepath", color: .sySky)
                     Text(message(stale))
                         .foregroundStyle(Color.syText)
                         .lineLimit(1)
@@ -463,6 +718,7 @@ struct ReReviewBanner: View {
                     }
                     Spacer()
                     Button("Other…", action: more)
+                        .prGlassSecondary()
                         .controlSize(.small)
                     Button {
                         send(logins)
@@ -476,6 +732,7 @@ struct ReReviewBanner: View {
                             Text(logins.count == 1 ? "Re-request review" : "Re-request review (\(logins.count))")
                         }
                     }
+                    .prGlassPrimary(.sySky)
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color.sySky)
@@ -493,7 +750,7 @@ struct ReReviewBanner: View {
             .font(.syCallout)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.sySky.opacity(0.08)))
+            .prGlassBanner(.sySky, classic: 0.08)
             .padding(.horizontal, inset ? 16 : 0)
             .padding(.top, inset ? 6 : 0)
     }

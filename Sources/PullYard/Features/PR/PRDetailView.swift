@@ -57,6 +57,10 @@ struct PRDetailContent: View {
     @State private var showDrafts = false
     @State private var ciFix: CIFixRequest?
     @State private var showReviewPanel = false
+    @Environment(\.glassShellToolbar) private var glassShell
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,15 +74,16 @@ struct PRDetailContent: View {
                     CloseLoopBanner(model: model, pr: pr) { closeLoop = CloseLoopRequest(preselected: $0) }
                 }
                 HStack(spacing: 0) {
-                    TabStrip(items: tabItems, selection: $model.tab, shortcuts: true)
+                    TabStrip(items: tabItems, selection: $model.tab, shortcuts: true, glassInset: PRGlass.inset)
                     if model.tab == .conversation {
-                        ConversationSortMenu().padding(.trailing, 12)
+                        ConversationSortMenu().padding(.trailing, glass ? PRGlass.inset : 12)
                     }
                 }
                 .padding(.top, 6)
+                .padding(.bottom, glass ? 4 : 0)
             }
             .background { PYBackdrop(tints: [pr.visualState.color, .syAccent], base: .clear, strength: 1.2).equatable() }
-            Divider()
+            if !glass { Divider() }
             PageDeck {
                 ForEach(PRTab.allCases) { tab in
                     if model.visitedTabs.contains(tab), tab != .stack || model.tab == .stack {
@@ -123,10 +128,9 @@ struct PRDetailContent: View {
                 .accessibilityHidden(true)
         }
         .panelToolbar(id: "pr-detail") { toolbar }
-        .inspector(isPresented: $showReviewPanel) {
+        .modifier(ReviewPanelHost(isPresented: $showReviewPanel) {
             ReviewPanel(model: model, pr: pr) { showReviewPanel = false }
-                .inspectorColumnWidth(min: 280, ideal: 320, max: 440)
-        }
+        })
         .sheet(isPresented: $showReview) { ReviewSheet(model: model, pr: pr, initialEvent: reviewEvent) }
         .sheet(isPresented: $showMerge) { MergeSheet(model: model, pr: pr) }
         .sheet(isPresented: $showEdit) { EditPRSheet(model: model, pr: pr) }
@@ -319,51 +323,42 @@ struct PRDetailContent: View {
     private var toolbar: some CustomizableToolbarContent {
         if pr.isOpen {
             ToolbarItem(id: "pr.review", placement: .primaryAction) {
-                Menu {
-                    Button("Write Review…") { reviewEvent = "COMMENT"; showReview = true }
-                    Button(showReviewPanel ? "Hide Review Panel" : "Review in Side Panel") { showReviewPanel.toggle() }
-                    if ClaudeLauncher.claudeBinary != nil {
-                        Button("Draft Comments with Agent…") { showDrafts = true }
+                if glassShell {
+                    PRToolbarSplitMenu(title: reviewTitle, systemImage: "checkmark.bubble", primary: {
+                        reviewEvent = "COMMENT"
+                        showReview = true
+                    }) { reviewMenuItems }
+                    .help(reviewHelp)
+                } else {
+                    Menu {
+                        reviewMenuItems
+                    } label: {
+                        Label(reviewTitle, systemImage: "checkmark.bubble")
+                    } primaryAction: {
+                        reviewEvent = "COMMENT"
+                        showReview = true
                     }
-                    if pr.reviewThreads.nodes.contains(where: { !$0.isResolved && $0.viewerCanReply }) {
-                        Button("Reply and Resolve Threads…") {
-                            closeLoop = CloseLoopRequest(preselected: app.claude.reviewFixes[model.ref]?.threadIDs ?? [])
-                        }
-                    }
-                    if pr.viewerCanApprove ?? !pr.viewerDidAuthor, pr.viewerApproved != true {
-                        Button("Approve") { confirm = .approve }
-                    }
-                    if pr.viewerCanApprove ?? !pr.viewerDidAuthor {
-                        Button("Request Changes…") { reviewEvent = "REQUEST_CHANGES"; showReview = true }
-                    }
-                    if model.features.revokeApproval, pr.viewerApproved == true {
-                        Button("Revoke Approval") { confirm = .revokeApproval }
-                    }
-                    if model.features.requestReviewers {
-                        Divider()
-                        Button("Request Review…") { showReviewers = true }
-                    }
-                } label: {
-                    Label(approving ? "Approving…" : model.pending.isEmpty ? "Review" : "Review (\(model.pending.count))", systemImage: "checkmark.bubble")
-                } primaryAction: {
-                    reviewEvent = "COMMENT"
-                    showReview = true
+                    .labelStyle(.titleAndIcon)
+                    .help(reviewHelp)
                 }
-                .labelStyle(.titleAndIcon)
-                .help(model.pending.isEmpty ? "Write a review (⇧⌘R)" : "Submit review with \(plural(model.pending.count, "pending comment", "pending comments")) (⇧⌘R)")
             }
         }
         if pr.isOpen, model.features.claude, let job = fixJob {
             ToolbarItem(id: "pr.fix", placement: .primaryAction) {
-                Menu {
-                    fixMenuItems
-                } label: {
-                    Label(job.title, systemImage: "wrench.and.screwdriver")
-                } primaryAction: {
-                    runFix(job)
+                if glassShell {
+                    PRToolbarSplitMenu(title: job.title, systemImage: "wrench.and.screwdriver", primary: { runFix(job) }) { fixMenuItems }
+                        .help(job.help)
+                } else {
+                    Menu {
+                        fixMenuItems
+                    } label: {
+                        Label(job.title, systemImage: "wrench.and.screwdriver")
+                    } primaryAction: {
+                        runFix(job)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .help(job.help)
                 }
-                .labelStyle(.titleAndIcon)
-                .help(job.help)
             }
         }
         ToolbarItem(id: "pr.more", placement: .primaryAction) {
@@ -387,6 +382,41 @@ struct PRDetailContent: View {
             }
             .menuIndicator(.hidden)
             .help(moreHelp)
+        }
+    }
+
+    private var reviewTitle: String {
+        approving ? "Approving…" : model.pending.isEmpty ? "Review" : "Review (\(model.pending.count))"
+    }
+
+    private var reviewHelp: String {
+        model.pending.isEmpty ? "Write a review (⇧⌘R)" : "Submit review with \(plural(model.pending.count, "pending comment", "pending comments")) (⇧⌘R)"
+    }
+
+    @ViewBuilder
+    private var reviewMenuItems: some View {
+        Button("Write Review…") { reviewEvent = "COMMENT"; showReview = true }
+        Button(showReviewPanel ? "Hide Review Panel" : "Review in Side Panel") { showReviewPanel.toggle() }
+        if ClaudeLauncher.claudeBinary != nil {
+            Button("Draft Comments with Agent…") { showDrafts = true }
+        }
+        if pr.reviewThreads.nodes.contains(where: { !$0.isResolved && $0.viewerCanReply }) {
+            Button("Reply and Resolve Threads…") {
+                closeLoop = CloseLoopRequest(preselected: app.claude.reviewFixes[model.ref]?.threadIDs ?? [])
+            }
+        }
+        if pr.viewerCanApprove ?? !pr.viewerDidAuthor, pr.viewerApproved != true {
+            Button("Approve") { confirm = .approve }
+        }
+        if pr.viewerCanApprove ?? !pr.viewerDidAuthor {
+            Button("Request Changes…") { reviewEvent = "REQUEST_CHANGES"; showReview = true }
+        }
+        if model.features.revokeApproval, pr.viewerApproved == true {
+            Button("Revoke Approval") { confirm = .revokeApproval }
+        }
+        if model.features.requestReviewers {
+            Divider()
+            Button("Request Review…") { showReviewers = true }
         }
     }
 
@@ -422,9 +452,9 @@ struct PRDetailContent: View {
         Button("Copy Link") { copy(pr.url, "Copied link") }
         if model.provider.isGitHub {
             Button("Copy Short Link") { app.copyShortLink(ShortLink.ref(url: pr.url) ?? model.ref) }
-            Button("Copy “gh pr checkout \(pr.number)”") { copy("gh pr checkout \(pr.number) -R \(model.ref.repo.full)", "Copied checkout command") }
+            Button("Copy “gh pr checkout \(pr.number)”" as String) { copy("gh pr checkout \(pr.number) -R \(model.ref.repo.full)", "Copied checkout command") }
         } else if model.provider == .gitlab {
-            Button("Copy “glab mr checkout \(pr.number)”") { copy("glab mr checkout \(pr.number) -R \(model.ref.repo.full)", "Copied checkout command") }
+            Button("Copy “glab mr checkout \(pr.number)”" as String) { copy("glab mr checkout \(pr.number) -R \(model.ref.repo.full)", "Copied checkout command") }
         }
         Button("Copy Branch Name") { copy(pr.headRefName, "Copied \(pr.headRefName)") }
         Divider()
@@ -481,7 +511,7 @@ struct StackPreviewContent: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(node.title).font(.syTitle2.weight(.semibold)).lineLimit(1)
-                    Text("#\(node.number)").font(.syTitle2).foregroundStyle(Color.syDim)
+                    Text(verbatim: "#\(node.number)").font(.syTitle2).foregroundStyle(Color.syDim)
                     PYLoader(size: 12, label: "Loading pull request")
                 }
                 HStack(spacing: 8) {
@@ -529,7 +559,7 @@ struct PRHeaderView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(pr.title).font(.syTitle2.weight(.semibold)).textSelection(.enabled)
-                Text("\(model.provider.numberPrefix)\(pr.number)").font(.syTitle2).foregroundStyle(Color.syDim)
+                Text(verbatim: "\(model.provider.numberPrefix)\(pr.number)").font(.syTitle2).foregroundStyle(Color.syDim)
                 if model.provider.isGitHub {
                     ShortLinkButton(ref: ShortLink.ref(url: pr.url) ?? model.ref)
                 }
@@ -626,7 +656,7 @@ struct StackStrip: View {
             } else if ups.count > 1 {
                 Menu {
                     ForEach(ups) { s in
-                        Button("#\(s.number) \(s.title)") { app.open(.pr(ItemRef(repo: repo, number: s.number))) }
+                        Button("#\(s.number) \(s.title)" as String) { app.open(.pr(ItemRef(repo: repo, number: s.number))) }
                     }
                 } label: {
                     Label("\(ups.count)", systemImage: "chevron.up").labelStyle(.titleAndIcon).font(.syCaption.weight(.medium))
@@ -653,11 +683,11 @@ struct StackStrip: View {
         Button {
             app.open(.pr(ItemRef(repo: repo, number: s.number)))
         } label: {
-            Label("#\(s.number)", systemImage: icon).labelStyle(.titleAndIcon).font(.syCaption.weight(.medium))
+            Label("#\(s.number)" as String, systemImage: icon).labelStyle(.titleAndIcon).font(.syCaption.weight(.medium))
         }
         .buttonStyle(.borderless)
-        .help("\(help): #\(s.number) \(s.title)")
-        .accessibilityLabel("\(help): #\(s.number) \(s.title)")
+        .help("\(help): #\(s.number) \(s.title)" as String)
+        .accessibilityLabel(Text(verbatim: "\(help): #\(s.number) \(s.title)"))
     }
 }
 
@@ -761,8 +791,7 @@ struct MergeStatusBar: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, clean ? 0 : 8)
-            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(s.color.opacity(Tint.subtle)))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(s.color.opacity(Tint.strong), lineWidth: 1))
+            .modifier(MergeBarBackground(color: s.color, ready: clean))
             .animation(Motion.settle, value: clean)
             .animation(Motion.settle, value: s.text)
             .accessibilityElement(children: .contain)
@@ -802,6 +831,7 @@ struct MergeStatusBar: View {
             }
             Spacer(minLength: 8)
             Button("Merge…", action: onMerge)
+                .prGlassPrimary(.syGreenFill)
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent)
                 .tint(Color.syGreenFill)
@@ -825,6 +855,7 @@ struct MergeStatusBar: View {
             Spacer()
             if model.features.localConflicts, MergeConflicts.applies(pr) {
                 Button(conflictsTitle) { showConflicts = true }
+                    .prGlassSecondary()
                     .controlSize(.small)
                     .help("Show the conflicting files")
                     .popover(isPresented: $showConflicts, arrowEdge: .bottom) { conflictsPopover }
@@ -833,24 +864,28 @@ struct MergeStatusBar: View {
                 Button(model.features.updateBranchTitle) {
                     Task { if await model.simple(.updateBranch) { app.showToast(model.provider == .gitlab ? "Rebase started" : "Branch updated from \(pr.baseRefName)") } }
                 }
+                .prGlassSecondary()
                 .controlSize(.small)
             }
             if !open || requirements.isEmpty, pr.isDraft, pr.viewerCanUpdate, model.features.draftToggle {
                 Button(model.provider == .gitlab ? "Mark as ready" : "Ready for review") {
                     Task { if await model.simple(.readyForReview) { app.showToast("Marked ready for review") } }
                 }
+                .prGlassSecondary()
                 .controlSize(.small)
                 .help("Mark this draft as ready for review")
             }
             if model.canWrite, !pr.isDraft {
                 if s.ready {
                     Button("Merge…", action: onMerge)
+                        .prGlassPrimary(.syGreenFill)
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
                         .tint(Color.syGreenFill)
                         .help("\(s.text) (⇧⌘M)")
                 } else {
                     Button("Merge…", action: onMerge)
+                        .prGlassSecondary()
                         .controlSize(.small)
                         .help("Not ready to merge: \(s.text) (⇧⌘M)")
                 }
@@ -932,11 +967,13 @@ struct MergeStatusBar: View {
                     model.tab = .conversation
                     model.scrollToLatestToken += 1
                 }
+                .prGlassSecondary()
                 Spacer()
                 Button("Resolve with agent…") {
                     showConflicts = false
                     model.showResolveConflicts = true
                 }
+                .prGlassPrimary(.syAgentFill)
                 .buttonStyle(.borderedProminent)
                 .tint(Color.syAgentFill)
             }
@@ -944,6 +981,7 @@ struct MergeStatusBar: View {
         }
         .padding(14)
         .frame(width: 380)
+        .glassSheetRoot()
     }
 
     private func perform(_ action: RequirementAction) {
@@ -1034,12 +1072,61 @@ struct MergeStatusBar: View {
     }
 }
 
+/// "N unresolved · Next": bordered button with glass off, a floating glass capsule under glass.
+private struct NextThreadButtonStyle: ViewModifier {
+    let glass: Bool
+    func body(content: Content) -> some View {
+        if glass {
+            content.buttonStyle(PYPress())
+        } else {
+            content.buttonStyle(.bordered).controlSize(.small)
+        }
+    }
+}
+
+private struct PRNextPillLabel: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .foregroundStyle(Color.syText)
+                .padding(.horizontal, 11)
+                .frame(height: 26)
+                .pyGlassCapsule(outline: false)
+                .environment(\.glassOverScroll, true)
+        } else {
+            content
+        }
+    }
+}
+
+/// Merge-readiness banner: classic tinted card with glass off; the design's rounded tinted
+/// banner (colour @ .12, 0.5pt ring @ .25) under glass.
+private struct MergeBarBackground: ViewModifier {
+    let color: Color
+    var ready = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if PRGlass.isOn(reduceTransparency) {
+            // Green @ .12 over the blue/violet content layer mixes to grey; the ready banner
+            // gets a stronger wash so it reads green.
+            content.prGlassBanner(color, fill: ready ? 0.18 : 0.12)
+        } else {
+            content
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(color.opacity(Tint.subtle)))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(color.opacity(Tint.strong), lineWidth: 1))
+        }
+    }
+}
+
 struct ConversationTab: View {
     let model: PRDetailModel
     let pr: PullRequestDetail
     @Environment(AppModel.self) private var app
     @AppStorage(ConversationOrder.key) private var newestFirst = true
     @AppStorage(ConversationBots.key) private var hideBots = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var text: String { model.commentDraft }
 
@@ -1055,24 +1142,35 @@ struct ConversationTab: View {
                         Button { model.nextUnresolvedThread() } label: {
                             Label(open == 1 ? "1 unresolved · Next" : "\(open) unresolved · Next", systemImage: "arrow.down.circle")
                                 .font(.syCaption.weight(.medium))
+                                .modifier(PRNextPillLabel(on: glass))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .modifier(NextThreadButtonStyle(glass: glass))
                         .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                         .help("Jump to the next unresolved thread (⌥⌘↓)")
                         .padding(10)
                     }
                 }
-            Divider()
-            HStack(alignment: .bottom, spacing: 8) {
-                ComposerBox(text: $model.commentDraft, placeholder: "Comment (Markdown) — ⌘↩ to send", minHeight: 56).frame(height: 64)
-                VStack(spacing: 6) {
-                    CommentSendButton(text: text, busy: model.busy, action: send)
+            if glass {
+                PRGlassComposer(text: $model.commentDraft, placeholder: "Comment (Markdown) — ⌘↩ to send", minHeight: 38, raised: true) {
+                    PRRoundSendButton(text: text, busy: model.busy, action: send)
                 }
+                .padding(.horizontal, PRGlass.inset)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
+            } else {
+                Divider()
+                HStack(alignment: .bottom, spacing: 8) {
+                    ComposerBox(text: $model.commentDraft, placeholder: "Comment (Markdown) — ⌘↩ to send", minHeight: 56).frame(height: 64)
+                    VStack(spacing: 6) {
+                        CommentSendButton(text: text, busy: model.busy, action: send)
+                    }
+                }
+                .padding(10)
             }
-            .padding(10)
         }
     }
+
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     private func send() {
         let body = text
@@ -1175,6 +1273,7 @@ struct CommitsTab: View {
                 Button("Show all \(pr.allCommits.totalCount ?? 0) commits in browser") { openInBrowser(pr.url + "/commits") }
             }
         }
+        .prGlassList()
         .liveRefresh(updated: model.lastUpdated, refreshing: model.loading, footer: false, button: false) { await model.load(full: true) }
     }
 
@@ -1200,6 +1299,10 @@ private struct CommitTimelineRow: View {
     @Environment(AppModel.self) private var app
     @State private var hovering = false
     @State private var feedback = CopyFeedback()
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     var body: some View {
         let c = commit.commit
@@ -1211,7 +1314,7 @@ private struct CommitTimelineRow: View {
                 }
                 Circle()
                     .strokeBorder(tint, lineWidth: 2.5)
-                    .background(Circle().fill(Color.syPanel))
+                    .background(Circle().fill(glass ? GlassChrome.contentColor(dark: scheme == .dark) : Color.syPanel))
                     .frame(width: 12, height: 12)
             }
             .frame(width: 14)
@@ -1278,6 +1381,7 @@ struct ChecksTab: View {
                     .font(.syCaption)
             }
         }
+        .prGlassList()
         .liveRefresh(updated: model.lastUpdated, refreshing: model.loading, footer: false, button: false) { await model.load(full: true) }
         .sheet(item: $logTarget, onDismiss: {
             guard let request = fixAfterLog else { return }

@@ -102,7 +102,7 @@ struct AgentQuickOpen: View {
             .padding(.vertical, 8)
         }
         .frame(width: 560)
-        .background(Color.syPanel)
+        .glassSwitch { $0.glassSheetBackground() } plain: { $0.background(Color.syPanel) }
         .onAppear { focused = true }
         .onChange(of: query) { selection = 0 }
         .task(id: query) { await searchContent() }
@@ -150,7 +150,11 @@ struct AgentQuickOpen: View {
         .font(.syBody)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.syAgentAccent.opacity(0.16) : .clear))
+        .glassSwitch { base in
+            base.background { if selected { GlassSelection() } }
+        } plain: { base in
+            base.background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.syAgentAccent.opacity(0.16) : .clear))
+        }
     }
 
     private func searchContent() async {

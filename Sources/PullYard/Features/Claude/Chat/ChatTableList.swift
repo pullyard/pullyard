@@ -430,14 +430,25 @@ final class ChatTableController {
     var atBottom = true
     @ObservationIgnored weak var coordinator: (any ChatScrollDriver)?
 
+    /// Space covered by floating glass chrome (top panel, composer). Not observed: setting it
+    /// pushes straight to the transcript without re-running any view body.
+    @ObservationIgnored private(set) var insets = EdgeInsets()
+
     func scroll(to id: String) { coordinator?.scroll(to: id) }
     func scrollToBottom() { coordinator?.scrollToBottomAnimated() }
+
+    func setInsets(top: CGFloat, bottom: CGFloat) {
+        guard insets.top != top || insets.bottom != bottom else { return }
+        insets = EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0)
+        coordinator?.setInsets(top: top, bottom: bottom)
+    }
 }
 
 /// "Jump to latest" for the table chat: shown while the user has scrolled away from the end.
 struct ChatTableJumpToLatest: View {
     let controller: ChatTableController
     let chat: ChatSession
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var awayCount: Int?
 
     var body: some View {
@@ -446,7 +457,8 @@ struct ChatTableJumpToLatest: View {
                 JumpToLatestButton(newCount: max(0, chat.items.count - (awayCount ?? chat.items.count))) {
                     controller.scrollToBottom()
                 }
-                .padding(.bottom, 16)
+                // Glass: 12 pt above the top strip / composer (the caller pads by their height).
+                .padding(.bottom, GlassChrome.isActive(reduceTransparency: reduceTransparency) ? 12 : 16)
                 .transition(Motion.reduced ? .opacity : .asymmetric(
                     insertion: .opacity.combined(with: .scale(scale: 0.6)).combined(with: .offset(y: 14)),
                     removal: .opacity.combined(with: .scale(scale: 0.85)).combined(with: .offset(y: 10))

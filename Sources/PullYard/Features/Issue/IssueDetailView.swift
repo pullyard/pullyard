@@ -88,6 +88,7 @@ struct IssueDetailView: View {
     @State private var confirmClose = false
     @State private var feedback = CopyFeedback()
     @AppStorage(ConversationOrder.key) private var newestFirst = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var draftKey: String {
         DraftStore.key(account: app.cacheAccount, host: app.api?.host ?? "github.com", repo: ref.repo.full, number: ref.number, kind: "issue")
@@ -126,7 +127,7 @@ struct IssueDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(issue.title).font(.syTitle2.weight(.semibold)).foregroundStyle(Color.syText).textSelection(.enabled)
-                    Text("#\(issue.number)").font(.syTitle2).foregroundStyle(Color.syDim)
+                    Text(verbatim: "#\(issue.number)").font(.syTitle2).foregroundStyle(Color.syDim)
                     ShortLinkButton(ref: ShortLink.ref(url: issue.url) ?? ref)
                 }
                 HStack(spacing: 8) {
@@ -154,22 +155,34 @@ struct IssueDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .background { PYBackdrop(tints: [issue.visualState.color, .syAccent], base: .clear, strength: 1.2).equatable() }
-            Rectangle().fill(Color.syLine).frame(height: 1)
+            if !PRGlass.isOn(reduceTransparency) { Rectangle().fill(Color.syLine).frame(height: 1) }
             HTMLView(html: model.html, scrollToLatestToken: model.scrollToLatestToken, onLink: { url in
                 if let route = GitHubURL.parse(url.absoluteString, allowShort: false) { app.open(route, push: true) } else { LinkBrowser.open(url) }
             })
             .task(id: newestFirst) { model.renderHTML() }
             .liveRefresh(updated: model.lastUpdated, refreshing: model.loading, footer: false, web: true, button: false) { await model.load() }
-            Rectangle().fill(Color.syLine).frame(height: 1)
-            HStack(alignment: .bottom, spacing: 8) {
-                ComposerBox(text: $text, placeholder: "Comment (Markdown) — ⌘↩ to send", minHeight: 56).frame(height: 64)
-                CommentSendButton(text: text, busy: model.busy) {
-                    let body = text
-                    Task { if await model.comment(body) { text = "" } }
+            if PRGlass.isOn(reduceTransparency) {
+                PRGlassComposer(text: $text, placeholder: "Comment (Markdown) — ⌘↩ to send", minHeight: 38, raised: true) {
+                    PRRoundSendButton(text: text, busy: model.busy) {
+                        let body = text
+                        Task { if await model.comment(body) { text = "" } }
+                    }
                 }
+                .padding(.horizontal, PRGlass.inset)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
+            } else {
+                Rectangle().fill(Color.syLine).frame(height: 1)
+                HStack(alignment: .bottom, spacing: 8) {
+                    ComposerBox(text: $text, placeholder: "Comment (Markdown) — ⌘↩ to send", minHeight: 56).frame(height: 64)
+                    CommentSendButton(text: text, busy: model.busy) {
+                        let body = text
+                        Task { if await model.comment(body) { text = "" } }
+                    }
+                }
+                .padding(10)
+                .background(Theme.isBrand ? Color.syBar : Color.clear)
             }
-            .padding(10)
-            .background(Theme.isBrand ? Color.syBar : Color.clear)
         }
         .detailTitle("\(ref.repo.name) #\(issue.number)", subtitle: issue.issueState == "OPEN" ? "Open issue · \(ref.repo.owner)" : "Closed issue · \(ref.repo.owner)")
         .task(id: issue.url) { app.noteCanonical(ref, url: issue.url) }

@@ -65,6 +65,11 @@ struct ChatInputView: NSViewRepresentable {
     var onSubmit: () -> Void
     var onKey: (NSEvent) -> Bool
     var onPasteImage: (Data, String) -> Void
+    /// Base font size before text zoom.
+    var fontSize: CGFloat = 13
+    /// Floating glass composer: no text insets (the text starts flush with the capsule padding,
+    /// like the mockup's `.input`) and a 34pt minimum height.
+    var compact = false
     var zoom = TextZoom.shared.scale
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -77,9 +82,10 @@ struct ChatInputView: NSViewRepresentable {
         let tv = ChatTextView()
         tv.isRichText = false
         tv.allowsUndo = true
-        tv.font = .systemFont(ofSize: TextZoom.shared.size(13))
+        tv.font = .systemFont(ofSize: TextZoom.shared.size(fontSize))
         tv.drawsBackground = false
-        tv.textContainerInset = NSSize(width: 4, height: 6)
+        tv.textContainerInset = compact ? .zero : NSSize(width: 4, height: 6)
+        if compact { tv.textContainer?.lineFragmentPadding = 0 }
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
@@ -105,7 +111,7 @@ struct ChatInputView: NSViewRepresentable {
             tv.setSelectedRange(NSRange(location: pos, length: 0))
             context.coordinator.recalcHeight()
         }
-        let size = TextZoom.shared.size(13)
+        let size = TextZoom.shared.size(fontSize)
         if tv.font?.pointSize != size {
             tv.font = .systemFont(ofSize: size)
             context.coordinator.recalcHeight()
@@ -140,7 +146,8 @@ struct ChatInputView: NSViewRepresentable {
         func recalcHeight() {
             guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
-            let h = min(200, max(22, lm.usedRect(for: tc).height)) + tv.textContainerInset.height * 2
+            let used = lm.usedRect(for: tc).height
+            let h = parent.compact ? max(34, min(200, used)) : min(200, max(22, used)) + tv.textContainerInset.height * 2
             if abs(h - parent.height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = h }
             }
@@ -159,9 +166,14 @@ struct CompletionItem: Identifiable, Hashable {
 
 struct ChatComposer: View {
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.colorScheme) private var colorScheme
     @State private var historyIndex: Int?
     let tab: ClaudeTab
     let chat: ChatSession
+    /// Liquid Glass layout: the composer is a floating rounded capsule over the transcript, with
+    /// the permission and to-do strips as small glass panels above it. The caller wraps it in a
+    /// `PYGlassGroup` and adds the window margins. False keeps the flat docked layout.
+    var floating = false
     private var text: String {
         get { chat.draftText }
         nonmutating set { chat.draftText = newValue }
@@ -186,104 +198,161 @@ struct ChatComposer: View {
     @State private var completionMemo = CompletionMemo()
 
     var body: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Color.syLine).frame(height: 1)
-            if let pending = chat.pendingPermissions.first(where: { !$0.resolved }) {
-                HStack(spacing: 6) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(Color.syAmber)
-                    if pending.toolName == "AskUserQuestion" || pending.toolName == "ExitPlanMode" {
-                        Text(pending.toolName == "AskUserQuestion" ? "Claude asked a question — answer above" : "Claude is waiting for plan approval above").font(.syCallout)
-                        Spacer()
-                    } else {
-                        Text("Claude needs permission: \(pending.toolName)").font(.syCallout)
-                        Spacer()
-                        Button("Allow") { chat.respond(pending, allow: true) }.controlSize(.small).buttonStyle(.borderedProminent)
-                        Button("Deny") { chat.respond(pending, allow: false) }.controlSize(.small)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color.syAmber.opacity(0.08))
-                .overlay(alignment: .bottom) { Rectangle().fill(Color.syAmber.opacity(0.35)).frame(height: 1) }
+        layout
+            .onChange(of: text) { updateCompletion() }
+            .onChange(of: caret) { updateCompletion() }
+            .onChange(of: chat.draftRequest) {
+                guard let draft = chat.draftRequest else { return }
+                text = draft
+                caret = (draft as NSString).length
+                focusToken += 1
+                chat.draftRequest = nil
             }
-            TodoProgressBar(todos: chat.currentTodos)
-            VStack(alignment: .leading, spacing: 6) {
-                if completion != nil, !completionItems.isEmpty {
-                    completionList
-                }
-                if !images.isEmpty || !attachedFiles.isEmpty {
-                    FlowLayout(spacing: 6, lineSpacing: 6) {
-                        ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
-                            ZStack(alignment: .topTrailing) {
-                                if let ns = img.image {
-                                    Button { ChatPreviewItem.open(images.map(ChatPreviewItem.init(image:)), at: index) } label: {
-                                        Image(nsImage: ns).resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 6))
-                                    }
-                                    .buttonStyle(PYPress())
-                                    .help("Open preview")
-                                }
-                                Button { images.removeAll { $0.id == img.id } } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6))
-                                }
-                                .buttonStyle(PYPress())
-                                .help("Remove image")
-                                .accessibilityLabel("Remove image")
-                                .offset(x: 4, y: -4)
-                            }
-                        }
-                        ForEach(attachedFiles, id: \.self) { url in
-                            ChatFileChip(url: url, onOpen: { ChatQuickLook.shared.show(attachedFiles, at: attachedFiles.firstIndex(of: url) ?? 0) }, onRemove: {
-                                attachedFiles.removeAll { $0 == url }
-                            })
-                        }
-                    }
-                }
-                ZStack(alignment: .topLeading) {
-                    ChatInputView(text: Binding(get: { chat.draftText }, set: { chat.draftText = $0 }), height: $height, caret: $caret, focusToken: focusToken, onSubmit: submit, onKey: handleKey, onPasteImage: { data, type in
-                        attach(ChatImage(data: data, mediaType: type))
-                    })
-                    .frame(height: height)
-                    if text.isEmpty {
-                        Text(chat.busy ? "Message will be queued…" : "Ask Claude or describe a task…")
-                            .foregroundStyle(Color.syDim)
-                            .padding(.leading, 9)
-                            .padding(.top, 6)
-                            .allowsHitTesting(false)
-                    }
-                }
-                if recorder.phase != .idle {
-                    DictationBar(recorder: recorder, onStop: dictate, onCancel: { recorder.cancel() })
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-                bottomBar
+            .onChange(of: chat.droppedItems.count) { consumeDrops() }
+            .onAppear {
+                caret = (text as NSString).length
+                consumeDrops()
             }
-            .animation(Motion.smooth, value: recorder.phase)
-            .padding(10)
-            .pyGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), fallback: .syRaised)
-            .padding(12)
-        }
-        .onChange(of: text) { updateCompletion() }
-        .onChange(of: caret) { updateCompletion() }
-        .onChange(of: chat.draftRequest) {
-            guard let draft = chat.draftRequest else { return }
-            text = draft
-            caret = (draft as NSString).length
-            focusToken += 1
-            chat.draftRequest = nil
-        }
-        .onChange(of: chat.droppedItems.count) { consumeDrops() }
-        .onAppear {
-            caret = (text as NSString).length
-            consumeDrops()
-        }
-        .background {
-            Button("") { cycleMode() }.keyboardShortcut(.tab, modifiers: .shift).hidden()
-            Button("") { focusToken += 1 }.keyboardShortcut("j", modifiers: [.command]).hidden()
+            .background {
+                Button("") { cycleMode() }.keyboardShortcut(.tab, modifiers: .shift).hidden()
+                Button("") { focusToken += 1 }.keyboardShortcut("j", modifiers: [.command]).hidden()
+            }
+    }
+
+    @ViewBuilder
+    private var layout: some View {
+        if floating {
+            // One continuous glass stack (no gaps the transcript shows through): the sleeping,
+            // permission and to-do strips are the top sections of the composer capsule, each
+            // separated from the next by a hairline. One static glass background behind it all.
+            let sleeping = chat.sleeping && !chat.running
+            VStack(spacing: 0) {
+                if sleeping {
+                    ChatSleepingStrip(chat: chat, glass: true)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .modifier(ComposerSectionDivider())
+                }
+                if let pending = chat.pendingPermissions.first(where: { !$0.resolved }) {
+                    permissionStrip(pending)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background {
+                            // Amber wash for the section; rounded on top only when it is the
+                            // capsule's first section.
+                            UnevenRoundedRectangle(topLeadingRadius: sleeping ? 0 : GlassChrome.composerRadius, topTrailingRadius: sleeping ? 0 : GlassChrome.composerRadius, style: .continuous)
+                                .fill(Color.syAmber.opacity(0.10))
+                        }
+                        .modifier(ComposerSectionDivider())
+                        .transition(.opacity)
+                }
+                TodoProgressBar(todos: chat.currentTodos, floating: true)
+                // Mockup `.composer`: padding 12 12 10 18, radius 26.
+                editor
+                    .padding(EdgeInsets(top: 12, leading: 18, bottom: 10, trailing: 12))
+            }
+            .pyGlass(in: RoundedRectangle(cornerRadius: GlassChrome.composerRadius, style: .continuous))
+            .animation(Motion.smooth, value: chat.pendingPermissions.contains { !$0.resolved })
+        } else {
+            VStack(spacing: 0) {
+                Rectangle().fill(Color.syLine).frame(height: 1)
+                if let pending = chat.pendingPermissions.first(where: { !$0.resolved }) {
+                    permissionStrip(pending)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.syAmber.opacity(0.08))
+                        .overlay(alignment: .bottom) { Rectangle().fill(Color.syAmber.opacity(0.35)).frame(height: 1) }
+                }
+                TodoProgressBar(todos: chat.currentTodos)
+                editor
+                    .padding(10)
+                    .pyGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), fallback: .syRaised)
+                    .padding(12)
+            }
         }
     }
 
+    private func permissionStrip(_ pending: PermissionRequest) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "hand.raised.fill").foregroundStyle(Color.syAmber)
+            if pending.toolName == "AskUserQuestion" || pending.toolName == "ExitPlanMode" {
+                Text(pending.toolName == "AskUserQuestion" ? "Claude asked a question — answer above" : "Claude is waiting for plan approval above").font(.syCallout)
+                Spacer()
+            } else {
+                Text("Claude needs permission: \(pending.toolName)").font(.syCallout)
+                Spacer()
+                if floating {
+                    Button("Deny") { chat.respond(pending, allow: false) }.buttonStyle(GlassPillButtonStyle())
+                    Button("Allow") { chat.respond(pending, allow: true) }.buttonStyle(GlassPrimaryButtonStyle())
+                } else {
+                    Button("Allow") { chat.respond(pending, allow: true) }.controlSize(.small).buttonStyle(.borderedProminent)
+                    Button("Deny") { chat.respond(pending, allow: false) }.controlSize(.small)
+                }
+            }
+        }
+    }
+
+    /// Completions, attachments, the input, dictation and the control row.
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: floating ? 0 : 6) {
+            if completion != nil, !completionItems.isEmpty {
+                completionList
+                    .padding(.bottom, floating ? 6 : 0)
+            }
+            if !images.isEmpty || !attachedFiles.isEmpty {
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
+                        ZStack(alignment: .topTrailing) {
+                            if let ns = img.image {
+                                Button { ChatPreviewItem.open(images.map(ChatPreviewItem.init(image:)), at: index) } label: {
+                                    Image(nsImage: ns).resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                                .buttonStyle(PYPress())
+                                .help("Open preview")
+                            }
+                            Button { images.removeAll { $0.id == img.id } } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6))
+                            }
+                            .buttonStyle(PYPress())
+                            .help("Remove image")
+                            .accessibilityLabel("Remove image")
+                            .offset(x: 4, y: -4)
+                        }
+                    }
+                    ForEach(attachedFiles, id: \.self) { url in
+                        ChatFileChip(url: url, onOpen: { ChatQuickLook.shared.show(attachedFiles, at: attachedFiles.firstIndex(of: url) ?? 0) }, onRemove: {
+                            attachedFiles.removeAll { $0 == url }
+                        })
+                    }
+                }
+                .padding(.bottom, floating ? 6 : 0)
+            }
+            ZStack(alignment: .topLeading) {
+                ChatInputView(text: Binding(get: { chat.draftText }, set: { chat.draftText = $0 }), height: $height, caret: $caret, focusToken: focusToken, onSubmit: submit, onKey: handleKey, onPasteImage: { data, type in
+                    attach(ChatImage(data: data, mediaType: type))
+                }, fontSize: floating ? 14.5 : 13, compact: floating)
+                .frame(height: height)
+                if text.isEmpty {
+                    Text(chat.busy ? "Message will be queued…" : "Ask Claude or describe a task…")
+                        .font(floating ? .sy(size: 14.5) : nil)
+                        .foregroundStyle(placeholderColor)
+                        .padding(.leading, floating ? 0 : 9)
+                        .padding(.top, floating ? 0 : 6)
+                        .allowsHitTesting(false)
+                }
+            }
+            if recorder.phase != .idle {
+                DictationBar(recorder: recorder, onStop: dictate, onCancel: { recorder.cancel() })
+                    .padding(.bottom, floating ? 6 : 0)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            bottomBar
+        }
+        .animation(Motion.smooth, value: recorder.phase)
+    }
+
     private var bottomBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: floating ? 11 : 8) {
             Menu {
                 ForEach(ClaudeMode.allCases) { m in
                     Button { pickMode(m.rawValue) } label: { checked(m.title, chat.permissionMode == m.rawValue) }
@@ -291,10 +360,9 @@ struct ChatComposer: View {
                 defaultsFooter(isDefault: defaults.mode.rawValue == chat.permissionMode) { defaults.adopt(mode: chat.permissionMode) }
                 permissionRuleItems
             } label: {
-                Label(modeTitle, systemImage: modeIcon)
+                barLabel(modeTitle, icon: modeIcon, tint: .syAccent)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+            .modifier(ComposerMenuStyle(floating: floating))
             .help("Permission mode (⇧⇥ to cycle)")
             Menu {
                 ForEach(chat.models) { m in
@@ -302,11 +370,12 @@ struct ChatComposer: View {
                 }
                 defaultsFooter(isDefault: defaults.model == (chat.modelValue == "default" ? "" : chat.modelValue)) { defaults.adopt(model: chat.modelValue) }
             } label: {
-                Label(modelTitle, systemImage: "cpu")
+                barLabel(modelTitle, icon: "cpu")
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .disabled(chat.models.isEmpty)
+            .modifier(ComposerMenuStyle(floating: floating))
+            // Floating: never greyed out while the model list loads (the label stays muted
+            // like its neighbours); the menu just has nothing to pick yet.
+            .disabled(!floating && chat.models.isEmpty)
             if !effortLevels.isEmpty {
                 Menu {
                     Button { pickEffort("") } label: { checked("Default", chat.effort.isEmpty) }
@@ -315,10 +384,9 @@ struct ChatComposer: View {
                     }
                     defaultsFooter(isDefault: defaults.effort.rawValue == chat.effort) { defaults.adopt(effort: chat.effort) }
                 } label: {
-                    Label(chat.effort.isEmpty ? "effort" : chat.effort, systemImage: "gauge.with.dots.needle.50percent")
+                    barLabel(chat.effort.isEmpty ? "effort" : chat.effort, icon: "gauge.with.dots.needle.50percent")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                .modifier(ComposerMenuStyle(floating: floating))
             }
             if chat.preparingWorktree {
                 HStack(spacing: 5) {
@@ -327,20 +395,18 @@ struct ChatComposer: View {
                 }
                 .foregroundStyle(Color.syMuted)
             } else if chat.worktreeAvailable, chat.items.isEmpty {
-                Toggle(isOn: Binding(get: { chat.useWorktree }, set: { chat.useWorktree = $0 })) {
+                barToggle(Binding(get: { chat.useWorktree }, set: { chat.useWorktree = $0 })) {
                     Label("Worktree", systemImage: "arrow.triangle.branch")
+                } compactLabel: {
+                    Text("Worktree")
                 }
-                .toggleStyle(.checkbox)
-                .foregroundStyle(Color.syMuted)
-                .fixedSize()
                 .help("Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees")
             } else if !chat.items.isEmpty {
-                Toggle(isOn: Binding(get: { chat.autoSendNow }, set: { chat.autoSendNow = $0 })) {
+                barToggle(Binding(get: { chat.autoSendNow }, set: { chat.autoSendNow = $0 })) {
                     Label("Auto send now", systemImage: "bolt")
+                } compactLabel: {
+                    Text("Auto send now")
                 }
-                .toggleStyle(.checkbox)
-                .foregroundStyle(Color.syMuted)
-                .fixedSize()
                 .help(AgentDefaults.shared.sendNowMode == .fork
                       ? "Messages you send while Claude is working are answered right away by a parallel copy of the chat, while Claude keeps working"
                       : "Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end")
@@ -356,11 +422,14 @@ struct ChatComposer: View {
                         Text("Run /mcp in a terminal session to sign in or fix a server")
                     }
                 } label: {
-                    Label(broken.isEmpty ? "\(chat.mcpServers.count)" : "\(broken.count) down", systemImage: broken.isEmpty ? "puzzlepiece.extension" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(broken.isEmpty ? Color.syMuted : Color.syAmber)
+                    if floating {
+                        barLabel(broken.isEmpty ? "\(chat.mcpServers.count)" : "\(broken.count) down", icon: broken.isEmpty ? "puzzlepiece.extension" : "exclamationmark.triangle.fill", iconTint: broken.isEmpty ? nil : .syAmber)
+                    } else {
+                        Label(broken.isEmpty ? "\(chat.mcpServers.count)" : "\(broken.count) down", systemImage: broken.isEmpty ? "puzzlepiece.extension" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(broken.isEmpty ? Color.syMuted : Color.syAmber)
+                    }
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                .modifier(ComposerMenuStyle(floating: floating))
                 .help(broken.isEmpty ? "MCP servers: all connected" : "MCP servers: \(broken.map(\.name).joined(separator: ", ")) not connected")
                 .accessibilityLabel("MCP servers")
             }
@@ -379,9 +448,8 @@ struct ChatComposer: View {
             } label: {
                 Image(systemName: "bookmark")
             }
-            .menuStyle(.borderlessButton)
+            .modifier(ComposerMenuStyle(floating: floating))
             .menuIndicator(.hidden)
-            .fixedSize()
             .foregroundStyle(Color.syMuted)
             .help("Saved prompts")
             .accessibilityLabel("Saved prompts")
@@ -405,20 +473,76 @@ struct ChatComposer: View {
                     Text(dictationError ?? "")
                 }
             Spacer()
-            UsageRingButton(chat: chat)
-            if chat.busy {
-                ComposerRoundButton(icon: "stop.fill", style: .stop, help: "Stop (Esc)") { chat.interrupt() }
-                    .transition(.opacity.combined(with: .offset(x: 6)))
-            }
-            let hasContent = !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && attachedFiles.isEmpty)
-            if !chat.busy || hasContent {
-                ComposerRoundButton(icon: "arrow.up", style: .send, enabled: hasContent, help: chat.busy ? "Queue message (↩)" : "Send (↩)") { submit() }
-                    .transition(.opacity)
+            if floating {
+                // Mockup `.usage`: 10pt gap between the limits, the ring and the round button.
+                HStack(spacing: 10) { trailingControls }
+            } else {
+                trailingControls
             }
         }
-        .font(.syCaption)
+        .font(floating ? .sy(size: 12.5) : .syCaption)
+        .modifier(MutedRow(active: floating))
         .controlSize(.small)
         .animation(Motion.smooth, value: chat.busy)
+    }
+
+    @ViewBuilder
+    private var trailingControls: some View {
+        UsageRingButton(chat: chat, floating: floating)
+        if chat.busy {
+            ComposerRoundButton(icon: "stop.fill", style: .stop, help: "Stop (Esc)", floating: floating, panel: panelColor) { chat.interrupt() }
+                .transition(.opacity.combined(with: .offset(x: 6)))
+        }
+        let hasContent = !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && attachedFiles.isEmpty)
+        if !chat.busy || hasContent {
+            ComposerRoundButton(icon: "arrow.up", style: .send, enabled: hasContent, help: chat.busy ? "Queue message (↩)" : "Send (↩)", floating: floating, panel: panelColor) { submit() }
+                .transition(.opacity)
+        }
+    }
+
+    /// Mockup `--dim` (#7E7E7E in dark System). System's tertiary label is far darker on the
+    /// glass capsule, so the floating composer uses the mockup value there.
+    private var placeholderColor: Color {
+        guard floating, !Theme.isBrand else { return .syDim }
+        return colorScheme == .dark ? Color(white: 0x7E / 255.0) : Color(white: 0x8A / 255.0)
+    }
+
+    /// Solid panel colour of the theme (mockup `--content-solid`), used for the stop glyph.
+    private var panelColor: Color {
+        let dark = colorScheme == .dark
+        if Theme.isBrand { return Color(nsColor: NSColor.syPanel.usingColorSpace(.sRGB).map { $0.withAlphaComponent(1) } ?? NSColor(hex: dark ? 0x121419 : 0xFFFFFF)) }
+        return Color(nsColor: NSColor(hex: dark ? 0x1C1C1B : 0xFFFFFF))
+    }
+
+    /// Control-row menu label. Floating: icon, text and a small light chevron in the row colour
+    /// (mockup `.crow .o`); docked: the system label.
+    @ViewBuilder
+    private func barLabel(_ title: String, icon: String, tint: Color? = nil, iconTint: Color? = nil) -> some View {
+        if floating {
+            HStack(spacing: 5) {
+                Image(systemName: icon).foregroundStyle(iconTint ?? tint ?? Color.syMuted)
+                Text(title)
+                Image(systemName: "chevron.down").font(.sy(size: 8, weight: .regular))
+            }
+            .foregroundStyle(tint ?? Color.syMuted)
+            .contentShape(Rectangle())
+        } else {
+            Label(title, systemImage: icon)
+        }
+    }
+
+    @ViewBuilder
+    private func barToggle<L: View, C: View>(_ isOn: Binding<Bool>, @ViewBuilder label: () -> L, @ViewBuilder compactLabel: () -> C) -> some View {
+        if floating {
+            Toggle(isOn: isOn, label: compactLabel)
+                .toggleStyle(ComposerCheckboxStyle())
+                .fixedSize()
+        } else {
+            Toggle(isOn: isOn, label: label)
+                .toggleStyle(.checkbox)
+                .foregroundStyle(Color.syMuted)
+                .fixedSize()
+        }
     }
 
     private func insertSaved(_ prompt: SavedPrompt) {
@@ -503,7 +627,26 @@ struct ChatComposer: View {
     }
 
     private var modelTitle: String {
-        chat.models.first { $0.value == chat.modelValue }?.displayName ?? (chat.model.isEmpty ? "Model" : chat.model.replacingOccurrences(of: "claude-", with: ""))
+        if let name = chat.models.first(where: { $0.value == chat.modelValue })?.displayName { return name }
+        if chat.model.isEmpty { return "Model" }
+        guard floating else { return chat.model.replacingOccurrences(of: "claude-", with: "") }
+        // Before the CLI reports its model list: the remembered display name, else a readable
+        // form of the id ("claude-sonnet-5-5" → "Sonnet 5.5").
+        if let known = AgentDefaults.shared.knownModels.first(where: { $0.value == chat.model || $0.value == chat.modelValue })?.displayName {
+            return known
+        }
+        return Self.readableModel(chat.model)
+    }
+
+    static func readableModel(_ id: String) -> String {
+        var raw = id.replacingOccurrences(of: "claude-", with: "")
+        if let bracket = raw.firstIndex(of: "[") { raw = String(raw[..<bracket]) }
+        let parts = raw.split(separator: "-").map(String.init)
+        let words = parts.filter { $0.allSatisfy(\.isLetter) }
+        let numbers = parts.filter { $0.allSatisfy(\.isNumber) && $0.count < 8 }
+        guard !words.isEmpty else { return raw }
+        let family = words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        return numbers.isEmpty ? family : family + " " + numbers.joined(separator: ".")
     }
 
     private var effortLevels: [String] {
@@ -791,10 +934,47 @@ struct ComposerRoundButton: View {
     let style: Style
     var enabled = true
     let help: String
+    /// Floating glass composer: 30pt circle; stop = text-colour disc holding a 9×9 square in
+    /// the panel colour (mockup `.stopbtn`).
+    var floating = false
+    var panel: Color = .clear
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
+        if floating { floatingBody } else { dockedBody }
+    }
+
+    private var floatingBody: some View {
+        Button(action: action) {
+            ZStack {
+                switch style {
+                case .stop:
+                    Circle().fill(Color.syText)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(panel)
+                        .frame(width: 9, height: 9)
+                case .send:
+                    Circle().fill(enabled ? Color.syAccentFill : Color.syText.opacity(0.08))
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(enabled ? Color.white : Color.syDim)
+                }
+            }
+            .frame(width: 30, height: 30)
+            .opacity(hover && enabled && style == .stop ? 0.85 : 1)
+            .brightness(hover && enabled && style == .send ? 0.06 : 0)
+            .contentShape(Circle())
+        }
+        .buttonStyle(PYPress())
+        .disabled(!enabled)
+        .animation(Motion.smooth, value: enabled)
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
+        .help(help)
+        .accessibilityLabel(style == .stop ? "Stop" : "Send")
+    }
+
+    private var dockedBody: some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: style == .stop ? 9 : 11, weight: .semibold))
@@ -837,6 +1017,8 @@ struct ComposerRoundButton: View {
 
 struct TodoProgressBar: View {
     let todos: [[String: Any]]
+    /// Drawn as a small floating glass panel above the composer capsule instead of a docked strip.
+    var floating = false
     @State private var open = false
     @State private var finished: Int?
 
@@ -867,8 +1049,7 @@ struct TodoProgressBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
-        .background(Color.syText.opacity(0.03))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        .modifier(TodoStripBackground(floating: floating))
         .transition(.opacity)
         .accessibilityElement(children: .combine)
     }
@@ -917,10 +1098,114 @@ struct TodoProgressBar: View {
                         .transition(.opacity.combined(with: .offset(y: 6)))
                 }
             }
-            .background(Color.syText.opacity(0.03))
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+            .modifier(TodoStripBackground(floating: floating))
             .transition(.opacity)
         }
+    }
+}
+
+/// Hairline under a top section of the floating composer capsule (glass card ring colour).
+private struct ComposerSectionDivider: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            Rectangle().fill(GlassChrome.cardRing(dark: scheme == .dark)).frame(height: 0.5).allowsHitTesting(false)
+        }
+    }
+}
+
+/// "Sleeping to save memory" notice above the composer (docked band or capsule section).
+struct ChatSleepingStrip: View {
+    let chat: ChatSession
+    var glass = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "moon.zzz").foregroundStyle(Color.syMuted)
+            Text("Sleeping to save memory. Send a message and it picks up where it left off.")
+                .font(.syCallout)
+                .foregroundStyle(Color.syMuted)
+            Spacer()
+            if glass {
+                Button("Wake up") { chat.wake() }.buttonStyle(GlassPillButtonStyle())
+            } else {
+                Button("Wake up") { chat.wake() }.controlSize(.small)
+            }
+        }
+    }
+}
+
+/// Docked: a faint band with a hairline under it. Floating: a top section of the composer
+/// capsule (the capsule draws the glass), separated from the editor by a hairline.
+private struct TodoStripBackground: ViewModifier {
+    let floating: Bool
+
+    func body(content: Content) -> some View {
+        if floating {
+            content
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .modifier(ComposerSectionDivider())
+        } else {
+            content
+                .background(Color.syText.opacity(0.03))
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        }
+    }
+}
+
+/// Floating control row: every control in the row colour (mockup `.crow`: muted).
+private struct MutedRow: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active { content.foregroundStyle(Color.syMuted) } else { content }
+    }
+}
+
+/// Docked: system borderless menu with its own indicator. Floating: the label is drawn as-is
+/// (plain), so its colour, font and small chevron match the mockup.
+private struct ComposerMenuStyle: ViewModifier {
+    let floating: Bool
+
+    func body(content: Content) -> some View {
+        if floating {
+            content
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+        } else {
+            content
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+        }
+    }
+}
+
+/// Mockup `.chk`: 14×14, radius 4, accent fill with a white heavy check; 5pt to the label.
+private struct ComposerCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(configuration.isOn ? Color.syAccentFill : Color.clear) // fill token keeps white legible
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(configuration.isOn ? Color.clear : Color.syMuted.opacity(0.6), lineWidth: 1)
+                    if configuration.isOn {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 14, height: 14)
+                configuration.label
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
 

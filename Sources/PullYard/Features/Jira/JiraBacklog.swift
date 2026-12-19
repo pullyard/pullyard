@@ -445,8 +445,36 @@ final class JiraWorkModel {
 struct JiraBoardTabsBar: View {
     @Binding var selection: JiraBoardTab
     @Namespace private var ns
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            chips
+        } else {
+            underlined
+        }
+    }
+
+    /// Glass design: capsule chips like the agents tab strip, selected with the app-wide selection.
+    private var chips: some View {
+        HStack(spacing: 2) {
+            ForEach(JiraBoardTab.allCases) { tab in
+                WorkChipTab(selected: selection == tab) {
+                    withAnimation(Motion.smooth) { selection = tab }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab.icon).font(.system(size: 10.5, weight: .semibold))
+                        Text(tab.title)
+                    }
+                }
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Board views")
+    }
+
+    private var underlined: some View {
         HStack(spacing: 4) {
             ForEach(JiraBoardTab.allCases) { tab in
                 let on = selection == tab
@@ -567,7 +595,9 @@ struct JiraBacklogView: View, Equatable {
                             radius: 16,
                             fill: Color.syPanel.opacity(0.6),
                             stroke: targetSection == section.id ? Color.syAccent : Color.syLine,
-                            lineWidth: targetSection == section.id ? 1.5 : 1
+                            lineWidth: targetSection == section.id ? 1.5 : 1,
+                            glassFill: { GlassChrome.cardFill(dark: $0) },
+                            highlighted: targetSection == section.id
                         ))
                         .padding(.bottom, slice.closesSection || isCollapsed ? 14 : 0)
                         .dropDestination(for: String.self) { keys, _ in
@@ -597,7 +627,8 @@ struct JiraBacklogView: View, Equatable {
             JiraBacklogRow(issue: issue, busy: moving.contains(issue.key)) { onOpen(issue) }
                 .draggable(issue.key)
                 .overlay(alignment: .bottom) { if !last { Divider().opacity(0.5).padding(.horizontal, 1) } }
-                .modifier(JiraSliceSurface(top: first, bottom: last, radius: 12, fill: Color.syRaised, stroke: Color.syLine, lineWidth: 1))
+                .modifier(JiraSliceSurface(top: first, bottom: last, radius: 12, fill: Color.syRaised, stroke: Color.syLine, lineWidth: 1,
+                                           glassFill: { Color.syText.opacity($0 ? 0.035 : 0.05) }))
                 .padding(.horizontal, 8)
                 .padding(.bottom, last ? 8 : 0)
         case .empty(let section):
@@ -606,7 +637,7 @@ struct JiraBacklogView: View, Equatable {
                 .foregroundStyle(Color.syDim)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLineStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.usesGlass ? Color.syText.opacity(0.12) : Color.syLineStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
         }
@@ -626,8 +657,18 @@ private struct JiraSliceSurface: ViewModifier {
     let fill: Color
     let stroke: Color
     let lineWidth: CGFloat
+    /// Fill under glass (argument: dark appearance); the ring becomes the design's 0.5pt hairline.
+    var glassFill: (Bool) -> Color = { _ in .clear }
+    var highlighted = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
+        let dark = scheme == .dark
+        let fill = glass ? glassFill(dark) : fill
+        let stroke = glass && !highlighted ? GlassChrome.cardRing(dark: dark) : stroke
+        let lineWidth = glass && !highlighted ? 0.5 : lineWidth
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: top ? radius : 0,
             bottomLeadingRadius: bottom ? radius : 0,
@@ -752,7 +793,7 @@ struct JiraBacklogRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(Color.syText.opacity(hover ? 0.05 : 0))
+        .background(JiraRowHoverFill(hover: hover))
         .contentShape(Rectangle())
         .opacity(busy ? 0.6 : 1)
         // A tap gesture, not a Button, so the row can be dragged to another sprint.
@@ -845,11 +886,11 @@ struct JiraBacklogSkeleton: View {
                             .frame(height: 40)
                         }
                     }
-                    .pyCardSurface(radius: 12)
+                    .workCard(radius: 12)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 8)
                 }
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.syPanel.opacity(0.6)))
+                .workContainer(RoundedRectangle(cornerRadius: 16, style: .continuous), plainFill: Color.syPanel.opacity(0.6), plainStroke: .clear, plainLineWidth: 0)
             }
             Spacer(minLength: 0)
         }
@@ -899,7 +940,7 @@ struct JiraIssueListView: View, Equatable {
                     }
                 }
                 .frame(width: width)
-                .pyCardSurface(radius: 12)
+                .workCard(radius: 12)
                 .padding(16)
             }
         }
@@ -916,8 +957,8 @@ struct JiraIssueListView: View, Equatable {
         }
         .padding(.horizontal, 14)
         .frame(height: 36)
-        .background(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous).fill(Color.syRaised))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLineStrong).frame(height: 1) }
+        .background(JiraListHeaderFill())
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.usesGlass ? Color.syText.opacity(0.10) : Color.syLineStrong).frame(height: Theme.usesGlass ? 0.5 : 1) }
     }
 
     private func title(_ s: String) -> some View {
@@ -986,7 +1027,7 @@ private struct JiraListRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 42)
-        .background(Color.syText.opacity(hover ? 0.05 : 0))
+        .background(JiraRowHoverFill(hover: hover))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .onScrollSafeHover { hover = $0 }
@@ -1031,11 +1072,45 @@ struct JiraListSkeleton: View {
             }
             Spacer(minLength: 0)
         }
-        .pyCardSurface(radius: 12)
+        .workCard(radius: 12)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement()
         .accessibilityLabel("Loading work items")
+    }
+}
+
+/// Row hover: the app-wide hover fill under glass, text @ .05 otherwise.
+private struct JiraRowHoverFill: View {
+    let hover: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if !hover {
+            Color.clear
+        } else if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            GlassChrome.hoverFill(dark: scheme == .dark)
+        } else {
+            Color.syText.opacity(0.05)
+        }
+    }
+}
+
+/// The list's pinned header has to hide rows scrolling under it, so under glass it takes the
+/// content layer's colour (opaque, same hue) instead of the raised grey.
+private struct JiraListHeaderFill: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous)
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            shape.fill(GlassChrome.contentColor(dark: scheme == .dark))
+                .overlay(shape.fill(GlassChrome.cardFill(dark: scheme == .dark)))
+        } else {
+            shape.fill(Color.syRaised)
+        }
     }
 }

@@ -246,7 +246,7 @@ struct JiraImplementForm: View {
                 } label: {
                     Label("Choose Folder\u{2026}", systemImage: "folder.badge.plus")
                 }
-                .buttonStyle(.borderless)
+                .glassSwitch { $0.buttonStyle(GlassPillButtonStyle()) } plain: { $0.buttonStyle(.borderless) }
             }
         }
     }
@@ -704,6 +704,7 @@ private struct ImplementChoiceList<Rows: View, Footer: View>: View {
             }
         }
         .frame(width: 360)
+        .glassSheetRoot()
     }
 }
 
@@ -714,6 +715,7 @@ private struct ImplementChoiceRow<Icon: View>: View {
     @ViewBuilder let icon: Icon
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
@@ -732,7 +734,13 @@ private struct ImplementChoiceRow<Icon: View>: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.syAccent.opacity(0.12) : Color.syText.opacity(hover ? 0.06 : 0)))
+            .glassSwitch { base in
+                base.background {
+                    if selected { GlassSelection() } else if hover { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark)) }
+                }
+            } plain: { base in
+                base.background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.syAccent.opacity(0.12) : Color.syText.opacity(hover ? 0.06 : 0)))
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())

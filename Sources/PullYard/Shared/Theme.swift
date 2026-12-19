@@ -48,6 +48,21 @@ enum ColorMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// How much Liquid Glass the window chrome uses on macOS 26 and later.
+/// `.off` keeps the flat, opaque surfaces of earlier releases.
+enum GlassLevel: String, CaseIterable, Identifiable {
+    case off, regular, clear
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .regular: return "Regular"
+        case .clear: return "Clear"
+        }
+    }
+}
+
 enum AppearanceMode: String, CaseIterable, Identifiable {
     case auto, light, dark
     var id: String { rawValue }
@@ -79,6 +94,7 @@ enum Theme {
     static let styleKey = "theme.style"
     static let appearanceKey = "theme.appearance"
     static let colorModeKey = "theme.colorMode"
+    static let glassKey = "theme.glass"
 
     nonisolated(unsafe) static var style: ThemeStyle = ThemeStyle(rawValue: UserDefaults.standard.string(forKey: styleKey) ?? "") ?? .pullyard
     static var isBrand: Bool { style == .pullyard }
@@ -87,21 +103,89 @@ enum Theme {
     static var isClassic: Bool { isBrand && colorMode == .classic }
     static var isSignals: Bool { isBrand && colorMode == .signals }
     static var isFleet: Bool { isBrand && colorMode == .fleet }
+    // MARK: Custom colours (Settings › Appearance › Custom colours)
+    static let customEnabledKey = "theme.custom.enabled"
+    static let customBackdropKey = "theme.custom.backdrop"   // "RRGGBB,RRGGBB,RRGGBB"
+    static let customAccentKey = "theme.custom.accent"       // "RRGGBB"
+    nonisolated(unsafe) static var customEnabled = false
+    nonisolated(unsafe) static var customBackdrop: [UInt32] = []
+    nonisolated(unsafe) static var customAccent: UInt32?
+
+    /// Reads the custom colour settings into the statics the colour providers use.
+    static func loadCustomColours(enabled: Bool, backdrop: String, accent: String) {
+        customEnabled = enabled
+        let parsed = backdrop.split(separator: ",").compactMap { UInt32($0.trimmingCharacters(in: .whitespaces), radix: 16) }
+        customBackdrop = parsed.count == 3 ? parsed : []
+        customAccent = enabled ? UInt32(accent, radix: 16) : nil
+    }
+
+    nonisolated(unsafe) static var glass: GlassLevel = GlassLevel(rawValue: UserDefaults.standard.string(forKey: glassKey) ?? "") ?? .off
+    /// Glass chrome is drawn: the user has not turned it off and the OS supports it.
+    /// Views still check `accessibilityReduceTransparency` themselves (see `GlassChrome`).
+    static var usesGlass: Bool { glass != .off && GlassSupport.isAvailable }
 
     static var appearance: AppearanceMode {
         AppearanceMode(rawValue: UserDefaults.standard.string(forKey: appearanceKey) ?? "") ?? .auto
     }
 
+    /// Keeps an accent readable on the app's surfaces: lifts it toward white when too dark in
+    /// dark mode, deepens it toward black when too light in light mode. Hue is kept.
+    static func readable(_ color: NSColor, dark: Bool) -> NSColor {
+        guard let c = color.usingColorSpace(.sRGB) else { return color }
+        let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+        if dark, lum < 0.42 {
+            return c.blended(withFraction: min(0.8, (0.42 - lum) / max(0.01, 1 - lum) + 0.08), of: .white) ?? c
+        }
+        if !dark, lum > 0.55 {
+            return c.blended(withFraction: min(0.7, (lum - 0.55) / max(0.01, lum) + 0.08), of: .black) ?? c
+        }
+        return c
+    }
+
+    /// Accent fills carry white text: never too light, never invisible-black.
+    static func readableFill(_ color: NSColor) -> NSColor {
+        guard let c = color.usingColorSpace(.sRGB) else { return color }
+        let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+        if lum > 0.5 { return c.blended(withFraction: 0.35, of: .black) ?? c }
+        if lum < 0.12 { return c.blended(withFraction: 0.25, of: .white) ?? c }
+        return c
+    }
+
     @MainActor
     static func applyAppearance() {
         NSApp.appearance = appearance.nsAppearance
+        // Under glass the main window draws a translucent backdrop (see WindowGlassBackground);
+        // the opaque window colour stays underneath as the live-resize / Reduce Transparency
+        // fallback, and the title bar loses its hairline so the backdrop runs through it.
+        let glass = usesGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         for window in NSApp.windows where window.styleMask.contains(.titled) && !(window is NSPanel) {
             window.backgroundColor = NSColor.syWindow
+            guard window.identifier?.rawValue.hasPrefix("main") == true else { continue }
+            if glass {
+                window.titlebarSeparatorStyle = .none
+            } else if window.titlebarSeparatorStyle == .none {
+                window.titlebarSeparatorStyle = .automatic
+            }
         }
     }
 
     fileprivate static func color(_ name: String, light: NSColor, dark: NSColor, system: NSColor, systemDark: NSColor? = nil, contrastLight: NSColor? = nil, contrastDark: NSColor? = nil, alts: [ColorMode: (light: NSColor, dark: NSColor)] = [:]) -> NSColor {
         NSColor(name: NSColor.Name("sy." + name)) { appearance in
+            let isDarkAppearance = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            if let hex = customAccent, ["accent", "link", "sky", "accentFill"].contains(name) {
+                let base = NSColor(hex: hex)
+                // Fill keeps contrast for white text; light mode deepens the accent a step.
+                if name == "accentFill" { return Theme.readableFill(base.blended(withFraction: 0.18, of: .black) ?? base) }
+                return Theme.readable(isDarkAppearance ? base : (base.blended(withFraction: 0.25, of: .black) ?? base), dark: isDarkAppearance)
+            }
+            if !isBrand, name == "accentFill" {
+                return Theme.readableFill(system.usingColorSpace(.sRGB) ?? system)
+            }
+            if !isBrand, ["accent", "link", "sky"].contains(name) {
+                // System style uses the macOS accent; Graphite (or any very dark/light accent) would
+                // vanish on the matching background, so keep it readable.
+                return Theme.readable(system.usingColorSpace(.sRGB) ?? system, dark: isDarkAppearance)
+            }
             guard isBrand else {
                 // The System style keeps native colours, except its dark surfaces, which use deeper neutral greys.
                 if let systemDark, appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua { return systemDark }
@@ -442,9 +526,21 @@ enum Surface {
 struct SurfaceBackground: ViewModifier {
     let surface: Surface
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Base surfaces that a glass container already paints (glass panel or content layer).
+    private var paintedByGlass: Bool {
+        switch surface {
+        case .panel, .list, .sidebar, .bar: return true
+        case .raised, .sunken: return false
+        }
+    }
 
     func body(content: Content) -> some View {
-        if Theme.isBrand || scheme == .dark {
+        if paintedByGlass, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            // Under glass the container draws this layer; an opaque fill here would cover it.
+            content.scrollContentBackground(.hidden)
+        } else if Theme.isBrand || scheme == .dark {
             content.scrollContentBackground(.hidden).background(surface.color)
         } else {
             content

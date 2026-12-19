@@ -6,6 +6,10 @@ struct ReviewPanel: View {
     let close: () -> Void
     @Environment(AppModel.self) private var app
     @State private var event = "COMMENT"
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Under glass the panel sits on the content layer (no opaque base, design controls).
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     private var text: String { model.summaryDraft }
 
@@ -27,7 +31,10 @@ struct ReviewPanel: View {
             PYScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     progress
-                    if !pr.viewerDidAuthor {
+                    if !pr.viewerDidAuthor, glass {
+                        GlassSegmented(selection: $event, options: [("COMMENT", "Comment"), ("APPROVE", "Approve"), ("REQUEST_CHANGES", "Changes")], fill: true)
+                            .accessibilityLabel("Verdict")
+                    } else if !pr.viewerDidAuthor {
                         Picker("Verdict", selection: $event) {
                             Text("Comment").tag("COMMENT")
                             Text("Approve").tag("APPROVE")
@@ -37,8 +44,12 @@ struct ReviewPanel: View {
                         .labelsHidden()
                         .tint(verdictTint)
                     }
-                    ComposerBox(text: $model.summaryDraft, placeholder: event == "APPROVE" ? "Summary (optional)" : "Review summary", minHeight: 110)
-                        .frame(maxHeight: 220)
+                    if glass {
+                        PRGlassComposer(text: $model.summaryDraft, placeholder: event == "APPROVE" ? "Summary (optional)" : "Review summary", minHeight: 110) { EmptyView() }
+                    } else {
+                        ComposerBox(text: $model.summaryDraft, placeholder: event == "APPROVE" ? "Summary (optional)" : "Review summary", minHeight: 110)
+                            .frame(maxHeight: 220)
+                    }
                     pendingList
                 }
                 .padding(16)
@@ -46,12 +57,12 @@ struct ReviewPanel: View {
             Rectangle().fill(Color.syLine).frame(height: 1)
             footer
         }
-        .background(Color.syPanel)
+        .unlessGlass(glass) { $0.background(Color.syPanel) }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Review \(model.provider.numberPrefix)\(pr.number)")
+            Text(verbatim: "Review \(model.provider.numberPrefix)\(pr.number)")
                 .font(.sy(size: 16, weight: .semibold))
                 .foregroundStyle(Color.syText)
             Spacer()
@@ -65,7 +76,7 @@ struct ReviewPanel: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
-        .pyGlass(in: Rectangle(), fallback: Color.syBar, outline: false)
+        .unlessGlass(glass) { $0.pyGlass(in: Rectangle(), fallback: Color.syBar, outline: false) }
     }
 
     private var progress: some View {
@@ -154,8 +165,8 @@ struct ReviewPanel: View {
                         }
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
+                    .prGlassCard(radius: 12, fallback: .syRaised)
+                    .unlessGlass(glass) { $0.overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine)) }
                 }
             }
         }
@@ -171,6 +182,7 @@ struct ReviewPanel: View {
             } label: {
                 Text(submitTitle).frame(maxWidth: .infinity)
             }
+            .prGlassPrimary(verdictTint)
             .buttonStyle(.borderedProminent)
             .tint(verdictTint)
             .controlSize(.large)

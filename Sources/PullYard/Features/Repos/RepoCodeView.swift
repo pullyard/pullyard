@@ -7,6 +7,8 @@ struct RepoCodeView: View {
     @State private var showQuickOpen = false
     @State private var markdownSource = false
     @State private var wrap = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -67,7 +69,8 @@ struct RepoCodeView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             Rectangle().fill(Color.syLine).frame(height: 1)
-            List(selection: Binding(get: { model.selectedFile }, set: { _ in })) {
+            // Under glass the selected file gets the app-wide selection pill instead of the system highlight.
+            List(selection: glass ? .constant(nil) : Binding(get: { model.selectedFile }, set: { _ in })) {
                 if !model.dir.isEmpty {
                     Button {
                         Task { await model.openDir((model.dir as NSString).deletingLastPathComponent) }
@@ -80,6 +83,7 @@ struct RepoCodeView: View {
                 ForEach(model.entries) { entry in
                     EntryRow(entry: entry)
                         .tag(entry.path)
+                        .listRowBackground(glass && model.selectedFile == entry.path ? GlassSelection().padding(.horizontal, 8) : nil)
                         .contentShape(Rectangle())
                         .onTapGesture { Task { await model.select(entry) } }
                         .contextMenu {
@@ -91,6 +95,7 @@ struct RepoCodeView: View {
                 }
             }
             .listStyle(.inset)
+            .scrollContentBackground(glass ? .hidden : .automatic)
             .overlay { if model.loadingDir && model.entries.isEmpty { PullYardLoader(size: 44) } }
         }
     }
@@ -130,7 +135,7 @@ struct RepoCodeView: View {
         } else if let readme = model.readme {
             HTMLView(html: page(readme), onLink: openLink)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .card(radius: 10, fill: .syPanel)
+                .workCardFill(radius: 10, plain: .syPanel)
                 .padding(10)
         } else if model.loadingDir {
             LoadingView()
@@ -155,13 +160,18 @@ struct RepoCodeView: View {
             }
             Spacer()
             if case .markdown = model.file {
-                Picker("", selection: $markdownSource) {
-                    Text("Preview").tag(false)
-                    Text("Source").tag(true)
+                if glass {
+                    GlassSegmented(selection: $markdownSource, options: [(value: false, title: "Preview"), (value: true, title: "Source")], height: 26)
+                        .fixedSize()
+                } else {
+                    Picker("", selection: $markdownSource) {
+                        Text("Preview").tag(false)
+                        Text("Source").tag(true)
+                    }
+                    .pickerStyle(.segmented).tint(Color.sySlateFill)
+                    .labelsHidden()
+                    .frame(width: 160)
                 }
-                .pickerStyle(.segmented).tint(Color.sySlateFill)
-                .labelsHidden()
-                .frame(width: 160)
             }
             if case .text = model.file {
                 Toggle("Wrap", isOn: $wrap).toggleStyle(.checkbox).controlSize(.small)
@@ -235,7 +245,7 @@ struct RepoCodeView: View {
                 }
                 CodeTextView(text: s, ext: ext, wrap: wrap, blame: visibleBlame, onOpenCommit: openCommit)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .card(radius: 10, fill: .sySunken)
+                    .workCardFill(radius: 10, plain: .sySunken)
             }
             .padding([.horizontal, .bottom], 10)
         case .markdown(let html, let source):
@@ -243,11 +253,11 @@ struct RepoCodeView: View {
                 if markdownSource {
                     CodeTextView(text: source, ext: ext, wrap: true, blame: visibleBlame, onOpenCommit: openCommit)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .card(radius: 10, fill: .sySunken)
+                        .workCardFill(radius: 10, plain: .sySunken)
                 } else {
                     HTMLView(html: page(html), onLink: openLink)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .card(radius: 10, fill: .syPanel)
+                        .workCardFill(radius: 10, plain: .syPanel)
                 }
             }
             .padding([.horizontal, .bottom], 10)
@@ -260,7 +270,7 @@ struct RepoCodeView: View {
                     .padding(20)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            .card(radius: 10, fill: .sySunken)
+            .workCardFill(radius: 10, plain: .sySunken)
             .padding([.horizontal, .bottom], 10)
         case .binary(let size):
             VStack(spacing: 8) {
@@ -368,13 +378,15 @@ struct QuickOpenSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Open") { open(selection ?? results.first) }.keyboardShortcut(.defaultAction)
+                    .glassOnly { $0.buttonStyle(GlassPrimaryButtonStyle()) }
             }
+            .glassSheetPills()
             .padding(10)
-            .background(Theme.isBrand ? Color.syBar : Color.clear)
+            .glassSwitch { $0 } plain: { $0.background(Theme.isBrand ? Color.syBar : Color.clear) }
             .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
         }
         .frame(width: 620)
-        .surface(.panel)
+        .glassSheetBackground()
         .task { await model.loadAllPaths() }
     }
 

@@ -61,6 +61,9 @@ struct AccountDialogs: ViewModifier {
 struct AccountSwitcherFooter: View {
     @Environment(AppModel.self) private var app
     var compact = false
+    /// The glass sidebar's profile row (agents.html `.me`): 26 pt avatar, 13 pt semibold name,
+    /// 11 pt dim handle, two 28 pt accent icon buttons with 15 pt glyphs.
+    var glass = false
     @State private var pendingSwitch: GitAccount?
     @State private var confirmSignOut = false
 
@@ -85,6 +88,32 @@ struct AccountSwitcherFooter: View {
                         SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.borderless).help("Settings (⌘,)").accessibilityLabel("Settings")
                     }
                     .frame(maxWidth: .infinity)
+                } else if glass {
+                    HStack(spacing: 9) {
+                        Avatar(url: avatar, size: 26)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(name).font(.sy(size: 13, weight: .semibold)).foregroundStyle(Color.syText).lineLimit(1)
+                            Text(app.accountSubtitle ?? app.account?.subtitle ?? "").font(.sy(size: 11)).foregroundStyle(Color.syDim).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        HStack(spacing: 2) {
+                            Menu {
+                                AccountMenuItems(pendingSwitch: $pendingSwitch, confirmSignOut: $confirmSignOut, showAdd: $app.showAddAccount)
+                            } label: {
+                                Self.glassGlyph("person.2")
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Switch account")
+                            .accessibilityLabel("Switch account")
+                            SettingsLink { Self.glassGlyph("gearshape") }
+                                .buttonStyle(.plain)
+                                .help("Settings (⌘,)")
+                                .accessibilityLabel("Settings")
+                        }
+                    }
                 } else {
                     HStack(spacing: 8) {
                         Avatar(url: avatar, size: 24)
@@ -110,6 +139,14 @@ struct AccountSwitcherFooter: View {
             .modifier(AccountDialogs(pendingSwitch: $pendingSwitch, confirmSignOut: $confirmSignOut, showAdd: $app.showAddAccount))
         }
     }
+
+    private static func glassGlyph(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.syIcon(13, weight: .regular))
+            .foregroundStyle(Color.syAccent)
+            .frame(width: 28, height: 28)
+            .contentShape(Circle())
+    }
 }
 
 struct AddAccountSheet: View {
@@ -122,11 +159,12 @@ struct AddAccountSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            .glassSheetPills()
             .padding(.horizontal, 20)
             .padding(.top, 16)
             LoginView(embedded: true) { dismiss() }
         }
         .frame(width: 560, height: 620)
-        .surface(.panel)
+        .glassSheetBackground()
     }
 }

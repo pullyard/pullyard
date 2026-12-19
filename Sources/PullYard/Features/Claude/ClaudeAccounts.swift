@@ -345,6 +345,7 @@ struct AddClaudeProfileSheet: View {
     @State private var key = ""
     @State private var model = ""
     @State private var error: String?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var ownsMain: Bool { ClaudeProfiles.shared.visible.contains { $0.isDefault } }
 
     private var kind: AgentEndpoint.Kind? {
@@ -356,12 +357,7 @@ struct AddClaudeProfileSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(editing == nil ? "New Claude account" : "Edit endpoint").font(.syHeadline)
             if editing == nil {
-                Picker("Access", selection: $access) {
-                    Text("Claude sign-in").tag(Access.signIn)
-                    ForEach(AgentEndpoint.Kind.allCases) { Text($0.title).tag(Access.endpoint($0)) }
-                }
-                .pickerStyle(.segmented).tint(Color.sySlateFill)
-                .labelsHidden()
+                accessPicker
                 .onChange(of: access) { _, new in
                     if new == .endpoint(.openRouter) { baseURL = AgentEndpoint.openRouterURL }
                     if new == .endpoint(.custom), baseURL == AgentEndpoint.openRouterURL { baseURL = "" }
@@ -372,7 +368,7 @@ struct AddClaudeProfileSheet: View {
                     .foregroundStyle(Color.syMuted)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField(kind == .openRouter ? "Name, e.g. “OpenRouter”" : "Name, e.g. “Personal” or “Work”", text: $label)
-                    .textFieldStyle(.roundedBorder)
+                    .glassSheetTextField()
                     .onSubmit(create)
             }
             if kind != nil {
@@ -387,14 +383,14 @@ struct AddClaudeProfileSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(editing != nil ? "Save" : kind == nil ? "Create and sign in" : "Create", action: create)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.syCoralFill)
+                    .glassSheetPrimary(tint: .syCoralFill, plainTint: .syCoralFill)
                     .keyboardShortcut(.defaultAction)
             }
+            .glassSheetPills()
         }
         .padding(20)
         .frame(width: 500)
-        .surface(.panel)
+        .glassSheetBackground()
         .onAppear {
             guard let endpoint = editing?.endpoint else { return }
             access = .endpoint(endpoint.kind)
@@ -403,16 +399,30 @@ struct AddClaudeProfileSheet: View {
         }
     }
 
+    @ViewBuilder private var accessPicker: some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            GlassSegmented(selection: $access, options: [(Access.signIn, "Claude sign-in")] + AgentEndpoint.Kind.allCases.map { (Access.endpoint($0), $0.title) }, fill: true)
+                .accessibilityLabel("Access")
+        } else {
+            Picker("Access", selection: $access) {
+                Text("Claude sign-in").tag(Access.signIn)
+                ForEach(AgentEndpoint.Kind.allCases) { Text($0.title).tag(Access.endpoint($0)) }
+            }
+            .pickerStyle(.segmented).tint(Color.sySlateFill)
+            .labelsHidden()
+        }
+    }
+
     @ViewBuilder private var endpointFields: some View {
         VStack(alignment: .leading, spacing: 8) {
             if kind == .custom {
                 TextField("Base URL, e.g. https://gateway.example.com", text: $baseURL)
-                    .textFieldStyle(.roundedBorder)
+                    .glassSheetTextField()
             }
             SecureField(editing != nil ? "API key (leave empty to keep the saved key)" : kind == .openRouter ? "OpenRouter API key (sk-or-…)" : "API key", text: $key)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField()
             TextField(kind == .openRouter ? "Model (optional), e.g. anthropic/claude-sonnet-4.5" : "Model (optional)", text: $model)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField()
             Text("The key is stored in the macOS Keychain and passed only to Claude Code for this account. Your Claude sign-in is not used here; Remote Control and plan usage limits are not available.")
                 .font(.syCaption)
                 .foregroundStyle(Color.syMuted)

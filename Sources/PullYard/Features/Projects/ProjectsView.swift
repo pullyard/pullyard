@@ -98,34 +98,81 @@ struct ProjectsListView: View {
 
 struct ScopeHint: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var busy = false
 
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+    private static let command = "gh auth refresh -s read:project,project"
+
     var body: some View {
+        if glass { glassBody } else { plainBody }
+    }
+
+    /// Glass: an amber banner (amber@.12, 0.5pt amber@.25 ring, radius 12) as the list's first
+    /// row, at the same top inset as the other columns; pill / primary buttons.
+    private var glassBody: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.syAmber)
+                Text("This token can’t read Projects yet")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.syText)
+            }
+            Text("Run this in Terminal, then click “Refresh token”:")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.syMuted)
+            Text(Self.command)
+                .font(.system(size: 11.5).monospaced())
+                .foregroundStyle(Color.syText)
+                .textSelection(.enabled)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCardStyle(radius: 8)
+            HStack(spacing: 6) {
+                Button("Copy command") { copyToPasteboard(Self.command) }
+                    .buttonStyle(GlassPillButtonStyle())
+                    .fixedSize()
+                Button("Refresh token", action: refresh)
+                    .buttonStyle(GlassPrimaryButtonStyle())
+                    .disabled(busy)
+                    .fixedSize()
+                    .help("Reload the token from the gh command-line tool")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(Color.syAmber.opacity(0.12)))
+        .overlay(shape.strokeBorder(Color.syAmber.opacity(0.25), lineWidth: 0.5))
+        .padding(.horizontal, 2)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .selectionDisabled()
+    }
+
+    private var plainBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 IconTile(systemImage: "key.fill", color: .syAmber, size: 22)
                 Text("This token can’t read Projects yet").font(.syCallout.weight(.semibold)).foregroundStyle(Color.syText)
             }
             Text("Run this in Terminal, then click “Refresh token”:").font(.syCaption).foregroundStyle(Color.syMuted)
-            Text("gh auth refresh -s read:project,project")
+            Text(Self.command)
                 .font(.syCaption.monospaced())
                 .foregroundStyle(Color.syText)
                 .textSelection(.enabled)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .card(radius: 6, fill: .sySunken)
+                .workCardFill(radius: 6, plain: .sySunken)
             HStack {
-                Button("Copy command") { copyToPasteboard("gh auth refresh -s read:project,project") }
+                Button("Copy command") { copyToPasteboard(Self.command) }
                     .fixedSize()
-                Button("Refresh token") {
-                    busy = true
-                    Task {
-                        await app.refreshTokenFromGH()
-                        busy = false
-                        app.refresh()
-                    }
-                }
+                Button("Refresh token", action: refresh)
                 .disabled(busy)
                 .fixedSize()
                 .help("Reload the token from the gh command-line tool")
@@ -135,6 +182,15 @@ struct ScopeHint: View {
         .padding(10)
         .card(radius: 10, fill: Color.syAmber.opacity(0.08))
         .padding(.vertical, 4)
+    }
+
+    private func refresh() {
+        busy = true
+        Task {
+            _ = await app.refreshTokenFromGH()
+            busy = false
+            app.refresh()
+        }
     }
 }
 
@@ -229,6 +285,7 @@ struct ProjectBoardView: View {
     @Environment(AppModel.self) private var app
     @State private var model: ProjectBoardModel?
     @State private var filter = ""
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Group {
@@ -278,7 +335,12 @@ struct ProjectBoardView: View {
             }
             .scrollIndicators(.automatic)
         }
-        .background { PYBackdrop(tints: Array(Set(columns.map(\.color)).sorted().map(projectColor).prefix(4))).equatable() }
+        .background {
+            // Under glass the shell's content layer is the page; an opaque window fill would hide it.
+            if !GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                PYBackdrop(tints: Array(Set(columns.map(\.color)).sorted().map(projectColor).prefix(4))).equatable()
+            }
+        }
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 RefreshPill(updated: model.lastUpdated, refreshing: model.loading, error: model.error) {
@@ -360,9 +422,9 @@ struct BoardToolbar: View {
                     .fixedSize()
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .pyGlassCapsule(interactive: true)
+                    .modifier(ProjectToolbarPill(interactive: true))
                 }
-                PYSearchPill(text: $filter, prompt: "Filter cards", width: 260)
+                WorkSearchField(text: $filter, prompt: "Filter cards", width: 260)
                 Spacer(minLength: 12)
                 if columns.count > 1 {
                     BoardDistribution(columns: columns)
@@ -376,8 +438,22 @@ struct BoardToolbar: View {
                 .font(.syCaption.weight(.medium))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .pyGlassCapsule()
+                .modifier(ProjectToolbarPill())
             }
+        }
+    }
+}
+
+/// Board toolbar pill: the design's raised capsule under glass, the frosted capsule otherwise.
+private struct ProjectToolbarPill: ViewModifier {
+    var interactive = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.workPill()
+        } else {
+            content.pyGlassCapsule(interactive: interactive)
         }
     }
 }
@@ -399,7 +475,7 @@ struct BoardDistribution: View {
         .frame(height: 6)
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
-        .pyGlassCapsule()
+        .modifier(ProjectToolbarPill())
         .animation(Motion.smooth, value: filled.map(\.items.count))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(filled.map { "\($0.name) \($0.items.count)" }.joined(separator: ", "))
@@ -448,9 +524,8 @@ struct ProjectColumn: View {
             tint.opacity(targeted ? 0.08 : 0)
                 .allowsHitTesting(false)
         }
-        .background(shape.fill(Color.syPanel.opacity(scheme == .dark ? 0.55 : 0.6)))
+        .workContainer(shape, plainFill: Color.syPanel.opacity(scheme == .dark ? 0.55 : 0.6), highlight: targeted ? tint : nil)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(targeted ? tint : Color.syLine, lineWidth: targeted ? 1.5 : 1) }
         .animation(Motion.fade, value: targeted)
         .dropDestination(for: String.self) { ids, _ in
             guard model.fieldId != nil else { return false }
@@ -476,7 +551,7 @@ struct ProjectColumn: View {
     }
 
     private var emptySlot: some View {
-        PYEmptySlot(title: "Nothing here yet", active: targeted, activeTitle: "Drop to move here", tint: tint)
+        WorkEmptySlot(title: "Nothing here yet", active: targeted, activeTitle: "Drop to move here", tint: tint)
     }
 
     @ViewBuilder
@@ -501,6 +576,14 @@ struct ProjectColumn: View {
 struct ProjectCard: View {
     let item: ProjectItem
     @State private var hovering = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    /// Gap ring around stacked avatars: the card's own colour (opaque under glass too).
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+    private var avatarRing: Color {
+        glass ? Color(nsColor: WorkGlass.codeBackground(glass: true, dark: scheme == .dark)) : Color.syRaised
+    }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 14, style: .continuous) }
 
@@ -523,7 +606,7 @@ struct ProjectCard: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let n = c?.number {
-                    Text("#\(n)")
+                    Text(verbatim: "#\(n)")
                         .font(.syCaption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(Color.syDim)
@@ -550,7 +633,7 @@ struct ProjectCard: View {
                     HStack(spacing: -6) {
                         ForEach(assignees.prefix(4), id: \.login) { a in
                             Avatar(url: a.avatarUrl, size: 20)
-                                .overlay(Circle().strokeBorder(Color.syRaised, lineWidth: 1.5))
+                                .overlay(Circle().strokeBorder(avatarRing, lineWidth: 1.5))
                                 .help(a.login)
                         }
                         if assignees.count > 4 {
@@ -558,8 +641,8 @@ struct ProjectCard: View {
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(Color.syMuted)
                                 .frame(width: 20, height: 20)
-                                .background(Circle().fill(Color.sySunken))
-                                .overlay(Circle().strokeBorder(Color.syRaised, lineWidth: 1.5))
+                                .background(Circle().fill(glass ? avatarRing : Color.sySunken))
+                                .overlay(Circle().strokeBorder(avatarRing, lineWidth: 1.5))
                         }
                     }
                 }
@@ -567,7 +650,7 @@ struct ProjectCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .pyCardSurface(hover: hovering, accent: accent)
+        .workCard(radius: 12, hover: hovering, accent: accent)
         .contentShape(shape)
         .onScrollSafeHover { h in withAnimation(Motion.fade) { hovering = h } }
 

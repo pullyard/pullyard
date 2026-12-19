@@ -441,12 +441,7 @@ struct SearchListView: View {
         @Bindable var app = app
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Picker("", selection: $stateFilter) {
-                    ForEach(StateFilter.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented).tint(Color.sySlateFill)
-                .labelsHidden()
-                .accessibilityLabel("State")
+                ListStatePicker(selection: $stateFilter, options: StateFilter.allCases.map { ($0, $0.title) }, tint: Color.sySlateFill)
                 Menu {
                     Picker("Sort by", selection: $sort) {
                         ForEach(ListSort.allCases) { Text($0.title).tag($0) }
@@ -464,26 +459,38 @@ struct SearchListView: View {
                         }))
                     }
                 } label: {
-                    PYPillMenuLabel(icon: "arrow.up.arrow.down", title: sort.short)
+                    if GlassSegmented<Int>.isActive {
+                        ListPillLabel(icon: "arrow.up.arrow.down", title: sort.short)
+                    } else {
+                        PYPillMenuLabel(icon: "arrow.up.arrow.down", title: sort.short)
+                    }
                 }
-                .menuStyle(.borderlessButton)
+                .listPillMenuStyle()
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .pyPill()
+                .glassPill()
                 .help("Sort: \(sort.title) · Density: \(density.title)\(grouped ? " · Grouped by project" : "")")
                 .accessibilityLabel("Sort")
                 .accessibilityValue(sort.title)
                 Button { showSyntax.toggle() } label: {
-                    Image(systemName: "questionmark.circle")
-                        .font(.syIcon(12, weight: .regular))
-                        .foregroundStyle(Color.syMuted)
+                    if GlassSegmented<Int>.isActive {
+                        Image(systemName: "questionmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.syMuted)
+                            .frame(width: 26)
+                            .glassPill(height: 26, horizontal: 0)
+                    } else {
+                        Image(systemName: "questionmark.circle")
+                            .font(.syIcon(12, weight: .regular))
+                            .foregroundStyle(Color.syMuted)
+                    }
                 }
                 .buttonStyle(.borderless)
                 .help("Filter syntax")
                 .accessibilityLabel("Filter syntax")
                 .popover(isPresented: $showSyntax, arrowEdge: .bottom) { FilterSyntaxHelp(kind: kind) }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Theme.usesGlass ? 2 : 12)
             .padding(.top, 8)
             .padding(.bottom, 6)
             if !ignoresFocus { FocusBanner() }
@@ -600,7 +607,7 @@ struct SearchListView: View {
         ItemRow(item: item, showRepo: showRepo, toFix: app.unresolvedCount(item))
             .rowAppear(item.id, model.rows)
             .tag(item.route)
-            .pyListRow(selected: app.detailRoot == item.route, rail: Theme.isSignals ? item.signal(toFix: app.unresolvedCount(item)) : nil)
+            .glassListRow(selected: app.detailRoot == item.route, rail: Theme.isSignals ? item.signal(toFix: app.unresolvedCount(item)) : nil)
             .onAppear {
                 if !grouped, item.id == model.items.last?.id { Task { await model.loadMore(api: app.api) } }
             }
@@ -664,6 +671,7 @@ struct FilterSyntaxHelp: View {
         }
         .padding(14)
         .frame(width: 300, alignment: .leading)
+        .glassSheetRoot()
     }
 }
 
@@ -750,8 +758,13 @@ struct RepoGroupHeader: View {
 }
 
 private struct RepoGroupHeaderBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        if Theme.isBrand {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            // Glass: bare on the backdrop like the sessions list's project headers.
+            Color.clear
+        } else if Theme.isBrand {
             ZStack(alignment: .bottom) {
                 Color.syList
                 Rectangle()
@@ -821,7 +834,7 @@ struct ItemRow: View {
         Circle()
             .fill(Color.syAccent)
             .frame(width: 7, height: 7)
-            .overlay(Circle().strokeBorder(Color.syList, lineWidth: 1.5))
+            .overlay(Circle().strokeBorder(Theme.usesGlass ? Color.clear : Color.syList, lineWidth: 1.5))
             .opacity(news ? 1 : 0)
             .help("New activity since you last opened it")
             .accessibilityHidden(!news)
@@ -865,7 +878,7 @@ struct ItemRow: View {
         .padding(.vertical, density == .compact ? 2 : 4)
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
-        .hoverHighlight(radius: 10, color: Theme.isBrand ? .clear : .syText)
+        .hoverHighlight(radius: 10, color: Theme.isBrand || Theme.usesGlass ? .clear : .syText)
         .padding(.horizontal, -6)
         .help(item.title)
         .accessibilityElement(children: .ignore)
@@ -875,7 +888,7 @@ struct ItemRow: View {
     @ViewBuilder
     private var fixChip: some View {
         if let toFix, toFix > 0 {
-            ChipView(text: "\(toFix) to fix", color: .syAmberInk)
+            ListRowChip(text: "\(toFix) to fix", color: .syAmberInk)
                 .help(plural(toFix, "unresolved review comment", "unresolved review comments"))
         }
     }

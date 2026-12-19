@@ -40,6 +40,10 @@ struct ThemedRoot<Content: View>: View {
     @AppStorage(Theme.styleKey) private var style = ThemeStyle.pullyard.rawValue
     @AppStorage(Theme.appearanceKey) private var appearance = AppearanceMode.auto.rawValue
     @AppStorage(Theme.colorModeKey) private var colorMode = ColorMode.graphite.rawValue
+    @AppStorage(Theme.glassKey) private var glass = GlassLevel.off.rawValue
+    @AppStorage(Theme.customEnabledKey) private var customEnabled = false
+    @AppStorage(Theme.customBackdropKey) private var customBackdrop = ""
+    @AppStorage(Theme.customAccentKey) private var customAccent = ""
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -47,16 +51,20 @@ struct ThemedRoot<Content: View>: View {
         let mode = ColorMode(rawValue: colorMode) ?? .graphite
         let _ = Theme.style = current
         let _ = Theme.colorMode = mode
+        let level = GlassLevel(rawValue: glass) ?? .off
+        let _ = Theme.glass = level
+        let _ = Theme.loadCustomColours(enabled: customEnabled, backdrop: customBackdrop, accent: customAccent)
         content
             .font(.syBody)
             .tint(Color.syAccent)
-            .id("\(current.rawValue).\(mode.rawValue)")
+            .id("\(current.rawValue).\(mode.rawValue).\(level.rawValue).\(customEnabled).\(customBackdrop).\(customAccent)")
             .onAppear {
                 Theme.applyAppearance()
                 TextZoom.shared.installEqualsShortcut()
             }
             .onChange(of: style) { Theme.applyAppearance() }
             .onChange(of: colorMode) { Theme.applyAppearance() }
+            .onChange(of: glass) { Theme.applyAppearance() }
             .onChange(of: appearance) { Theme.applyAppearance() }
     }
 }
@@ -74,6 +82,7 @@ struct MainView: View {
                 AppShell()
             }
         }
+            .modifier(WindowGlassBackground())
             .modifier(BrandToolbar())
             .overlay {
                 if app.showOnboarding {
@@ -135,41 +144,89 @@ struct AppShell: View {
     @AppStorage("agents.sidebarHidden") private var hidden = false
     @AppStorage("shell.listWidth") private var listWidth: Double = 360
     @AppStorage("shell.sidebarWidth") private var sidebarStored: Double = 220
+    // Glass chrome keeps its own column widths (the approved mockup's 224 / 300 grid), so turning
+    // glass off restores exactly the widths the opaque layout had.
+    @AppStorage("shell.glass.listWidth") private var glassListWidth: Double = Double(AppShell.glassListWidth)
+    @AppStorage("shell.glass.sidebarWidth") private var glassSidebarStored: Double = Double(AppShell.glassSidebarWidth)
     @State private var windowWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static let compactBelow: CGFloat = 1180
     static let sidebarWidth: CGFloat = 220
     static let railWidth: CGFloat = 60
+    /// Glass layout (docs/ux-overhaul/mockups/liquid-glass/agents.html): the sidebar panel is
+    /// 224 wide inside a 12 pt outer margin, the sessions column 300.
+    static let glassSidebarWidth: CGFloat = 224
+    static let glassListWidth: CGFloat = 300
 
+    /// Once per install: earlier builds stored a wider glass sidebar (e.g. 244 from a drag or an
+    /// older default). Snap it back to the mockup's 224 the first time this build runs; the user
+    /// can still drag it wider afterwards.
+    private static let glassSidebarReset: Void = {
+        let key = "shell.glass.sidebarWidth.reset224"
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(Double(glassSidebarWidth), forKey: "shell.glass.sidebarWidth")
+        defaults.set(true, forKey: key)
+    }()
+
+    init() { _ = Self.glassSidebarReset }
+
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
     private var compact: Bool { windowWidth > 0 && windowWidth < Self.compactBelow }
     private var showsList: Bool { !(app.section == .overview && app.forge == nil) && app.section != .jira }
-    private var sidebarWidth: CGFloat { compact ? Self.railWidth : CGFloat(sidebarStored) }
-    private var effectiveListWidth: CGFloat { compact ? min(CGFloat(listWidth), 320) : CGFloat(listWidth) }
+    private var storedSidebar: Binding<Double> { glass ? $glassSidebarStored : $sidebarStored }
+    private var storedList: Binding<Double> { glass ? $glassListWidth : $listWidth }
+    private var sidebarWidth: CGFloat { compact ? Self.railWidth : CGFloat(storedSidebar.wrappedValue) }
+    private var effectiveListWidth: CGFloat { compact ? min(CGFloat(storedList.wrappedValue), 320) : CGFloat(storedList.wrappedValue) }
+    private var listReset: Double { compact ? 320 : (glass ? Double(Self.glassListWidth) : 360) }
 
     var body: some View {
+        // With glass, the columns float as separate panels inside a gutter on the leading,
+        // trailing and bottom window edges (the toolbar row is the top margin). On the Agents
+        // screen the sessions list sits bare on the backdrop, flush against the sidebar panel and
+        // the chat column, as in the mockup: its own content padding is the only gap there.
+        let glass = self.glass
+        // The list column never gets a panel: in every section it sits bare on the backdrop,
+        // flush between the sidebar panel and the content layer, like the Agents sessions list.
+        let bare = glass
+        let sideGap: CGFloat = glass ? (bare && showsList ? 0 : GlassChrome.gutter) : 1
+        let listGap: CGFloat = glass ? (bare ? 0 : GlassChrome.gutter) : 1
         HStack(spacing: 0) {
             if !hidden {
                 HStack(spacing: 0) {
                     SidebarView(compact: compact)
                         .frame(width: sidebarWidth)
-                        .surface(.sidebar)
+                        .pyGlassPanel(fallback: .sidebar)
                     if compact {
-                        Rectangle().fill(Color.syLine).frame(width: 1)
+                        if glass {
+                            Color.clear.frame(width: sideGap)
+                        } else {
+                            Rectangle().fill(Color.syLine).frame(width: 1)
+                        }
                     } else {
-                        ColumnResizeHandle(width: $sidebarStored, range: 180...320, edge: .leading, reset: Double(Self.sidebarWidth))
+                        ColumnResizeHandle(width: storedSidebar, range: 180...320, edge: .leading, reset: Double(glass ? Self.glassSidebarWidth : Self.sidebarWidth), gap: glass ? sideGap : nil)
                     }
                     if showsList {
+                        // Padding goes inside the fixed width, so the column never overflows
+                        // into the sidebar or the content layer.
                         ContentColumn()
+                            .modifier(ListColumnSurface(bare: true, padded: app.section != .claude))
                             .frame(width: effectiveListWidth)
                             .frame(maxHeight: .infinity)
-                            .surface(.list)
-                        ColumnResizeHandle(width: $listWidth, range: 280...(compact ? 320 : 560), edge: .leading, reset: compact ? 320 : 360)
+                        ColumnResizeHandle(width: storedList, range: 280...(compact ? 320 : 560), edge: .leading, reset: listReset, gap: glass ? listGap : nil)
                     }
                 }
-                .frame(width: sidebarWidth + 1 + (showsList ? 1 + effectiveListWidth : 0))
+                .frame(width: sidebarWidth + sideGap + (showsList ? listGap + effectiveListWidth : 0))
             }
             DetailColumn()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(glass ? EdgeInsets(top: 0, leading: GlassChrome.gutter, bottom: GlassChrome.gutter, trailing: GlassChrome.gutter) : EdgeInsets())
+        .modifier(GlassToolbarSearchHost(enabled: glass))
+        .environment(\.glassShellToolbar, glass)
+        .background {
+            if glass { ToolbarGroupBackdrop().ignoresSafeArea() }
         }
         .background {
             GeometryReader { geo in
@@ -187,9 +244,9 @@ struct AppShell: View {
             .environment(\.locale, .app)
         }
         .toolbar(id: "main") {
-            ToolbarItem(id: "sidebar", placement: .navigation) {
-                SidebarToggleButton(hidden: $hidden)
-            }
+            NoSharedCustomizableToolbarBackground(hidden: glass, content: ToolbarItem(id: "sidebar", placement: .navigation) {
+                SidebarToggleButton(hidden: $hidden, glass: glass)
+            })
         }
     }
 }
@@ -209,16 +266,19 @@ struct SplitAppShell: View {
                     sidebar
                 } content: {
                     ContentColumn()
-                        .surface(.list)
+                        .pyGlassPanel(fallback: .list)
+                        .modifier(GlassGutter(edges: [.top, .bottom, .leading]))
                         .navigationSplitViewColumnWidth(min: 280, ideal: 360, max: 560)
                 } detail: {
                     DetailColumn()
+                        .modifier(GlassGutter(edges: .all))
                 }
             } else {
                 NavigationSplitView(columnVisibility: $visibility) {
                     sidebar
                 } detail: {
                     DetailColumn()
+                        .modifier(GlassGutter(edges: .all))
                 }
             }
         }
@@ -245,11 +305,15 @@ struct SplitAppShell: View {
     }
 }
 
+/// Native split view: on macOS 26 the system already floats the sidebar as a glass panel, so
+/// with glass on it only gets a faint theme tint; with glass off it keeps its previous look.
 private struct SplitSidebarSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if GlassSupport.isAvailable, !reduceTransparency, Theme.isBrand {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.scrollContentBackground(.hidden).background(Theme.isBrand ? Color.sySidebar.opacity(0.35) : Color.clear)
+        } else if GlassSupport.isAvailable, !reduceTransparency, Theme.isBrand {
             content.scrollContentBackground(.hidden).background(Color.sySidebar.opacity(0.35))
         } else {
             content.surface(.sidebar)
@@ -257,10 +321,36 @@ private struct SplitSidebarSurface: ViewModifier {
     }
 }
 
+/// Insets a column from the window edges by the glass gutter; no-op when glass is off.
+private struct GlassGutter: ViewModifier {
+    let edges: Edge.Set
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.padding(edges, GlassChrome.gutter)
+        } else {
+            content
+        }
+    }
+}
+
 struct DetailColumn: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        if app.section == .claude, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            // Under glass the agents workspace lays out its own content layer (chat) and its
+            // floating glass inspector, so the column itself stays transparent here.
+            ClaudeWorkspaceView()
+        } else {
+            columns.modifier(DetailContentLayer())
+        }
+    }
+
+    @ViewBuilder
+    private var columns: some View {
         Group {
             if app.section == .claude {
                 ClaudeWorkspaceView()
@@ -306,6 +396,20 @@ struct DetailColumn: View {
     }
 }
 
+/// Under glass the detail column is the content layer: an opaque panel with rounded corners
+/// floating on the translucent window, not glass itself, so text stays fully legible.
+private struct DetailContentLayer: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.modifier(GlassContentLayer(clip: true))
+        } else {
+            content
+        }
+    }
+}
+
 struct DetachedRouteWindow: View {
     let route: Route
     @Environment(AppModel.self) private var app
@@ -342,10 +446,20 @@ struct OpenInNewWindowCommand: View {
 
 struct SidebarToggleButton: View {
     @Binding var hidden: Bool
+    /// Glass chrome: the toggle sits in its own 36 pt frosted capsule (see GlassToolbar.swift).
+    var glass = false
 
     var body: some View {
-        Button { withAnimation(Motion.smooth) { hidden.toggle() } } label: {
-            Label(hidden ? "Show sidebar" : "Hide sidebar", systemImage: "sidebar.left")
+        Group {
+            if glass {
+                GlassToolbarIconButton(systemImage: "sidebar.left", label: hidden ? "Show sidebar" : "Hide sidebar") {
+                    withAnimation(Motion.smooth) { hidden.toggle() }
+                }
+            } else {
+                Button { withAnimation(Motion.smooth) { hidden.toggle() } } label: {
+                    Label(hidden ? "Show sidebar" : "Hide sidebar", systemImage: "sidebar.left")
+                }
+            }
         }
         .keyboardShortcut(AppCommand.toggleSidebar)
         .help(hidden ? "Show sidebar (⌃⌘S)" : "Hide sidebar (⌃⌘S)")
@@ -357,16 +471,19 @@ struct ColumnResizeHandle: View {
     let range: ClosedRange<Double>
     let edge: HorizontalEdge
     var reset: Double?
+    /// When set, the handle is an empty gap of this width (the gutter between floating glass
+    /// panels) instead of a 1 pt hairline; the grip covers the whole gap.
+    var gap: CGFloat?
     @State private var start: Double?
     @State private var cursorPushed = false
 
     var body: some View {
         Rectangle()
-            .fill(Color.syLine)
-            .frame(width: 1)
+            .fill(gap == nil ? Color.syLine : Color.clear)
+            .frame(width: gap ?? 1)
             .overlay {
                 Color.clear
-                    .frame(width: 8)
+                    .frame(width: max(8, gap ?? 0))
                     .contentShape(Rectangle())
                     .onHover { inside in
                         if inside, !cursorPushed {
@@ -423,11 +540,58 @@ struct RouteView: View {
 struct SidebarView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var layout = SidebarLayout.shared
     @State private var renameText = ""
     var compact = false
 
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+
     var body: some View {
+        sidebarBody
+        .sheet(isPresented: Binding(get: { layout.customizing }, set: { layout.customizing = $0 })) {
+            SidebarCustomizeSheet(groups: customizeGroups)
+                .equatable()
+        }
+        .alert("Rename \u{201C}\(layout.renaming?.title ?? "")\u{201D}", isPresented: Binding(
+            get: { layout.renaming != nil },
+            set: { if !$0 { layout.renaming = nil } }
+        )) {
+            TextField("Name", text: $renameText)
+            Button("Rename") {
+                if let item = layout.renaming {
+                    layout.rename(item.section, to: renameText, default: item.title)
+                }
+                layout.renaming = nil
+            }
+            .keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) { layout.renaming = nil }
+        } message: {
+            Text("Leave empty to use the original name.")
+        }
+        .onChange(of: layout.renaming?.id) { _, _ in
+            if let item = layout.renaming {
+                renameText = layout.title(for: item.section, default: item.title)
+            }
+        }
+    }
+
+    /// With glass chrome the footer sits below the list instead of floating over it: the glass
+    /// panel has no opaque strip to hide rows scrolling underneath, and the footer stays clear.
+    @ViewBuilder
+    private var sidebarBody: some View {
+        if glass {
+            VStack(spacing: 0) {
+                list
+                footer
+            }
+            .environment(\.sidebarGlass, true)
+        } else {
+            list.safeAreaInset(edge: .bottom) { footer }
+        }
+    }
+
+    private var list: some View {
         // Clicks go through the list's own selection, not a tap gesture on each row: a gesture
         // takes the mouse-down, and then the list can only start a reorder drag from the row's edge.
         List(selection: Binding(get: { app.section }, set: { if let s = $0 { app.section = s } })) {
@@ -451,53 +615,43 @@ struct SidebarView: View {
             .environment(\.sidebarGroupKeys, keys)
         }
         .listStyle(.sidebar)
-        .sheet(isPresented: Binding(get: { layout.customizing }, set: { layout.customizing = $0 })) {
-            SidebarCustomizeSheet(groups: customizeGroups)
-                .equatable()
-        }
         .background(SidebarHighlightOff())
         .environment(\.sidebarCompact, compact)
+        .environment(\.sidebarCollapsedTitles, glass ? collapsedTitles : [])
         .task(id: "\(RepoFocus.shared.query(app.cacheAccount))|\(app.cacheAccount ?? "")") { await app.refreshFocusCounts() }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                let showsPulse = !compact && app.forge == nil
-                let version = Updater.shared.availableVersion
-                if showsPulse || version != nil {
-                    VStack(spacing: 0) {
-                        if showsPulse {
-                            SidebarPulseCard()
-                        }
-                        if let version {
-                            UpdateAvailableRow(version: version, compact: compact)
-                        }
+    }
+
+    /// Sections the user collapsed (read straight from the same defaults `SidebarGroup` uses).
+    private var collapsedTitles: [String] {
+        groupKeys.compactMap { key in
+            let title = title(for: key)
+            let stored = UserDefaults.standard.object(forKey: "sidebar.expanded.\(title)") as? Bool
+            return (stored ?? (key != "issues")) ? nil : title
+        }
+    }
+
+    private var footerFill: AnyShapeStyle {
+        !glass && (Theme.isBrand || colorScheme == .dark) ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            let showsPulse = !compact && app.forge == nil
+            let version = Updater.shared.availableVersion
+            if showsPulse || version != nil {
+                VStack(spacing: 0) {
+                    if showsPulse {
+                        SidebarPulseCard()
                     }
-                    .padding(.top, 8)
-                    .background(Theme.isBrand || colorScheme == .dark ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
-                    .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+                    if let version {
+                        UpdateAvailableRow(version: version, compact: compact)
+                    }
                 }
-                userFooter
+                .padding(.top, glass ? 0 : 8)
+                .background(footerFill)
+                .overlay(alignment: .top) { if !glass { Rectangle().fill(Color.syLine).frame(height: 1) } }
             }
-        }
-        .alert("Rename \u{201C}\(layout.renaming?.title ?? "")\u{201D}", isPresented: Binding(
-            get: { layout.renaming != nil },
-            set: { if !$0 { layout.renaming = nil } }
-        )) {
-            TextField("Name", text: $renameText)
-            Button("Rename") {
-                if let item = layout.renaming {
-                    layout.rename(item.section, to: renameText, default: item.title)
-                }
-                layout.renaming = nil
-            }
-            .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) { layout.renaming = nil }
-        } message: {
-            Text("Leave empty to use the original name.")
-        }
-        .onChange(of: layout.renaming?.id) { _, _ in
-            if let item = layout.renaming {
-                renameText = layout.title(for: item.section, default: item.title)
-            }
+            userFooter
         }
     }
 
@@ -607,10 +761,17 @@ struct SidebarView: View {
     @ViewBuilder
     private var userFooter: some View {
         if app.user != nil || app.account != nil {
-            AccountSwitcherFooter(compact: compact)
-                .padding(compact ? Space.m : 10)
-                .background(Theme.isBrand || colorScheme == .dark ? AnyShapeStyle(Color.sySidebar) : AnyShapeStyle(.clear))
-                .overlay(alignment: .top) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(height: 1) } }
+            if glass, !compact {
+                // agents.html `.me`: full-width half-point hairline, padding 10 12 10 14.
+                AccountSwitcherFooter(glass: true)
+                    .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 12))
+                    .overlay(alignment: .top) { Rectangle().fill(GlassSidebar.line(dark: colorScheme == .dark)).frame(height: 0.5) }
+            } else {
+                AccountSwitcherFooter(compact: compact)
+                    .padding(compact ? Space.m : 10)
+                    .background(footerFill)
+                    .overlay(alignment: .top) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(height: 1) } }
+            }
         }
     }
 }
@@ -662,6 +823,7 @@ struct SidebarGroup<Content: View>: View {
     }
 
     @Environment(\.sidebarCompact) private var compact
+    @Environment(\.sidebarGlass) private var glass
 
     private var railLabel: String {
         let raw = rawTitle.lowercased()
@@ -673,7 +835,17 @@ struct SidebarGroup<Content: View>: View {
     }
 
     var body: some View {
-        if collapsible, !compact {
+        if glass, collapsible, !compact {
+            // The glass sidebar has no disclosure rows: a collapsed section is hidden rather
+            // than left as a lone header (rows' menu: "Show Collapsed Sections").
+            if expanded {
+                Section {
+                    content
+                } header: {
+                    header
+                }
+            }
+        } else if collapsible, !compact {
             Section(isExpanded: $expanded) {
                 content
             } header: {
@@ -700,10 +872,12 @@ struct SidebarGroup<Content: View>: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
         } else {
+            // Glass (agents.html `.navsec`): 11.5 pt semibold, dim, text lined up with the row icons.
             let label = title
-                .font(.sySubheadline.weight(.medium))
+                .font(glass ? .sy(size: 11.5, weight: .semibold) : .sySubheadline.weight(.medium))
                 .foregroundStyle(Color.syDim)
-                .padding(.top, 6)
+                .padding(.top, glass ? 4 : 6)
+                .padding(.leading, glass ? GlassSidebar.headerIndent : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             if let key {
@@ -778,6 +952,67 @@ private struct SidebarGroupKeysKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// The sidebar draws the glass mockup's rows (agents.html `.nav`): 31 pt rows, a 10 pt
+    /// continuous selection pill 8 pt in from the panel, 15 pt icons.
+    @Entry var sidebarGlass = false
+    /// Titles of collapsed sidebar sections. Under glass a collapsed section is hidden entirely
+    /// (no empty header), and the rows' menu offers to show them again.
+    @Entry var sidebarCollapsedTitles: [String] = []
+}
+
+/// The glass sidebar's shared metrics and fills, from agents.html (`.nav`, `.nav.on`, `--sel`).
+enum GlassSidebar {
+    static let rowHeight: CGFloat = 31
+    static let rowRadius: CGFloat = 10
+    static let iconSide: CGFloat = 15
+    /// A sidebar List cell already sits 16 pt in from the panel edge; rows pull out by 8 so
+    /// the pill lands 8 pt from the panel, as in the mockup.
+    static let cellOutset: CGFloat = 8
+    static let headerIndent: CGFloat = 4.5
+
+    /// One selection colour app-wide: see `GlassChrome.selectionFill` / `GlassSelection`.
+    static func selection(dark: Bool) -> Color { GlassChrome.selectionFill(dark: dark) }
+
+    static func hover(dark: Bool) -> Color { GlassChrome.hoverFill(dark: dark) }
+
+    /// The user's accent colour as drawn in the given appearance, fixed in sRGB.
+    static func systemAccent(dark: Bool) -> Color {
+        var resolved = NSColor.controlAccentColor
+        (NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
+            resolved = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor.controlAccentColor
+        }
+        return Color(nsColor: resolved)
+    }
+    static func rimTop(dark: Bool) -> Color { .white.opacity(dark ? 0.22 : 0.9) }
+    static func line(dark: Bool) -> Color { (dark ? Color.white : Color.black).opacity(dark ? 0.08 : 0.09) }
+
+    /// Icon colour: System style uses the accent on every row, the colour-coded themes
+    /// (Classic, Signals) their section colours, everything else the muted text colour.
+    static func icon(section: SidebarSection, item: Color) -> Color {
+        if !Theme.isBrand { return .syAccent }
+        if Theme.isSignals { return SidebarSignal.color(section) }
+        if Theme.isClassic { return item }
+        return .syMuted
+    }
+}
+
+/// The selection pill: a soft fill with the glass's half-point top highlight.
+struct GlassSidebarPill: View {
+    var selected = true
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let shape = RoundedRectangle(cornerRadius: GlassSidebar.rowRadius, style: .continuous)
+        if selected {
+            GlassSelection(shape: shape)
+        } else {
+            shape.fill(GlassSidebar.hover(dark: dark))
+        }
+    }
+}
+
+extension EnvironmentValues {
     var sidebarCompact: Bool {
         get { self[SidebarCompactKey.self] }
         set { self[SidebarCompactKey.self] = newValue }
@@ -795,6 +1030,7 @@ struct SidebarItemList: View {
     let items: [SidebarItem]
     @State private var layout = SidebarLayout.shared
     @Environment(\.sidebarGroupKeys) private var groupKeys
+    @Environment(\.sidebarCollapsedTitles) private var collapsedTitles
 
     var body: some View {
         let visible = layout.visible(items, group: group)
@@ -809,6 +1045,13 @@ struct SidebarItemList: View {
                         withAnimation(Motion.smooth) { layout.setHidden(item.id, true) }
                     }
                     Divider()
+                    if !collapsedTitles.isEmpty {
+                        Button("Show Collapsed Sections") {
+                            withAnimation(Motion.smooth) {
+                                for title in collapsedTitles { UserDefaults.standard.set(true, forKey: "sidebar.expanded.\(title)") }
+                            }
+                        }
+                    }
                     Button("Customize Sidebar\u{2026}") { layout.customizing = true }
                     if layout.isCustomised {
                         Button("Reset Sidebar") { withAnimation(Motion.fade) { layout.resetAll() } }
@@ -825,6 +1068,8 @@ struct SidebarItemList: View {
 struct SidebarRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.sidebarCompact) private var compact
+    @Environment(\.sidebarGlass) private var sidebarGlass
+    @Environment(\.colorScheme) private var scheme
     let section: SidebarSection
     let title: String
     let icon: String
@@ -835,7 +1080,15 @@ struct SidebarRow: View {
 
     private var spoken: String { group.map { "\($0): \(title)" } ?? title }
 
+    private var glass: Bool { sidebarGlass && !compact }
+
     private func iconColor(_ selected: Bool) -> Color {
+        if glass {
+            // System style: the accent resolved for the SwiftUI scheme (#0A84FF dark), not the
+            // light variant the sidebar table's own appearance hands back.
+            if !Theme.isBrand { return GlassSidebar.systemAccent(dark: scheme == .dark) }
+            return GlassSidebar.icon(section: section, item: color)
+        }
         if Theme.isTide { return selected ? .syAccent : .syAccent.opacity(0.85) }
         if Theme.isSignals { return SidebarSignal.color(section) }
         if Theme.isClassic { return color }
@@ -847,13 +1100,70 @@ struct SidebarRow: View {
     private func icon(_ selected: Bool) -> some View {
         if section == .claude, app.claude.tabs.contains(where: { $0.state == .working }) {
             AgentShipIcon(color: iconColor(selected))
+                .frame(width: glass ? GlassSidebar.iconSide : nil, height: glass ? GlassSidebar.iconSide : nil)
         } else {
-            SidebarIcon(systemImage: icon, color: iconColor(selected))
+            // Glass: Agents uses the mockup's sailboat glyph.
+            SidebarIcon(systemImage: glass && section == .claude ? "sailboat" : icon, color: iconColor(selected), side: glass ? GlassSidebar.iconSide : nil)
         }
+    }
+
+    private var countText: String {
+        section == .notifications && count >= GitHubAPI.notificationPageSize ? "\(GitHubAPI.notificationPageSize)+" : "\(count)"
+    }
+
+    /// agents.html `.nav`: 31 pt row, 0 10 padding, 10 pt gap, 13 pt regular text (selection
+    /// does not bold it), 11.5 pt dim count; the pill sits 8 pt in from the panel edges.
+    private func glassRow(_ selected: Bool) -> some View {
+        HStack(spacing: 10) {
+            icon(selected)
+            Text(title)
+                .font(.syBody)
+                .foregroundStyle(Color.syText)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if count > 0 {
+                Text(countText)
+                    .countTransition(count)
+                    .font(.sy(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Color.syDim)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: GlassSidebar.rowHeight)
+        .background {
+            if selected {
+                GlassSidebarPill()
+            } else if hovering {
+                GlassSidebarPill(selected: false)
+            }
+        }
+        .contentShape(Rectangle())
+        .padding(.horizontal, -GlassSidebar.cellOutset)
     }
 
     var body: some View {
         let selected = app.section == section || (section == .prs(.mine) && app.section == .myPRsByRepo)
+        Group {
+            if glass {
+                glassRow(selected)
+            } else {
+                classicRow(selected)
+            }
+        }
+        // Selected through the sidebar List's selection (see SidebarView), so the whole row can be dragged to reorder.
+        .tag(section)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { app.section = section }
+        .onScrollSafeHover { hovering = $0 }
+        .animation(Motion.fade, value: selected)
+        .listRowInsets(glass ? EdgeInsets() : EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+        .help(count > 0 ? "\(spoken) (\(count))" : spoken)
+        .accessibilityLabel(spoken)
+        .accessibilityValue(count > 0 ? "\(count)" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func classicRow(_ selected: Bool) -> some View {
         Group {
                 if compact {
                     icon(selected)
@@ -882,7 +1192,7 @@ struct SidebarRow: View {
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         if count > 0 {
-                            Text(section == .notifications && count >= GitHubAPI.notificationPageSize ? "\(GitHubAPI.notificationPageSize)+" : "\(count)")
+                            Text(countText)
                                 .countTransition(count)
                                 .font(.syCaption.monospacedDigit())
                                 .foregroundStyle(Color.syDim)
@@ -902,17 +1212,6 @@ struct SidebarRow: View {
                 }
             }
             .contentShape(Rectangle())
-        // Selected through the sidebar List's selection (see SidebarView), so the whole row can be dragged to reorder.
-        .tag(section)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { app.section = section }
-        .onScrollSafeHover { hovering = $0 }
-        .animation(Motion.fade, value: selected)
-        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-        .help(count > 0 ? "\(spoken) (\(count))" : spoken)
-        .accessibilityLabel(spoken)
-        .accessibilityValue(count > 0 ? "\(count)" : "")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -933,9 +1232,11 @@ enum SidebarSignal {
 struct SidebarIcon: View {
     let systemImage: String
     let color: Color
+    /// Frame side; the glass sidebar uses the mockup's 15 pt icon box.
+    var side: CGFloat? = nil
 
     var body: some View {
-        let side = TextZoom.shared.size(21)
+        let side = self.side ?? TextZoom.shared.size(21)
         Image(systemName: systemImage.hasSuffix(".fill") ? String(systemImage.dropLast(5)) : systemImage)
             .font(.syIcon(13, weight: .regular))
             .foregroundStyle(color)
@@ -947,9 +1248,14 @@ struct SidebarIcon: View {
 struct BrandToolbar: ViewModifier {
     static let glassKey = "ui.glassToolbar"
     @AppStorage(BrandToolbar.glassKey) private var glass = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if Theme.isBrand, !(glass && GlassSupport.isAvailable) {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            // The translucent window backdrop runs up under the title bar; an opaque bar
+            // would cut it off. Toolbar items get PullYard's own capsules (GlassToolbar.swift).
+            content.toolbarBackground(.hidden, for: .windowToolbar)
+        } else if Theme.isBrand, !(glass && GlassSupport.isAvailable) {
             content.toolbarBackground(Color.syBar, for: .windowToolbar)
         } else {
             content
@@ -1073,7 +1379,7 @@ struct OpenLinkSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             TextField("https://github.com/org/repo/pull/123 or org/repo#123", text: $text)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField()
                 .onSubmit(open)
                 .disabled(app.forge != nil)
                 .accessibilityLabel("Link")
@@ -1085,8 +1391,9 @@ struct OpenLinkSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Open", action: open).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(app.forge != nil)
+                Button("Open", action: open).glassSheetPrimary().keyboardShortcut(.defaultAction).disabled(app.forge != nil)
             }
+            .glassSheetPills()
         }
         .onAppear {
             if let s = NSPasteboard.general.string(forType: .string), GitHubURL.parse(s) != nil { text = s }
@@ -1195,6 +1502,8 @@ struct ClipboardBanner: View {
 
 struct SidebarPulseCard: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.sidebarGlass) private var glass
+    @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
     var body: some View {
@@ -1206,11 +1515,18 @@ struct SidebarPulseCard: View {
         let prefix = app.provider.numberPrefix
         let sailed = Harbor.shared.sailedToday
         Button { app.section = .overview } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 8) {
-                    ShipLineMark(size: 22)
+            VStack(alignment: .leading, spacing: glass ? 0 : 7) {
+                HStack(spacing: glass ? 7 : 8) {
+                    if glass {
+                        Image(systemName: "sailboat")
+                            .font(.syIcon(13, weight: .regular))
+                            .foregroundStyle(Color.syText)
+                            .accessibilityHidden(true)
+                    } else {
+                        ShipLineMark(size: 22)
+                    }
                     Text("Today")
-                        .font(.sy(size: 14, weight: .semibold))
+                        .font(.sy(size: 14, weight: glass ? .bold : .semibold))
                         .foregroundStyle(Color.syText)
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -1218,6 +1534,7 @@ struct SidebarPulseCard: View {
                         .foregroundStyle(Color.syDim)
                         .opacity(hovering ? 1 : 0)
                 }
+                .padding(.bottom, glass ? 6 : 0)
                 if waiting > 0 {
                     pulseLine(icon: "eye.fill", tint: .sySky, text: plural(waiting, "review waits", "reviews wait") + " for you")
                 }
@@ -1241,26 +1558,24 @@ struct SidebarPulseCard: View {
                     pulseLine(icon: "checkmark", tint: .syDim, text: "Nothing needs you right now")
                 }
                 if sailed > 0 {
-                    HStack(spacing: 6) {
-                        ShipLineMark(size: 14, color: .sySky, lineWidth: 1.2)
-                            .frame(width: 14)
+                    HStack(spacing: glass ? 7 : 6) {
+                        ShipLineMark(size: glass ? 12 : 14, color: .sySky, lineWidth: 1.2)
+                            .frame(width: glass ? 12 : 14)
                         Text("\(sailed) sailed today")
-                            .font(.syCaption)
+                            .font(glass ? .sy(size: 11.5) : .syCaption)
                             .foregroundStyle(Color.syMuted)
                             .lineLimit(1)
                             .countTransition(sailed)
                     }
+                    .frame(height: glass ? Self.glassLineHeight : nil)
+                    .padding(.vertical, glass ? 2 : 0)
                     .transition(.opacity)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, glass ? 11 : 12)
+            .padding(.vertical, glass ? 10 : 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.syRaised)
-                    .overlay { if hovering { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.syHover) } }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+            .background { cardBackground }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())
@@ -1271,19 +1586,42 @@ struct SidebarPulseCard: View {
         .accessibilityLabel("Today: open Overview")
     }
 
+    /// Glass (agents.html `.today`): translucent black over the panel with a half-point light
+    /// ring, radius 14. Opaque: the raised card it always had.
+    @ViewBuilder
+    private var cardBackground: some View {
+        if glass {
+            let dark = scheme == .dark
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            shape.fill(dark ? Color.black.opacity(0.22) : Color.syText.opacity(0.045))
+                .overlay { if hovering { shape.fill(Color.syHover) } }
+                .overlay { shape.strokeBorder(GlassSidebar.line(dark: dark), lineWidth: 0.5) }
+        } else {
+            let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+            shape.fill(Color.syRaised)
+                .overlay { if hovering { shape.fill(Color.syHover) } }
+                .overlay(shape.strokeBorder(Color.syLine))
+        }
+    }
+
+    private static let glassLineHeight: CGFloat = 11.5 * 1.45
+
     private func pulseLine(icon: String, tint: Color, text: String, ink: Color = .syMuted) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: glass ? 7 : 6) {
             Image(systemName: icon)
-                .font(.syIcon(10))
+                .font(.syIcon(glass ? 9 : 10))
                 .foregroundStyle(tint)
-                .frame(width: 14)
+                .frame(width: glass ? 12 : 14)
             Text(text)
-                .font(.syCaption)
+                .font(glass ? .sy(size: 11.5) : .syCaption)
                 .foregroundStyle(ink)
                 .lineLimit(1)
                 .contentTransition(Motion.reduced ? .identity : .numericText())
                 .animation(Motion.count, value: text)
         }
+        // Mockup `.today .l`: 11.5 pt at line-height 1.45 plus 2 pt padding = 20.7 pt pitch.
+        .frame(height: glass ? Self.glassLineHeight : nil)
+        .padding(.vertical, glass ? 2 : 0)
         .transition(.opacity)
     }
 }
@@ -1341,6 +1679,44 @@ private struct SidebarHighlightOff: NSViewRepresentable {
     }
 }
 
+/// Under Liquid Glass the main window itself turns translucent: a behind-window vibrancy
+/// view lets the desktop show through softly, and the theme's window colour on top keeps the
+/// palette (denser for Regular, lighter for Clear). The floating panels then sit on this.
+/// Off, unsupported or with Reduce Transparency the window keeps its opaque background.
+private struct WindowGlassBackground: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.background {
+                ZStack {
+                    // Clear lets a little of the desktop through; Regular is the theme backdrop alone.
+                    if Theme.glass == .clear { BehindWindowVibrancy() }
+                    ThemeBackdrop(reportsFrame: true).opacity(Theme.glass == .clear ? 0.82 : 1)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The native behind-window material (what Finder and Mail use for their translucent chrome).
+/// It is composited by the window server, so it costs nothing per scroll frame.
+private struct BehindWindowVibrancy: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
 /// macOS 26 gives every scroll view next to the toolbar a soft "scroll edge effect" (a blurred,
 /// faded edge) that the system re-renders on every scroll frame. On a 120 Hz display that work
 /// shows up as micro-stutter in every list, with the app's main thread idle. Our bars are opaque,
@@ -1356,5 +1732,68 @@ private struct NoScrollEdgeEffect: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+/// The list column's surface under glass. On the Agents screen the sessions list sits straight on
+/// the window backdrop with no panel (as in the approved mockup); elsewhere it is a glass panel.
+private struct ListColumnSurface: ViewModifier {
+    let bare: Bool
+    /// Adds the 10pt side padding the Agents sessions column draws itself.
+    var padded = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if bare, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.scrollContentBackground(.hidden).padding(.horizontal, padded ? 10 : 0)
+                // Rows draw the app-wide GlassSelection; AppKit's own blue highlight must not.
+                .background(ListColumnHighlightOff())
+        } else {
+            content.pyGlassPanel(fallback: .list)
+        }
+    }
+}
+
+/// Turns off AppKit's selection highlight for the tables inside the list column (glass only),
+/// so the rows' own `GlassSelection` is the one selection look. Re-applied on every SwiftUI
+/// update and shortly after, because section switches create new tables.
+private struct ListColumnHighlightOff: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ nsView: Probe, context: Context) { nsView.schedule() }
+
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            schedule()
+        }
+
+        func schedule() {
+            apply()
+            for delay in [0.05, 0.3, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.apply() }
+            }
+        }
+
+        private func apply() {
+            guard let root = window?.contentView else { return }
+            let mine = convert(bounds, to: nil)
+            for table in Self.tables(in: root) where table.selectionHighlightStyle != .none {
+                guard let scroll = table.enclosingScrollView else { continue }
+                let frame = scroll.convert(scroll.bounds, to: nil)
+                let overlap = frame.intersection(mine)
+                if !overlap.isNull, overlap.width >= frame.width * 0.8 {
+                    table.selectionHighlightStyle = .none
+                }
+            }
+        }
+
+        private static func tables(in view: NSView) -> [NSTableView] {
+            var out: [NSTableView] = []
+            if let t = view as? NSTableView { out.append(t) }
+            for sub in view.subviews { out += tables(in: sub) }
+            return out
+        }
     }
 }

@@ -13,10 +13,20 @@ struct TabStrip<ID: Hashable>: View {
     let items: [TabItem<ID>]
     @Binding var selection: ID
     var shortcuts = false
+    /// Leading/trailing inset under glass (PR detail aligns its strip with the page's 16pt
+    /// inset); 8 otherwise and with glass off.
+    var glassInset: CGFloat? = nil
     @Namespace private var ns
     @State private var hovered: ID?
     @State private var available: CGFloat = 0
     @State private var fullWidth: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Under glass the tabs are chips: the app-wide selection capsule, a hover capsule, no
+    /// accent underline (design rules: one selection colour for the whole app).
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+    private var inset: CGFloat { glass ? (glassInset ?? 8) : 8 }
 
     var body: some View {
         let titles = fullWidth == 0 || available == 0 || fullWidth <= available
@@ -50,17 +60,27 @@ struct TabStrip<ID: Hashable>: View {
                                 .fixedSize()
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.syLine))
+                                .background(Capsule().fill(glass ? Color.syText.opacity(scheme == .dark ? 0.08 : 0.07) : Color.syLine))
                         }
                     }
                     .font(.syCallout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected || hovered == item.id ? Color.syText : Color.syMuted)
                     .padding(.horizontal, titles ? 12 : 10)
-                    .padding(.vertical, 6)
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
+                    .padding(.vertical, glass ? 5 : 6)
+                    .padding(.vertical, glass ? 0 : 2)
+                    .background {
+                        if glass {
+                            if selected {
+                                GlassSelection(shape: Capsule())
+                                    .matchedGeometryEffect(id: titles ? "chip" : "chip.compact", in: ns)
+                            } else if hovered == item.id {
+                                Capsule().fill(GlassChrome.hoverFill(dark: scheme == .dark))
+                            }
+                        }
+                    }
+                    .contentShape(glass ? AnyShape(Capsule()) : AnyShape(Rectangle()))
                     .overlay(alignment: .bottom) {
-                        if selected {
+                        if selected, !glass {
                             Rectangle()
                                 .fill(Color.sySky)
                                 .frame(height: 2)
@@ -78,8 +98,8 @@ struct TabStrip<ID: Hashable>: View {
             }
         }
         .fixedSize()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if titles { fullWidth = $0 + 16 } }
-        .padding(.horizontal, 8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if titles { fullWidth = $0 + 2 * inset } }
+        .padding(.horizontal, inset)
     }
 }
 

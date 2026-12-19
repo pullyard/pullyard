@@ -2,15 +2,26 @@ import SwiftUI
 
 struct Keycap: View {
     let key: String
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Text(key)
+        let cap = Text(key)
             .font(.sy(size: 11, weight: .medium, design: .monospaced))
             .foregroundStyle(Color.syText)
             .padding(.horizontal, 6)
             .frame(minWidth: TextZoom.shared.size(22), minHeight: TextZoom.shared.size(20))
-            .background(RoundedRectangle(cornerRadius: Radius.xs).fill(Color.syRaised))
-            .overlay(RoundedRectangle(cornerRadius: Radius.xs).strokeBorder(Color.syLineStrong, lineWidth: 1))
+        if Theme.usesGlass {
+            // Glass: a raised control (shared pill fill + 0.5pt ring), no solid fill.
+            let dark = scheme == .dark
+            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            cap
+                .background(shape.fill(GlassChrome.pillFill(dark: dark)))
+                .overlay(shape.strokeBorder(GlassChrome.pillRing(dark: dark), lineWidth: 0.5))
+        } else {
+            cap
+                .background(RoundedRectangle(cornerRadius: Radius.xs).fill(Color.syRaised))
+                .overlay(RoundedRectangle(cornerRadius: Radius.xs).strokeBorder(Color.syLineStrong, lineWidth: 1))
+        }
     }
 }
 
@@ -108,7 +119,7 @@ struct QuietDetailPlaceholder: View {
         VStack(spacing: 12) {
             ShipLineMark(size: 32)
             Text(line)
-                .font(.syCallout)
+                .font(Theme.usesGlass ? .sy(size: 13, weight: .semibold) : .syCallout)
                 .foregroundStyle(Color.syMuted)
                 .multilineTextAlignment(.center)
             if !shortcuts.isEmpty {

@@ -16,22 +16,21 @@ struct NotificationsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $showAll) {
-                Text("Unread").tag(false)
-                Text("All").tag(true)
+            HStack(spacing: 6) {
+                // Glass: compact and leading like the Open/Closed/All control of the PR lists.
+                ListStatePicker(selection: $showAll, options: [(false, "Unread"), (true, "All")], fill: !Theme.usesGlass)
+                if Theme.usesGlass { Spacer(minLength: 0) }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Theme.usesGlass ? 2 : 10)
             .padding(.vertical, 8)
-            Rectangle().fill(Color.syLine).frame(height: 1)
+            if !Theme.usesGlass { Rectangle().fill(Color.syLine).frame(height: 1) }
             List(selection: $selection) {
                 if let error, !items.isEmpty { ListErrorNote(message: error) { await load() } }
                 ForEach(items) { n in
                     NotificationRow(item: n, onDone: { requestDone(n) })
                         .rowAppear(n.id, rows)
                         .tag(n.id)
-                        .pyListRow(selected: selection == n.id, trailing: 12)
+                        .glassListRow(selected: selection == n.id, trailing: 12)
                         .simultaneousGesture(TapGesture(count: 2).onEnded { open(n) })
                         .contextMenu {
                             if n.unread { Button("Mark as Read") { Task { await markRead(n) } } }
@@ -83,7 +82,8 @@ struct NotificationsView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+                .overlay(alignment: .top) { if !Theme.usesGlass { Rectangle().fill(Color.syLine).frame(height: 1) } }
+                .background { if Theme.usesGlass { GlassBannerBackground(color: .syMuted).padding(.horizontal, 2).padding(.vertical, 2) } }
             }
         }
         .columnTitle("Notifications", subtitle: subtitle)
@@ -246,11 +246,8 @@ struct NotificationRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Circle().fill(item.unread ? Color.sySky : .clear).frame(width: 7, height: 7).padding(.top, 6).accessibilityLabel("Unread").accessibilityHidden(!item.unread)
-            Image(systemName: icon)
-                .font(.syIcon(12, weight: .regular))
-                .foregroundStyle(Color.syMuted)
-                .frame(width: 16, height: 18)
+            Circle().fill(item.unread ? Color.sySky : .clear).frame(width: 7, height: 7).padding(.top, Theme.usesGlass ? 7.5 : 6).accessibilityLabel("Unread").accessibilityHidden(!item.unread)
+            typeGlyph
                 .accessibilityLabel(typeTitle)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.subject.title).font(.syBody)
@@ -281,13 +278,30 @@ struct NotificationRow: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.syMuted)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.syRaised))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.syLine))
+                .modifier(DoneButtonChrome())
                 .help("Done (E)")
                 .accessibilityLabel("Done")
             }
         }
         .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
+    }
+
+    /// Glass: the same 22pt tinted circle tile as the PR rows' `StateBadge`; otherwise the old
+    /// bare glyph.
+    @ViewBuilder
+    private var typeGlyph: some View {
+        if Theme.usesGlass {
+            Image(systemName: icon)
+                .font(.syIcon(11))
+                .foregroundStyle(Color.syMuted)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.syMuted.opacity(Tint.tile)))
+        } else {
+            Image(systemName: icon)
+                .font(.syIcon(12, weight: .regular))
+                .foregroundStyle(Color.syMuted)
+                .frame(width: 16, height: 18)
+        }
     }
 
     private var icon: String {
@@ -349,6 +363,20 @@ struct NotificationRow: View {
         case "manual": return "subscribed"
         case "security_alert": return "security alert"
         default: return item.reason
+        }
+    }
+}
+
+/// The row's hover "Done" button: a raised capsule pill under glass, the old raised square
+/// otherwise.
+private struct DoneButtonChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content.glassPill(height: 22, horizontal: 2)
+        } else {
+            content
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.syRaised))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.syLine))
         }
     }
 }

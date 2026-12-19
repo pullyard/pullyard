@@ -130,13 +130,19 @@ struct StackTab: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Picker("View", selection: Binding(get: { isGraph ? StackViewMode.graph : .list }, set: switchMode)) {
-                    Label("List", systemImage: "list.bullet.indent").tag(StackViewMode.list)
-                    Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(StackViewMode.graph)
+                if PRGlass.active {
+                    GlassSegmented(selection: Binding(get: { isGraph ? StackViewMode.graph : .list }, set: switchMode), options: [(StackViewMode.list, "List"), (StackViewMode.graph, "Graph")], height: 24)
+                        .fixedSize()
+                        .accessibilityLabel("View")
+                } else {
+                    Picker("View", selection: Binding(get: { isGraph ? StackViewMode.graph : .list }, set: switchMode)) {
+                        Label("List", systemImage: "list.bullet.indent").tag(StackViewMode.list)
+                        Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(StackViewMode.graph)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
                 Text(plural(tree.count, "pull request", "pull requests") + " on " + tree.base)
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
@@ -401,7 +407,7 @@ struct StackTab: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.syRaised))
+        .background(RoundedRectangle(cornerRadius: 8).fill(PRGlass.raised))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.syLineStrong))
     }
 
@@ -792,7 +798,7 @@ private struct StackListRow: View {
                 .foregroundStyle(onPath ? Color.syIndigo : Color.syDim)
                 .frame(width: 14)
             StateBadge(state: node.visualState, compact: true)
-            Text("#\(node.number)").font(.syCallout.weight(.semibold)).foregroundStyle(node.visualState.color)
+            Text(verbatim: "#\(node.number)").font(.syCallout.weight(.semibold)).foregroundStyle(node.visualState.color)
             Text(node.title)
                 .font(.syCallout.weight(current ? .semibold : .regular))
                 .lineLimit(1)
@@ -831,7 +837,7 @@ private struct StackListRow: View {
         .onScrollSafeHover { hovered = $0 }
         .onTapGesture(perform: onOpen)
         .contextMenu {
-            Button("Open #\(node.number)", action: onOpen).disabled(current)
+            Button("Open #\(node.number)" as String, action: onOpen).disabled(current)
             Button(noteCount > 0 ? "Notes…" : "Add note…", action: onNote)
             Divider()
             Button("Copy Branch Name") { copyToPasteboard(node.headRefName) }
@@ -849,7 +855,7 @@ private struct BasePill: View {
             .truncationMode(.middle)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Capsule().fill(Color.syRaised))
+            .background(Capsule().fill(PRGlass.raised))
             .overlay(Capsule().stroke(Color.syLineStrong))
             .help(name)
     }
@@ -873,7 +879,7 @@ private struct StackCard: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text("#\(node.number)").fontWeight(.semibold)
+                Text(verbatim: "#\(node.number)").fontWeight(.semibold)
                 if let key = node.jiraKey {
                     Text(key).font(.syCaption.monospaced()).foregroundStyle(Color.syMuted)
                 }
@@ -922,14 +928,14 @@ private struct StackCard: View, Equatable {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.sySunken))
+                    .background(RoundedRectangle(cornerRadius: 5).fill(PRGlass.active ? Color.syText.opacity(0.05) : Color.sySunken))
                     .padding(.top, 2)
             }
             Spacer(minLength: 0)
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
+        .background(RoundedRectangle(cornerRadius: 10).fill(PRGlass.raised))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .stroke(current || opening ? Color.syIndigo : Color.syLineStrong, lineWidth: current || opening ? 2 : 1)
@@ -938,7 +944,7 @@ private struct StackCard: View, Equatable {
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .onTapGesture(perform: onOpen)
         .contextMenu {
-            Button("Open #\(node.number)", action: onOpen).disabled(current)
+            Button("Open #\(node.number)" as String, action: onOpen).disabled(current)
             Button(noteCount > 0 ? "Notes…" : "Add note…", action: onNote)
             Divider()
             Button("Copy Branch Name") { copyToPasteboard(node.headRefName) }
@@ -972,7 +978,7 @@ private struct CompactStackCard: View, Equatable {
             Rectangle().fill(status.color).frame(width: 14)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    Text("#\(node.number)").font(.system(size: 40, weight: .semibold))
+                    Text(verbatim: "#\(node.number)").font(.system(size: 40, weight: .semibold))
                     if hasNotes {
                         Image(systemName: "note.text").font(.system(size: 30)).foregroundStyle(Color.syAmber)
                     }
@@ -984,7 +990,7 @@ private struct CompactStackCard: View, Equatable {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.syRaised)
+        .background(PRGlass.raised)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(current ? Color.syIndigo : Color.syLineStrong, lineWidth: current ? 8 : 3))
         .opacity(onPath ? 1 : 0.6)

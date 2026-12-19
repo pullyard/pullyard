@@ -34,7 +34,7 @@ struct UnlockView: View {
             } else {
                 HStack {
                     SecureField("PIN", text: $pin)
-                        .textFieldStyle(.roundedBorder)
+                        .glassSheetTextField(height: 30)
                         .font(.syTitle3.monospacedDigit())
                         .frame(width: 160)
                         .focused($focused)
@@ -42,7 +42,7 @@ struct UnlockView: View {
                         .onChange(of: pin) { pin = String(pin.filter(\.isNumber).prefix(AccountLock.pinLength.upperBound)) }
                         .disabled(waiting)
                     Button("Unlock", action: submit)
-                        .pyGlassButton(prominent: true)
+                        .glassSheetPYPrimary()
                         .disabled(!AccountLock.isValidPIN(pin) || waiting)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -52,6 +52,7 @@ struct UnlockView: View {
                     } label: {
                         Label("Use Touch ID", systemImage: "touchid")
                     }
+                    .glassSheetPills()
                 }
             }
             if let message {
@@ -68,7 +69,7 @@ struct UnlockView: View {
                 Button(blocked ? "Reset PIN with Mac password…" : "Forgot PIN?") { Task { await reset() } }
                     .buttonStyle(.link)
                 if sheet {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).glassSheetPills()
                 } else {
                     Button("Use another account") {
                         app.lockedAccount = nil
@@ -83,7 +84,9 @@ struct UnlockView: View {
         .padding(32)
         .frame(width: sheet ? 440 : nil)
         .frame(maxWidth: .infinity, maxHeight: sheet ? nil : .infinity)
-        .surface(.panel)
+        .glassSwitch { base in
+            if sheet { base.glassSheetBackground() } else { base.surface(.panel) }
+        } plain: { $0.surface(.panel) }
         .onAppear {
             refreshState()
             focused = true
@@ -165,10 +168,10 @@ struct SetPINSheet: View {
                 .font(.syCallout)
                 .foregroundStyle(Color.syMuted)
             SecureField("New PIN", text: $pin)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField()
                 .onChange(of: pin) { pin = String(pin.filter(\.isNumber).prefix(AccountLock.pinLength.upperBound)) }
             SecureField("Repeat PIN", text: $confirm)
-                .textFieldStyle(.roundedBorder)
+                .glassSheetTextField()
                 .onChange(of: confirm) { confirm = String(confirm.filter(\.isNumber).prefix(AccountLock.pinLength.upperBound)) }
                 .onSubmit(save)
             if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
@@ -176,13 +179,15 @@ struct SetPINSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Set PIN", action: save)
-                    .pyGlassButton(prominent: true)
+                    .glassSheetPYPrimary()
                     .keyboardShortcut(.defaultAction)
                     .disabled(!AccountLock.isValidPIN(pin) || confirm.isEmpty)
             }
+            .glassSheetPills()
         }
         .padding(20)
         .frame(width: 420)
+        .glassSheetRoot()
     }
 
     private func save() {

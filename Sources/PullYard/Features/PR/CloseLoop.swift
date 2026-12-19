@@ -47,12 +47,13 @@ struct CloseLoopBanner: View {
     var body: some View {
         if let pending = CloseLoop.pending(app.claude.reviewFixes[model.ref], pr: pr) {
             HStack(spacing: 8) {
-                IconTile(systemImage: "checkmark.bubble.fill", color: .syGreen, size: 18)
+                PRBannerGlyph(systemImage: "checkmark.bubble.fill", color: .syGreen)
                 Text(plural(pending.newCommits, "commit", "commits") + " since you handed this to an agent. " + plural(pending.threads.count, "thread is", "threads are") + " still open.")
                     .foregroundStyle(Color.syText)
                     .lineLimit(2)
                 Spacer()
                 Button("Reply and resolve…") { onOpen(pending.threads) }
+                    .prGlassPrimary(.syGreenFill)
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .tint(Color.syGreenFill)
@@ -64,7 +65,8 @@ struct CloseLoopBanner: View {
             .font(.syCallout)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.syGreen.opacity(0.07)))
+            .prGlassBanner(.syGreen, classic: 0.07)
+            .modifier(PRGlassPageInset())
         }
     }
 }
@@ -138,8 +140,9 @@ struct CloseLoopSheet: View {
             Toggle("Resolve the threads after replying", isOn: $resolve).toggleStyle(.checkbox)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.prGlassSecondary().keyboardShortcut(.cancelAction)
                 Button(working ? "Working…" : (resolve ? "Reply and resolve \(selected.count)" : "Reply to \(selected.count)")) { submit() }
+                    .prGlassPrimary(.syGreenFill)
                     .buttonStyle(.borderedProminent)
                     .tint(Color.syGreenFill)
                     .keyboardShortcut(.defaultAction)

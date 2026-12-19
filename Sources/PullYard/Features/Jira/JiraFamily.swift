@@ -64,7 +64,7 @@ struct JiraChildrenSection: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.sySunken))
+        .workSunken(radius: 12)
     }
 
     private var progress: some View {
@@ -115,7 +115,7 @@ struct JiraLinksSection: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.sySunken))
+        .workSunken(radius: 12)
     }
 }
 

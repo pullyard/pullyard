@@ -78,6 +78,7 @@ struct AgentEnvironmentSheet: View {
     @State private var variables: [Variable] = []
     @State private var showVariables = false
     @State private var showIcons = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     struct Variable: Identifiable, Hashable {
         let id = UUID()
@@ -135,8 +136,7 @@ struct AgentEnvironmentSheet: View {
                         .font(.syBody)
                 }
                 .padding(6)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.sySunken))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
+                .glassSheetBox()
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -146,6 +146,7 @@ struct AgentEnvironmentSheet: View {
                     Button { addFolder() } label: { Label("Add", systemImage: "plus") }
                         .controlSize(.small)
                         .tint(Color.syText)
+                        .glassSheetPills()
                 }
                 if folders.isEmpty {
                     Text("Choose the folder the session starts in. More folders are added to the session too.")
@@ -163,8 +164,7 @@ struct AgentEnvironmentSheet: View {
                             if index < folders.count - 1 { ClaudeHairline() }
                         }
                     }
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.sySunken))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
+                    .glassSheetBox()
                 }
             }
             variablesSection
@@ -173,15 +173,15 @@ struct AgentEnvironmentSheet: View {
                 Button("Cancel") { dismiss() }
                     .tint(Color.syText)
                 Button(editing == nil ? "Create environment" : "Save", action: save)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.syAgentFill)
+                    .glassSheetPrimary(tint: .syCoralFill, plainTint: .syAgentFill)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
+            .glassSheetPills()
         }
         .padding(22)
         .frame(width: 560)
-        .surface(.panel)
+        .glassSheetBackground()
         .tint(Color.syAgentAccent)
         .onAppear(perform: load)
     }
@@ -197,7 +197,13 @@ struct AgentEnvironmentSheet: View {
                         .font(.syIcon(13))
                         .foregroundStyle(symbol == icon ? Color.syAgentAccent : Color.syText)
                         .frame(width: 34, height: 34)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(symbol == icon ? Color.syAgentAccent.opacity(0.15) : Color.clear))
+                        .background {
+                            if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                                if symbol == icon { GlassSelection() }
+                            } else {
+                                RoundedRectangle(cornerRadius: 8).fill(symbol == icon ? Color.syAgentAccent.opacity(0.15) : Color.clear)
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PYPress())
@@ -205,6 +211,7 @@ struct AgentEnvironmentSheet: View {
             }
         }
         .padding(10)
+        .glassSheetRoot()
     }
 
     private func folderRow(_ folder: String, first: Bool) -> some View {
@@ -278,11 +285,11 @@ struct AgentEnvironmentSheet: View {
                     ForEach($variables) { $v in
                         HStack(spacing: 6) {
                             TextField("NAME", text: $v.key)
-                                .textFieldStyle(.roundedBorder)
+                                .glassSheetTextField(height: 26)
                                 .font(.system(size: 12, design: .monospaced))
                                 .frame(width: 170)
                             SecureField("value", text: $v.value)
-                                .textFieldStyle(.roundedBorder)
+                                .glassSheetTextField(height: 26)
                             Button { variables.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.borderless)
                                 .foregroundStyle(Color.syMuted)
@@ -306,8 +313,7 @@ struct AgentEnvironmentSheet: View {
                 .transition(.opacity)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.sySunken))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
+        .glassSheetBox()
     }
 
     private func load() {

@@ -48,15 +48,16 @@ struct WhatsNewPanel: View {
                         .foregroundStyle(Color.syDim)
                     Button("Continue") { dismiss() }
                         .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.syAccentFill)
+                        .glassSheetPrimary(tint: Color.syAccentFill, plainTint: Color.syAccentFill)
                         .controlSize(.large)
                 }
             }
-            .background {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(Color.syRaised)
-                    .shadow(color: .black.opacity(0.32), radius: 36, y: 16)
+            .glassSwitch { $0.glassSheetBackground() } plain: { base in
+                base.background {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(Color.syRaised)
+                        .shadow(color: .black.opacity(0.32), radius: 36, y: 16)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.syLineStrong, lineWidth: 1))
@@ -129,9 +130,7 @@ struct WhatsNewCard<Trailing: View, Footer: View>: View {
                     .padding(.vertical, 6)
                     .background {
                         if selected == group.id {
-                            Capsule()
-                                .fill(Color.sySelected)
-                                .overlay(Capsule().strokeBorder(Color.syLine, lineWidth: 1))
+                            WhatsNewTabPill()
                                 .matchedGeometryEffect(id: "pill", in: pill)
                         }
                     }
@@ -242,6 +241,21 @@ struct WhatsNewHero<Trailing: View>: View {
     }
 }
 
+/// The selected group tab: `GlassSelection` capsule under glass, the old selected pill otherwise.
+private struct WhatsNewTabPill: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            GlassSelection(shape: Capsule())
+        } else {
+            Capsule()
+                .fill(Color.sySelected)
+                .overlay(Capsule().strokeBorder(Color.syLine, lineWidth: 1))
+        }
+    }
+}
+
 struct WhatsNewFooterBar<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -250,7 +264,7 @@ struct WhatsNewFooterBar<Content: View>: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
-            .background(Color.syBar.opacity(0.7))
+            .glassSwitch { $0.glassSheetPills() } plain: { $0.background(Color.syBar.opacity(0.7)) }
             .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
     }
 }
@@ -281,7 +295,11 @@ struct WhatsNewSkipButton: View {
                 .foregroundStyle(hover ? Color.syText : Color.syMuted)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(hover ? Color.sySelected : Color.syHover))
+                .glassSwitch { base in
+                    base.glassPillStyle()
+                } plain: { base in
+                    base.background(Capsule().fill(hover ? Color.sySelected : Color.syHover))
+                }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

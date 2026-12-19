@@ -3,6 +3,10 @@ import SwiftUI
 struct ConversationSortMenu: View {
     @AppStorage(ConversationOrder.key) private var newestFirst = true
     @Namespace private var ns
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -10,7 +14,8 @@ struct ConversationSortMenu: View {
             segment(newest: false, title: "Oldest", icon: "arrow.up")
         }
         .padding(2)
-        .background(Capsule().fill(Color.syLine.opacity(0.55)))
+        .background(Capsule().fill(glass ? PRGlass.pillFill(dark: scheme == .dark) : Color.syLine.opacity(0.55)))
+        .overlay { if glass { Capsule().strokeBorder(PRGlass.pillRing(dark: scheme == .dark), lineWidth: 0.5) } }
         .animation(Motion.quick, value: newestFirst)
         .fixedSize()
         .help("Comment order — applies to every pull request and issue")
@@ -25,15 +30,20 @@ struct ConversationSortMenu: View {
                 Image(systemName: icon).font(.syCaption2.weight(.semibold))
                 Text(title)
             }
-            .font(.syCaption.weight(selected ? .semibold : .regular))
+            .font(glass ? .system(size: 12.5, weight: selected ? .semibold : .medium) : .syCaption.weight(selected ? .semibold : .regular))
             .foregroundStyle(selected ? Color.syText : Color.syMuted)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
+            .padding(.horizontal, glass ? 10 : 9)
+            .padding(.vertical, glass ? 4 : 3)
             .background {
                 if selected {
-                    Capsule()
-                        .fill(Color.syAccent.opacity(0.12))
-                        .matchedGeometryEffect(id: "sort", in: ns)
+                    if glass {
+                        GlassSelection(shape: Capsule())
+                            .matchedGeometryEffect(id: "sort", in: ns)
+                    } else {
+                        Capsule()
+                            .fill(Color.syAccent.opacity(0.12))
+                            .matchedGeometryEffect(id: "sort", in: ns)
+                    }
                 }
             }
             .contentShape(Capsule())

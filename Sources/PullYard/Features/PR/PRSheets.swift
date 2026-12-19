@@ -50,7 +50,7 @@ struct SheetFrame<Content: View>: View {
         }
         .padding(20)
         .frame(width: 560)
-        .surface(.panel)
+        .glassSheetBackground()
         .animation(Motion.fade, value: model?.actionError)
         .onAppear {
             model?.actionError = nil
@@ -98,6 +98,17 @@ struct ReviewSheet: View {
     @Environment(AppModel.self) private var app
     @State private var event: String
     @State private var confirmDiscard = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var approveDisabled: Bool { !(pr.viewerCanApprove ?? !pr.viewerDidAuthor) || pr.viewerApproved == true }
+
+    /// Under glass the verdict is a `GlassSegmented` (the native picker stays when Approve is
+    /// disabled, since glass segments can't show a disabled option).
+    private var verdictOptions: [(value: String, title: String)] {
+        var out: [(value: String, title: String)] = [("COMMENT", "Comment"), ("APPROVE", "Approve")]
+        if model.features.requestChanges { out.append(("REQUEST_CHANGES", "Request changes")) }
+        return out
+    }
 
     init(model: PRDetailModel, pr: PullRequestDetail, initialEvent: String = "COMMENT") {
         self.model = model
@@ -116,7 +127,10 @@ struct ReviewSheet: View {
                     .font(.syCaption)
                     .foregroundStyle(Color.syMuted)
             }
-            if !pr.viewerDidAuthor {
+            if !pr.viewerDidAuthor, !approveDisabled, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                GlassSegmented(selection: $event, options: verdictOptions)
+                    .accessibilityLabel("Verdict")
+            } else if !pr.viewerDidAuthor {
                 Picker("Verdict", selection: $event) {
                     Text("Comment").tag("COMMENT")
                     Text("Approve").tag("APPROVE").disabled(!(pr.viewerCanApprove ?? !pr.viewerDidAuthor) || pr.viewerApproved == true)
@@ -187,11 +201,11 @@ struct ReviewSheet: View {
                     return true
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent)
-                .tint(verdictTint)
+                .glassSheetPrimary(tint: verdictTint, plainTint: verdictTint)
                 .help("Submit (⌘↩)")
                 .disabled(model.busy || disabledReason != nil)
             }
+            .glassSheetPills()
         }
     }
 
@@ -240,6 +254,7 @@ struct MergeSheet: View {
     @State private var deleteBranch = true
     @State private var confirmMerge: Bool?
     @State private var working: String?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private enum Gate {
         case clean, waiting, conflicts, behind, blocked
@@ -307,7 +322,11 @@ struct MergeSheet: View {
                 .frame(maxHeight: 180)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if allowed.count > 1 {
+            if allowed.count > 1, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                GlassSegmented(selection: $method, options: allowed.map { ($0, $0.short) })
+                    .onChange(of: method) { _, m in prefill(m) }
+                    .accessibilityLabel("Merge method")
+            } else if allowed.count > 1 {
                 Picker("Method", selection: $method) {
                     ForEach(allowed) { m in Label(m.short, systemImage: m.symbol).tag(m) }
                 }
@@ -319,6 +338,7 @@ struct MergeSheet: View {
             }
             if method != .REBASE {
                 TextField("Commit title (\(model.features.serviceTitle) default)", text: $title)
+                    .glassSheetTextField(roundedBorder: false)
                 ComposerBox(text: $message, placeholder: "Commit description (optional)", minHeight: 80)
                     .frame(maxHeight: 160)
             }
@@ -331,6 +351,7 @@ struct MergeSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 primaryButton(gate)
             }
+            .glassSheetPills()
         }
         .onAppear {
             let def = MergeMethod(rawValue: model.repo?.viewerDefaultMergeMethod ?? "MERGE") ?? .MERGE
@@ -391,8 +412,7 @@ struct MergeSheet: View {
     private func primaryButton(_ gate: Gate) -> some View {
         if usesQueue {
             Button(action: enqueue) { BusyLabel(title: "Add to \(model.features.queueTitle)", busyTitle: "Adding…", busy: working == "Adding…") }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syGreenFill)
+                .glassSheetPrimary(tint: Color.syGreenFill, plainTint: Color.syGreenFill)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy)
         } else {
@@ -405,14 +425,12 @@ struct MergeSheet: View {
         switch gate {
         case .clean:
             Button(action: mergeNow) { BusyLabel(title: "Merge…", busyTitle: "Merging…", busy: working == "Merging…") }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syGreenFill)
+                .glassSheetPrimary(tint: Color.syGreenFill, plainTint: Color.syGreenFill)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy || allowed.isEmpty)
         case .waiting where canAutoMerge:
             Button(action: enableAuto) { BusyLabel(title: "Merge when ready", busyTitle: "Enabling…", busy: working == "Enabling…") }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syGreenFill)
+                .glassSheetPrimary(tint: Color.syGreenFill, plainTint: Color.syGreenFill)
                 .keyboardShortcut(.defaultAction)
                 .help(autoMergeHelp)
                 .disabled(model.busy)
@@ -421,13 +439,11 @@ struct MergeSheet: View {
                 dismiss()
                 model.showResolveConflicts = true
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.syAgentFill)
+            .glassSheetPrimary(tint: Color.syAgentFill, plainTint: Color.syAgentFill)
             .keyboardShortcut(.defaultAction)
         case .behind where canUpdateBranch:
             Button(model.features.updateBranchTitle) { perform(.updateBranch) }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syAccentFill)
+                .glassSheetPrimary(tint: Color.syAccentFill, plainTint: Color.syAccentFill)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy)
         default:
@@ -439,7 +455,7 @@ struct MergeSheet: View {
     private func secondaryButton(_ gate: Gate) -> some View {
         if usesQueue {
             Button("Merge directly…", action: mergeNow)
-                .buttonStyle(.bordered)
+                .glassSheetSecondary()
                 .help("\(model.features.serviceTitle) may reject merging around the \(model.features.queueTitle)")
                 .disabled(model.busy || allowed.isEmpty)
         } else {
@@ -462,9 +478,14 @@ struct MergeSheet: View {
 
     private var mergeAnywayButton: some View {
         Button(action: mergeNow) { BusyLabel(title: "Merge anyway…", busyTitle: "Merging…", busy: working == "Merging…") }
-            .buttonStyle(.bordered)
-            .foregroundStyle(Color.syRed)
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.syRed.opacity(0.6)))
+            .glassSwitch { base in
+                base.buttonStyle(GlassPillButtonStyle())
+                    .overlay(Capsule().strokeBorder(Color.syRed.opacity(0.6), lineWidth: 0.5))
+            } plain: { base in
+                base.buttonStyle(.bordered)
+                    .foregroundStyle(Color.syRed)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.syRed.opacity(0.6)))
+            }
             .help("\(model.features.serviceTitle) may reject this merge")
             .disabled(model.busy || allowed.isEmpty)
     }
@@ -550,7 +571,7 @@ struct EditPRSheet: View {
 
     var body: some View {
         SheetFrame(title: "Edit \(model.provider.numberPrefix)\(pr.number)", model: model) {
-            TextField("Title", text: $title).textFieldStyle(.roundedBorder)
+            TextField("Title", text: $title).glassSheetTextField()
             ComposerBox(text: $text, placeholder: "Description (Markdown)", minHeight: 260)
                 .frame(maxHeight: 420)
             HStack {
@@ -561,9 +582,10 @@ struct EditPRSheet: View {
                     Task { if await model.edit(title: t, body: b) { dismiss() } }
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent)
+                .glassSheetPrimary()
                 .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || model.busy)
             }
+            .glassSheetPills()
         }
         .frame(width: 680)
         .onAppear {
@@ -647,7 +669,7 @@ struct ReviewersSheet: View {
                     }
                 }
             }
-            TextField("Other logins or teams, comma-separated, e.g. alice, org/team", text: $logins).textFieldStyle(.roundedBorder)
+            TextField("Other logins or teams, comma-separated, e.g. alice, org/team", text: $logins).glassSheetTextField()
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -655,10 +677,11 @@ struct ReviewersSheet: View {
                     let list = requested
                     Task { if await model.requestReviewers(list) { dismiss() } }
                 }
-                .buttonStyle(.borderedProminent)
+                .glassSheetPrimary()
                 .keyboardShortcut(.defaultAction)
                 .disabled(requested.isEmpty || model.busy)
             }
+            .glassSheetPills()
         }
         .onAppear { selected = Set(model.reviewersToReRequest) }
         .task {
@@ -698,7 +721,7 @@ struct ReplySheet: View {
                     MarkdownText(text: last.body).lineLimit(6).font(.syCallout)
                 }
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
+                .glassSwitch { $0.glassCardStyle(radius: 10) } plain: { $0.background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5))) }
             }
             ComposerBox(text: draft, placeholder: "Reply (Markdown)", minHeight: 120).frame(maxHeight: 240)
             HStack {
@@ -710,9 +733,10 @@ struct ReplySheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Reply") { send(resolve: false) }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
+                    .glassSheetPrimary()
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
             }
+            .glassSheetPills()
         }
     }
 
@@ -749,11 +773,11 @@ struct JobLogSheet: View {
                 if let link = check.link { Button("Open in browser") { openInBrowser(link) } }
                 if let onFix {
                     Button("Fix with agent") { onFix(log) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.syCoralFill)
+                        .glassSheetPrimary(tint: Color.syCoralFill, plainTint: Color.syCoralFill)
                 }
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            .glassSheetPills()
             .padding(12)
             Divider()
             if let log {
@@ -765,6 +789,7 @@ struct JobLogSheet: View {
             }
         }
         .frame(width: 980, height: 640)
+        .glassSheetRoot()
         .task {
             do {
                 let raw = try await load()
@@ -804,6 +829,11 @@ struct LogTextView: NSViewRepresentable {
         tv.font = font
         tv.textContainerInset = NSSize(width: 8, height: 8)
         tv.isAutomaticSpellingCorrectionEnabled = false
+        // Under glass the log sits on the sheet/content colour, not the near-black text background.
+        if GlassChrome.isActive(reduceTransparency: context.environment.accessibilityReduceTransparency) {
+            tv.drawsBackground = false
+            scroll.drawsBackground = false
+        }
         set(tv)
         return scroll
     }

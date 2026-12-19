@@ -313,6 +313,8 @@ struct JiraBoardView: View {
     @AppStorage(JiraBoardTab.storageKey) private var tab: JiraBoardTab = .sprint
     @Environment(\.openSettings) private var openSettings
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
 
     private var connections: JiraConnections { .shared }
 
@@ -329,7 +331,12 @@ struct JiraBoardView: View {
                     case .list: listContent
                     }
                 }
-                .background { PYBackdrop(tints: boardTints).equatable() }
+                .background {
+                    // Under glass the shell's content layer is the page; an opaque window fill would hide it.
+                    if !GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                        PYBackdrop(tints: boardTints).equatable()
+                    }
+                }
             }
         }
         .columnTitle("Jira", subtitle: toolbarSubtitle)
@@ -481,7 +488,7 @@ struct JiraBoardView: View {
     }
 
     private var searchField: some View {
-        PYSearchPill(text: $search, prompt: searchPrompt)
+        WorkSearchField(text: $search, prompt: searchPrompt)
     }
 
     private var boardTints: [Color] {
@@ -702,7 +709,7 @@ struct JiraBoardView: View {
                         }
                         .foregroundStyle(Color.syText)
                         .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.syRaised))
+                        .background(Circle().fill(reduceTransparency || !Theme.usesGlass ? Color.syRaised : GlassChrome.contentColor(dark: scheme == .dark)))
                         .overlay(Circle().strokeBorder(Color.syLineStrong))
                     }
                 }
@@ -773,7 +780,7 @@ struct JiraBoardView: View {
                         .padding(.vertical, 6)
                         .onTapGesture { model.error = nil }
                 }
-                PYScrollView(.horizontal) {
+                PYScrollView(.horizontal, showsIndicators: !GlassChrome.isActive(reduceTransparency: reduceTransparency)) {
                     let groups = model.grouped(visibleIssues)
                     let progress = JiraChildProgress.map(model.issues)
                     HStack(alignment: .top, spacing: 14) {
@@ -810,10 +817,26 @@ struct JiraAccountTabs: View {
     let selection: String?
     let onSelect: (String) -> Void
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        Picker("Jira account", selection: Binding(get: { selection ?? "" }, set: { id in
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            GlassSegmented(selection: binding, options: JiraConnections.shared.connections.map { (value: $0.id, title: $0.name) })
+                .fixedSize()
+                .accessibilityLabel("Jira accounts")
+        } else {
+            picker
+        }
+    }
+
+    private var binding: Binding<String> {
+        Binding(get: { selection ?? "" }, set: { id in
             withAnimation(Motion.smooth) { onSelect(id) }
-        })) {
+        })
+    }
+
+    private var picker: some View {
+        Picker("Jira account", selection: binding) {
             ForEach(JiraConnections.shared.connections) { c in
                 Text(c.name).tag(c.id).help(c.email.isEmpty ? c.host : "\(c.host) · \(c.email)")
             }
@@ -939,9 +962,8 @@ struct JiraBoardColumnView: View, Equatable {
             tint.opacity(targeted ? 0.08 : 0)
                 .allowsHitTesting(false)
         }
-        .background(shape.fill(Color.syPanel.opacity(scheme == .dark ? 0.55 : 0.6)))
+        .workContainer(shape, plainFill: Color.syPanel.opacity(scheme == .dark ? 0.55 : 0.6), highlight: targeted ? tint : nil)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(targeted ? tint : Color.syLine, lineWidth: targeted ? 1.5 : 1) }
         .animation(Motion.fade, value: targeted)
         .dropDestination(for: String.self) { keys, _ in
             guard canDrop, let key = keys.first else { return false }
@@ -951,7 +973,7 @@ struct JiraBoardColumnView: View, Equatable {
     }
 
     private var emptySlot: some View {
-        PYEmptySlot(title: "Nothing here", active: targeted, activeTitle: "Drop to move here", tint: tint)
+        WorkEmptySlot(title: "Nothing here", active: targeted, activeTitle: "Drop to move here", tint: tint)
     }
 
     private var dropPlaceholder: some View {
@@ -982,6 +1004,8 @@ struct JiraBoardCard: View {
     let onOpen: () -> Void
     @State private var hover = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
     private var done: Bool { issue.statusCategory == "done" }
@@ -1003,13 +1027,24 @@ struct JiraBoardCard: View {
                     .strikethrough(done)
                     .layoutPriority(1)
                 ForEach(parsed.tags.prefix(3), id: \.self) { tag in
-                    Text(tag)
-                        .font(.syCaption2.weight(.medium))
-                        .foregroundStyle(Color.syMuted)
-                        .lineLimit(1)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.syLine, lineWidth: 1))
+                    if glass {
+                        // Title tags ("Mobile", "Withdraw") as capsule chips under glass.
+                        Text(tag)
+                            .font(.syCaption2.weight(.medium))
+                            .foregroundStyle(Color.syMuted)
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .glassPillStyle()
+                    } else {
+                        Text(tag)
+                            .font(.syCaption2.weight(.medium))
+                            .foregroundStyle(Color.syMuted)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.syLine, lineWidth: 1))
+                    }
                 }
                 Spacer(minLength: 4)
                 if busy { WakeLoader() }
@@ -1068,7 +1103,7 @@ struct JiraBoardCard: View {
             }
         }
         .padding(12)
-        .pyCardSurface(hover: hover, accent: typeColor)
+        .workCard(hover: hover, accent: typeColor)
         .opacity(busy ? 0.6 : 1)
         .contentShape(shape)
         // A tap gesture, not a Button: a Button swallows the mouse-down and the card could not be dragged.
@@ -1137,10 +1172,7 @@ enum JiraTitle {
 }
 
 extension View {
-    func jiraPill() -> some View {
-        background(Capsule().fill(Color.syRaised))
-            .overlay(Capsule().strokeBorder(Color.syLine, lineWidth: 1))
-    }
+    func jiraPill() -> some View { workPill() }
 }
 
 private struct FlowLabels: View {
@@ -1226,26 +1258,81 @@ struct JiraIssueOverlay: View {
     @State private var children: [String: [JiraIssue]] = [:]
     @State private var errors: [String: String] = [:]
     @State private var implementing = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    /// Under glass the sheet is the content layer's colour (same hue as the panels), not the raised grey.
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var shown: JiraIssue { current ?? issue }
     private var full: JiraIssue? { details[shown.key] }
+    /// The ticket is scrolled past its own header: shows the pinned title bar (glass only).
+    @State private var scrolled = false
+
+    /// Under glass the sheet sits one step above the content layer (same hue, a little lighter).
+    private var sheetColor: Color {
+        GlassChrome.contentColor(dark: scheme == .dark)
+    }
+
+    private var sheetLift: Color { Color.white.opacity(scheme == .dark ? 0.045 : 0.35) }
+
+    /// Title, key and close, pinned to the top of the sheet once the ticket scrolls.
+    private var pinnedHeader: some View {
+        let ticket = full ?? shown
+        return HStack(spacing: 10) {
+            Text(ticket.key)
+                .font(.system(size: 11.5, weight: .semibold).monospaced())
+                .foregroundStyle(Color.syMuted)
+            Text(ticket.summary)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.syText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.syMuted)
+                    .frame(width: 26, height: 26)
+                    .glassPillStyle()
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PYPress())
+            .accessibilityLabel("Close")
+            .help("Close (Esc)")
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 46)
+        .background(sheetColor.overlay(sheetLift))
+        .overlay(alignment: .bottom) { Rectangle().fill(GlassChrome.cardRing(dark: scheme == .dark)).frame(height: 0.5) }
+        .transition(.opacity)
+    }
 
     var body: some View {
         GeometryReader { geo in
             let maxHeight = max(320, geo.size.height - 64)
+            let radius: CGFloat = glass ? GlassChrome.panelRadius : 16
             ZStack {
-                Color.black.opacity(0.45)
+                // Under glass a light scrim, so the board stays in the theme's colours behind the sheet.
+                Color.black.opacity(glass ? 0.22 : 0.45)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onClose)
                     .accessibilityLabel("Close")
                     .accessibilityAddTraits(.isButton)
                 panel(maxHeight: maxHeight)
+                    .overlay(alignment: .top) {
+                        if glass, scrolled, !implementing { pinnedHeader }
+                    }
                     .frame(width: min(920, geo.size.width - 64))
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.syRaised))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.syLineStrong))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 30, y: 12)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        shape.fill(glass ? sheetColor : Color.syRaised)
+                            .overlay { if glass { shape.fill(sheetLift) } }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(glass ? Color.white.opacity(scheme == .dark ? 0.12 : 0.6) : Color.syLineStrong, lineWidth: glass ? 0.5 : 1))
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .shadow(color: .black.opacity(glass ? 0.35 : 0.45), radius: 30, y: 12)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -1349,7 +1436,26 @@ struct JiraIssueOverlay: View {
                     }
                     .padding(6)
                 }
+                .modifier(ScrolledPastTop(scrolled: $scrolled.animation(Motion.fade)))
             }
+        }
+    }
+}
+
+/// Flips `scrolled` once the scroll view moves past its first ~40pt. A Bool transform, so it
+/// updates only when the threshold is crossed, never per frame. No-op before macOS 15.
+private struct ScrolledPastTop: ViewModifier {
+    @Binding var scrolled: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top > 40
+            } action: { _, past in
+                scrolled = past
+            }
+        } else {
+            content
         }
     }
 }
@@ -1436,6 +1542,8 @@ struct JiraPeopleFilter: View {
     let unassigned: Bool
     @Binding var selection: Set<String>
     @State private var query = ""
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var filtered: [JiraPerson] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -1446,7 +1554,7 @@ struct JiraPeopleFilter: View {
         VStack(alignment: .leading, spacing: 0) {
             if people.count > 8 {
                 TextField("Filter people", text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .glassSheetTextField()
                     .padding(10)
             }
             ScrollView {
@@ -1469,11 +1577,12 @@ struct JiraPeopleFilter: View {
             if !selection.isEmpty {
                 Divider()
                 Button("Clear") { selection = [] }
-                    .buttonStyle(.borderless)
+                    .glassSwitch { $0.buttonStyle(GlassPillButtonStyle()) } plain: { $0.buttonStyle(.borderless) }
                     .padding(10)
             }
         }
         .frame(width: 300)
+        .glassSheetRoot()
     }
 
     private func row<Icon: View>(key: String, title: String, note: String? = nil, @ViewBuilder icon: () -> Icon) -> some View {
@@ -1483,7 +1592,7 @@ struct JiraPeopleFilter: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(on ? Color.syAccent : Color.syDim)
+                    .foregroundStyle(on ? (glass ? Color.syText : Color.syAccent) : Color.syDim)
                     .font(.system(size: 16))
                 icon()
                 Text(title).font(.syBody).foregroundStyle(Color.syText).lineLimit(1)
@@ -1499,7 +1608,13 @@ struct JiraPeopleFilter: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color.syAccent.opacity(0.12) : Color.clear))
+            .background {
+                if glass {
+                    if on { GlassSelection() }
+                } else {
+                    RoundedRectangle(cornerRadius: 8).fill(on ? Color.syAccent.opacity(0.12) : Color.clear)
+                }
+            }
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
@@ -1510,10 +1625,13 @@ struct JiraPeopleFilter: View {
 
 private struct JiraPeopleRowStyle: ButtonStyle {
     @State private var hover = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
 
     func makeBody(configuration: Configuration) -> some View {
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         configuration.label
-            .background(Color.syText.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0))
+            .background(glass ? (hover || configuration.isPressed ? GlassChrome.hoverFill(dark: scheme == .dark) : Color.clear) : Color.syText.opacity(configuration.isPressed ? 0.1 : hover ? 0.06 : 0))
             .onScrollSafeHover { hover = $0 }
     }
 }
@@ -1549,21 +1667,20 @@ struct JiraBoardSkeleton: View {
                                     }
                                 }
                                 .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.syRaised.opacity(0.8)))
-                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.syLine))
+                                .workContainer(RoundedRectangle(cornerRadius: 14, style: .continuous), plainFill: Color.syRaised.opacity(0.8))
                             }
                         }
                         .padding(10)
                         .frame(width: 292, alignment: .top)
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.syPanel.opacity(0.55)))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.syLine))
+                        .workContainer(RoundedRectangle(cornerRadius: 14, style: .continuous), plainFill: Color.syPanel.opacity(0.55))
                     }
             }
             .padding(18)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .scrollDisabled(true)
+        .scrollIndicators(.hidden)
         .accessibilityElement()
         .accessibilityLabel("Loading board")
     }
@@ -1592,13 +1709,22 @@ struct AvatarStackItem<Content: View>: View {
     var size: CGFloat = 26
     @ViewBuilder let content: Content
     @State private var hover = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+
+    /// Gap ring: under glass it matches the content layer (not near-black) and a selected
+    /// person gets a neutral text-coloured ring instead of the accent, per the one-selection rule.
+    private var ring: Color {
+        guard GlassChrome.isActive(reduceTransparency: reduceTransparency) else { return selected ? Color.syAccent : Color.syPanel }
+        return selected ? Color.syText.opacity(0.85) : GlassChrome.contentColor(dark: scheme == .dark)
+    }
 
     var body: some View {
         content
             .frame(width: size, height: size)
             .clipShape(Circle())
             .padding(2)
-            .background(Circle().fill(selected ? Color.syAccent : Color.syPanel))
+            .background(Circle().fill(ring))
             .animation(Motion.fade, value: hover)
             .onScrollSafeHover { hover = $0 }
             .contentShape(Circle())

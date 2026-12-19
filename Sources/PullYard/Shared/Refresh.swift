@@ -71,6 +71,9 @@ struct RefreshStatus: View {
     var error: String?
     var compact = false
     var retry: (() -> Void)?
+    /// The glass toolbar's look (agents mockup): 12 pt muted label, the glyph alone turns amber
+    /// once the data is stale.
+    var glassToolbar = false
     @Environment(AppModel.self) private var app: AppModel?
 
     private static let staleAfter: TimeInterval = 300
@@ -84,6 +87,11 @@ struct RefreshStatus: View {
                         PYLoader(size: 12, label: "Refreshing")
                     } else if error != nil {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.syAmber).accessibilityLabel("Refresh failed")
+                    } else if glassToolbar {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.syIcon(11, weight: .medium))
+                            .foregroundStyle(stale ? Color.syAmber : Color.syMuted)
+                            .accessibilityHidden(true)
                     } else {
                         Image(systemName: "arrow.clockwise").accessibilityHidden(true)
                     }
@@ -98,9 +106,9 @@ struct RefreshStatus: View {
                         .font(.syCaption.weight(.medium))
                 }
             }
-            .foregroundStyle(stale ? Color.syAmberInk : Color.syMuted)
+            .foregroundStyle(stale && !glassToolbar ? Color.syAmberInk : Color.syMuted)
         }
-        .font(.syCaption)
+        .font(glassToolbar ? .sy(size: 12) : .syCaption)
         .fixedSize()
         .help(error.map { "Last refresh failed: \(RefreshText.withCode($0))" } ?? "Refresh (⌘R) · ⌘R refreshes everything")
     }
@@ -119,7 +127,8 @@ struct RefreshStatus: View {
             let failure = RefreshFailure(error, rateLimitedUntil: app?.rateLimitedUntil)
             return failure.short(updated: updated)
         }
-        guard let updated else { return compact ? "" : "Not updated yet" }
+        // The glass toolbar always labels its refresh control, even before the first load.
+        guard let updated else { return compact ? (glassToolbar ? "Refresh" : "") : "Not updated yet" }
         let ago = RefreshText.ago(updated, now: now)
         return compact ? ago : "Updated \(ago)"
     }
@@ -130,11 +139,12 @@ struct RefreshPill: View {
     let refreshing: Bool
     var error: String?
     let action: () -> Void
+    @Environment(\.glassShellToolbar) private var glass
 
     var body: some View {
         Button(action: action) {
-            RefreshStatus(updated: updated, refreshing: refreshing, error: error, compact: true)
-                .padding(.horizontal, 2)
+            RefreshStatus(updated: updated, refreshing: refreshing, error: error, compact: true, glassToolbar: glass)
+                .padding(.horizontal, glass ? 4 : 2)
         }
         .buttonStyle(.borderless)
         .disabled(refreshing)

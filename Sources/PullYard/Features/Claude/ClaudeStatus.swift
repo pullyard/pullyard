@@ -105,7 +105,7 @@ struct PRTag: View {
     var body: some View {
         HStack(spacing: 2) {
             Image(systemName: "arrow.triangle.pull").imageScale(.small)
-            Text("#\(number)")
+            Text(verbatim: "#\(number)")
         }
         .font(.syCaption.monospaced())
         .foregroundStyle(Color.syDim)
@@ -568,11 +568,19 @@ final class AgentSessionPrefs {
 struct WorkingWave: ViewModifier {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(WorkingWave.enabledKey) private var enabled = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    /// Settings › Agents: "Animate working session titles".
+    static let enabledKey = "agents.titleWave"
     private static let period = 2.4
 
     func body(content: Content) -> some View {
-        if active && !reduceMotion {
+        if !enabled || !active || reduceMotion {
+            content
+        } else if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.modifier(GlassTitleWave())
+        } else if active && !reduceMotion {
             content.overlay {
                 TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
@@ -606,6 +614,56 @@ struct WorkingWave: ViewModifier {
 
 extension View {
     func workingWave(_ active: Bool) -> some View { modifier(WorkingWave(active: active)) }
+}
+
+/// The mockup's `.wave`: a dim band sweeps through the title text (text → dim → text, 2.6 s,
+/// linear). Driven by a Core Animation repeat (offset animation), so SwiftUI does not rebuild
+/// anything per frame.
+private struct GlassTitleWave: ViewModifier {
+    @State private var go = false
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            GeometryReader { g in
+                let w = max(g.size.width, 1)
+                LinearGradient(
+                    stops: [
+                        .init(color: .syText, location: 0),
+                        .init(color: .syText, location: 0.38),
+                        .init(color: .syDim, location: 0.5),
+                        .init(color: .syText, location: 0.62),
+                        .init(color: .syText, location: 1),
+                    ],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(width: w * 2.6)
+                .offset(x: go ? 0 : -w * 1.6) // dim band moves from before the title's start to past its end
+                .animation(.linear(duration: 2.6).repeatForever(autoreverses: false), value: go)
+            }
+            .mask(content)
+            .allowsHitTesting(false)
+        }
+        .onAppear { go = true }
+    }
+}
+
+/// The mockup's working spinner: an 11pt ring (line colour) whose top quarter is the text
+/// colour, rotating via a Core Animation repeat.
+struct GlassSpinner: View {
+    var size: CGFloat = 11
+    @State private var spin = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.syLineStrong, lineWidth: 1.5)
+            Circle().trim(from: 0, to: 0.25).stroke(Color.syText, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .rotationEffect(.degrees(spin ? 360 : 0))
+                .animation(reduceMotion ? nil : .linear(duration: 1).repeatForever(autoreverses: false), value: spin)
+        }
+        .frame(width: size, height: size)
+        .onAppear { spin = true }
+    }
 }
 
 /// The Agents sidebar icon while any agent is working: a little sailboat rocking on a moving wave.

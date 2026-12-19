@@ -88,7 +88,7 @@ struct UpdateView: View {
             }
         }
         .frame(width: 620, height: 600)
-        .background(Color.syRaised)
+        .glassSwitch { $0.glassSheetBackground() } plain: { $0.background(Color.syRaised) }
         .animation(Motion.smooth, value: state)
         .animation(Motion.smooth, value: notes)
         .task {
@@ -242,8 +242,7 @@ struct UpdateView: View {
             Button("Restart to update") {
                 if preview.active { close() } else { Task { await updater.relaunch() } }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.syAccentFill)
+            .glassSheetPrimary(tint: Color.syAccentFill, plainTint: Color.syAccentFill)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
         default:
@@ -255,8 +254,7 @@ struct UpdateView: View {
                 .controlSize(.large)
             }
             Button("OK") { close() }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syAccentFill)
+                .glassSheetPrimary(tint: Color.syAccentFill, plainTint: Color.syAccentFill)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(state == .checking)
@@ -278,8 +276,7 @@ struct UpdateView: View {
         Button("Download & install") {
             if preview.active { preview.download() } else { Task { await updater.downloadAndInstall() } }
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Color.syAccentFill)
+        .glassSheetPrimary(tint: Color.syAccentFill, plainTint: Color.syAccentFill)
         .controlSize(.large)
         .keyboardShortcut(.defaultAction)
         .disabled(busy)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum ConversationOrder {
@@ -278,7 +279,47 @@ enum ConversationHTML {
         return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data:; media-src https:; font-src https: data:; style-src 'unsafe-inline'; script-src \(script); form-action 'none'; base-uri https://github.com/\">"
     }
 
-    static var css: String { Theme.isBrand ? brandVars + baseCSS + brandOverrides : systemVars + baseCSS }
+    static var css: String {
+        let base = Theme.isBrand ? brandVars + baseCSS + brandOverrides : systemVars + baseCSS
+        return usesGlass ? base + glassOverrides : base
+    }
+
+    /// Glass on (and Reduce Transparency off): the page sits on the shell's content layer, so
+    /// comments become the design's translucent cards instead of opaque slabs.
+    static var usesGlass: Bool {
+        Theme.usesGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+
+    /// Cards black @ .20 (dark) / text @ .04 (light), radius 13, 0.5pt ring white @ .08 /
+    /// black @ .08; buttons are capsule pills. Flat fills only — no blur or shadows per item, so
+    /// long conversations scroll smoothly.
+    private static let glassOverrides = """
+    :root{--card:rgba(20,23,31,.04);--border:rgba(0,0,0,.08);--sub:rgba(20,23,31,.035);--code:rgba(20,23,31,.04);--mine:rgba(31,111,235,.06);--pill:rgba(20,23,31,.06);--pillring:rgba(20,23,31,.08)}
+    @media (prefers-color-scheme: dark){:root{--card:rgba(0,0,0,.20);--border:rgba(255,255,255,.08);--sub:rgba(255,255,255,.03);--code:rgba(0,0,0,.18);--mine:rgba(120,170,255,.07);--pill:rgba(0,0,0,.22);--pillring:rgba(255,255,255,.06)}}
+    body{background:transparent;padding:16px 20px 32px}
+    .box{border:.5px solid var(--border);border-radius:13px;background:var(--card)}
+    .head{background:transparent;border-bottom:.5px solid var(--border);padding:8px 14px}
+    .box.mine .head{background:var(--mine)}
+    .md{padding:12px 16px}
+    .md pre{background:var(--code);border:.5px solid var(--border);border-radius:10px}
+    .thread{border:.5px solid var(--border);border-radius:11px;background:var(--sub)}
+    .hunk{background:var(--code);border-top:.5px solid var(--border);border-bottom:.5px solid var(--border)}
+    .tc{border-bottom:.5px solid var(--border)}
+    .event .ic{background:var(--pill);border:.5px solid var(--pillring)}
+    .event .ic.ok,.event .ic.bad,.event .ic.merged{border-color:transparent}
+    .pill{background:var(--pill);border:.5px solid var(--pillring)}
+    button{border-radius:999px;border:.5px solid var(--pillring);background:var(--pill);padding:3px 11px}
+    button:hover{background:var(--pill);border-color:var(--muted)}
+    button.ghost{background:transparent;border-color:transparent}
+    button.claude{border-radius:8px;border-color:transparent}
+    .cfiles{border:.5px solid var(--border);border-radius:10px}
+    .cfiles li{border-top:.5px solid var(--border)}
+    .cfiles li:first-child{border-top:0}
+    .conflict .box{border-color:var(--red)}
+    body.hide-bots .item[data-bot] .box{border-color:transparent;background:transparent}
+    body.hide-bots .item[data-bot] .head{background:transparent;border-bottom:0}
+
+    """
 
     private static let systemVars = """
     :root{--coral:#ff2d55;--fg:#1f2328;--muted:#59636e;--border:#d1d9e0;--sub:#f6f8fa;--card:transparent;--link:#0969da;--green:#1a7f37;--red:#d1242f;--purple:#8250df;--add:#dafbe1;--del:#ffebe9;--mine:#ddf4ff;--code:#fff;color-scheme:light dark}
@@ -379,5 +420,12 @@ enum ConversationHTML {
     body.hide-bots .item[data-bot] .head{background:transparent;border-bottom:0;padding:2px 0;font-size:12px}
     button.claude{background:var(--coral);border-color:transparent;color:#fff;font-weight:600;padding:4px 12px}
     button.claude:hover{filter:brightness(1.08);background:var(--coral)}
+    .md .markdown-alert{--alert:var(--link);margin:0 0 10px;padding:8px 14px;border-left:.25em solid var(--alert);border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--alert) 9%,transparent);color:inherit}
+    .md .markdown-alert>:last-child{margin-bottom:0}
+    .md .markdown-alert-title{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-weight:600;color:var(--alert)}
+    .md .markdown-alert-title svg{fill:currentColor;flex:none;margin:0}
+    .md .markdown-alert-tip{--alert:var(--green)}.md .markdown-alert-important{--alert:var(--purple)}.md .markdown-alert-caution{--alert:var(--red)}
+    .md .markdown-alert-warning{--alert:#9a6700}
+    @media (prefers-color-scheme: dark){.md .markdown-alert-warning{--alert:#d29922}}
     """
 }

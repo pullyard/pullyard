@@ -24,8 +24,18 @@ struct ReposView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-        FocusBanner()
+        if !Theme.usesGlass { FocusBanner() }
         List(selection: Binding(get: { app.detailRoot }, set: { app.select($0) })) {
+            if Theme.usesGlass, RepoFocus.shared.isActive(app.cacheAccount) {
+                // Under glass the banner is the list's first row: it gets the same top inset as
+                // the other columns and sits ~8pt above the first repository, not ~24pt.
+                FocusBanner()
+                    .padding(.bottom, -4)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
+            }
             if let error, !repos.isEmpty { ListErrorNote(message: error) { await load() } }
             ForEach(visible) { r in
                 RepoRow(repo: r)
@@ -220,6 +230,7 @@ struct RepoDetailView: View {
     @State private var stateFilter: StateFilter = .open
     @State private var model: SearchListModel
     @State private var code: RepoCodeModel?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init(repo: RepoRef) {
         self.repo = repo
@@ -308,7 +319,7 @@ struct RepoDetailView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: 12)
+            .workCardFill(radius: 12, plain: .syRaised)
             HStack {
                 TabStrip(items: [
                     TabItem(id: RepoTab.code, title: "Code", icon: "chevron.left.forwardslash.chevron.right"),
@@ -344,6 +355,8 @@ struct RepoDetailView: View {
                 LoadingMoreRow().listRowSeparator(.hidden)
             }
         }
+        // Under glass the list sits on the shell's content layer, not on its own opaque table background.
+        .scrollContentBackground(GlassChrome.isActive(reduceTransparency: reduceTransparency) ? .hidden : .automatic)
         .overlay {
             if model.loading && model.items.isEmpty {
                 SkeletonRows()

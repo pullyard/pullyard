@@ -113,7 +113,7 @@ struct JiraConnectionEditor: View {
                 Button(action: save) {
                     if busy { WakeLoader() } else { Text(existing == nil ? "Connect" : "Save") }
                 }
-                .buttonStyle(.borderedProminent)
+                .settingsPrimaryButton()
                 .disabled(busy || site.trimmingCharacters(in: .whitespaces).isEmpty || (existing == nil && token.trimmingCharacters(in: .whitespaces).isEmpty))
                 if existing != nil || JiraConnections.shared.isConfigured {
                     Button("Cancel", action: done).keyboardShortcut(.cancelAction)
@@ -538,8 +538,7 @@ struct JiraPanel<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) { content }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.syRaised))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.syLine))
+            .workContainer(RoundedRectangle(cornerRadius: 12), plainFill: Color.syRaised)
     }
 }
 
@@ -605,6 +604,9 @@ struct JiraIssueRow: View {
     var onHide: (() -> Void)?
     let onOpen: () -> Void
     @State private var hover = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     var body: some View {
         Button(action: onOpen) {
@@ -619,7 +621,7 @@ struct JiraIssueRow: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.syText.opacity(hover ? 0.06 : 0.03)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syLine))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(glass ? GlassChrome.cardRing(dark: scheme == .dark) : Color.syLine, lineWidth: glass ? 0.5 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())
@@ -664,6 +666,11 @@ struct JiraIssueCard: View {
     @State private var statusOpen = false
     @State private var editingDescription = false
     @State private var hoverTransition: JiraTransition?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+    /// Inset block (description) fill: the design card fill under glass, sunken grey otherwise.
+    private var insetFill: Color { glass ? GlassChrome.cardFill(dark: scheme == .dark) : Color.sySunken }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -784,8 +791,8 @@ struct JiraIssueCard: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(flat ? Color.clear : Color.syRaised))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(flat ? Color.clear : Color.syLine))
+        .background(RoundedRectangle(cornerRadius: 14).fill(flat ? Color.clear : (glass ? GlassChrome.cardFill(dark: scheme == .dark) : Color.syRaised)))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(flat ? Color.clear : (glass ? GlassChrome.cardRing(dark: scheme == .dark) : Color.syLine), lineWidth: glass ? 0.5 : 1))
         .onChange(of: issue.status) { transitions = [] }
     }
 
@@ -850,8 +857,20 @@ struct JiraIssueCard: View {
                 }
             }
             JiraDescriptionView(blocks: expanded || !long ? blocks : Array(blocks.prefix(8)))
+                // Under glass the block is translucent, so fade the text out instead of painting a
+                // sunken-grey gradient over it.
+                .mask {
+                    if glass && long && !expanded {
+                        VStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 36)
+                        }
+                    } else {
+                        Color.black
+                    }
+                }
                 .overlay(alignment: .bottom) {
-                    if long && !expanded {
+                    if long && !expanded && !glass {
                         LinearGradient(colors: [Color.sySunken.opacity(0), Color.sySunken], startPoint: .top, endPoint: .bottom)
                             .frame(height: 36)
                             .allowsHitTesting(false)
@@ -866,7 +885,7 @@ struct JiraIssueCard: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.sySunken))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(insetFill))
     }
 
     private var descriptionSkeleton: some View {
@@ -880,7 +899,7 @@ struct JiraIssueCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.sySunken))
+        .background(RoundedRectangle(cornerRadius: 10).fill(insetFill))
         .accessibilityLabel("Loading work item details")
     }
 
@@ -995,6 +1014,7 @@ struct JiraIssueCard: View {
         }
         .padding(6)
         .frame(width: columns.isEmpty ? 270 : min(500, max(290, CGFloat(columns.count) * 62 + 16)))
+        .glassSheetRoot()
         .onDisappear { hoverTransition = nil }
     }
 
@@ -1089,9 +1109,17 @@ struct JiraChipButtonStyle: ButtonStyle {
         let done: Bool
         @State private var hover = false
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @Environment(\.colorScheme) private var scheme
 
         var body: some View {
             let tint = done ? Color.syGreen : Color.syText
+            // Glass design: secondary actions are capsule pills (radius = half the 30pt height).
+            let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
+            let radius: CGFloat = glass ? 15 : 9
+            let fill = glass && !done && !hover && !configuration.isPressed
+                ? GlassChrome.pillFill(dark: scheme == .dark)
+                : tint.opacity(configuration.isPressed ? 0.16 : (hover || done ? 0.1 : 0.05))
             configuration.label
                 .labelStyle(ChipLabelStyle())
                 .font(.syCallout.weight(.medium))
@@ -1099,16 +1127,16 @@ struct JiraChipButtonStyle: ButtonStyle {
                 .padding(.horizontal, 12)
                 .frame(height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(tint.opacity(configuration.isPressed ? 0.16 : (hover || done ? 0.1 : 0.05)))
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(fill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(tint.opacity(hover || done ? 0.22 : 0.1))
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(tint.opacity(hover || done ? 0.22 : (glass ? 0.06 : 0.1)), lineWidth: glass ? 0.5 : 1)
                 )
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .opacity(enabled ? 1 : 0.5)
-                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .onScrollSafeHover { hover = $0 }
                 .animation(Motion.fade, value: hover)
                 .animation(Motion.fade, value: done)

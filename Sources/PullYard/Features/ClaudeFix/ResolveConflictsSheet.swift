@@ -28,7 +28,7 @@ struct ResolveConflictsSheet: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Resolve conflicts with agent").font(.syHeadline).foregroundStyle(Color.syText)
                     HStack(spacing: 6) {
-                        Text("#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
+                        Text(verbatim: "#\(pr.number)").foregroundStyle(Color.syDim).monospaced()
                         Text(pr.title).foregroundStyle(Color.syMuted).lineLimit(1)
                     }
                     .font(.syCallout)
@@ -50,7 +50,7 @@ struct ResolveConflictsSheet: View {
         }
         .padding(20)
         .frame(width: 780, height: 640)
-        .surface(.panel)
+        .glassSheetBackground()
         .onChange(of: push) { custom = nil }
         .onChange(of: files) { custom = nil }
         .task {
@@ -90,7 +90,7 @@ struct ResolveConflictsSheet: View {
                 .padding(8)
             }
             .frame(maxHeight: 110)
-            .card(radius: 8)
+            .glassCardOr(radius: 8)
         }
     }
 
@@ -110,7 +110,7 @@ struct ResolveConflictsSheet: View {
                 .foregroundStyle(Color.syText)
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .card(radius: 10, fill: .sySunken)
+                .glassCardOr(radius: 10, fill: .sySunken)
         }
     }
 

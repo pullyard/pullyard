@@ -49,8 +49,11 @@ struct ClaudeProjectsColumn: View {
     @State private var cursor: String?
     @FocusState private var listFocused: Bool
     @State private var scrollProxy = PYScrollProxy()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var ws: ClaudeWorkspace { app.claude }
+    /// Glass chrome (mockup `.agents` column): rows inset 10 from the column edge, pill selection.
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var agentsSubtitle: String {
         let attention = ws.attentionCount
@@ -212,7 +215,7 @@ struct ClaudeProjectsColumn: View {
             guard press.modifiers.subtracting(.capsLock).isEmpty, let key = press.characters.first else { return .ignored }
             return shortcut(key) ? .handled : .ignored
         }
-        .surface(.list)
+        .claudeSurface(.list)
         .overlay { if ws.loadingProjects && ws.projects.isEmpty { SkeletonRows(avatar: false) } }
         .liveRefresh(updated: ws.projectsUpdated, refreshing: ws.loadingProjects) { await ws.reloadProjects() }
         .toolbarSearch(text: $query, prompt: "Search sessions")
@@ -224,7 +227,7 @@ struct ClaudeProjectsColumn: View {
                     Button { FixTour.shared.start(app: app) } label: { Label("Fixes demo", systemImage: "checkmark.seal") }
                         .help("Walk through the recent chat fixes with mock data")
                 }
-                Button { pickerFor = pickerProfile } label: { Label("Open project", systemImage: "folder.badge.plus") }
+                GlassToolbarAction("Open project", systemImage: "folder.badge.plus") { pickerFor = pickerProfile }
                     .disabled(!ClaudeAccountStore.shared.isLoggedIn && !ClaudeProfiles.shared.hasSeveral)
                     .help("New session in a project…")
             }
@@ -285,7 +288,7 @@ struct ClaudeProjectsColumn: View {
             if ClaudeAccountStore.shared.isLoggedIn || ClaudeProfiles.shared.hasSeveral {
                 AgentNewSessionRow { pickerFor = pickerProfile }
                     .padding(.horizontal, 4)
-                    .padding(.top, 4)
+                    .padding(.top, glass ? 8 : 4)
             }
         }
     }
@@ -325,10 +328,11 @@ struct ClaudeProjectsColumn: View {
             }
             ForEach(openCollapsed ? [] : listedTabs) { tab in
                 OpenTabRow(tab: tab, selected: ws.selectedTabID == tab.id, pinned: prefs.isPinned(tab.sessionId))
-                    .padding(.horizontal, 8)
-                    .background(AgentRowBackground(selected: ws.selectedTabID == tab.id, focused: listFocused && cursor == "tab:\(tab.id.uuidString)"))
-                    .modifier(HoverHighlight(radius: 7))
-                    .contentShape(Rectangle())
+                    .modifier(AgentRowChrome(
+                        glass: glass, glassRadius: 10,
+                        selected: ws.selectedTabID == tab.id,
+                        focused: listFocused && cursor == "tab:\(tab.id.uuidString)"
+                    ))
                     .id("tab:\(tab.id.uuidString)")
                     .pyScrollID("tab:\(tab.id.uuidString)")
                     .onTapGesture {
@@ -353,12 +357,15 @@ struct ClaudeProjectsColumn: View {
         if ready, ClaudeAccountStore.shared.isLoggedIn || ClaudeProfiles.shared.hasSeveral,
            !groups.isEmpty, !(groups.count == 1 && groups[0].headerless && groups[0].sessions.isEmpty) {
             AgentSectionHeader(title: prefs.grouping == .none ? "Recent" : prefs.grouping == .account ? "Accounts" : "Projects") {
+                // Glass (mockup `.sh .acts`): 10pt dim glyphs, 6pt apart, no button bezel padding.
+                HStack(spacing: glass ? 6 : 8) {
                 ForEach(headerActions) { action in
                     Button { run(action) } label: {
                         Image(systemName: action.symbol(showArchived: showArchived))
+                            .font(glass ? .sy(size: 10) : nil)
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.syMuted)
+                    .modifier(HeaderGlyphStyle(glass: glass))
+                    .foregroundStyle(glass ? Color.syDim : Color.syMuted)
                     .help(action.title(showArchived: showArchived))
                     .accessibilityLabel(action.title(showArchived: showArchived))
                     .contextMenu {
@@ -380,13 +387,17 @@ struct ClaudeProjectsColumn: View {
                     }
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease")
+                        .font(glass ? .sy(size: 10) : nil)
+                        .foregroundStyle(glass ? Color.syDim : Color.syMuted)
                 }
-                .menuStyle(.borderlessButton)
+                .modifier(HeaderMenuPlain(glass: glass))
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .foregroundStyle(Color.syMuted)
+                .foregroundStyle(glass ? Color.syDim : Color.syMuted)
+                .agentGlassTint(glass, Color.syDim)
                 .help("Group, sort and filter")
                 .accessibilityLabel("Group, sort and filter")
+                }
             }
         }
     }
@@ -411,7 +422,7 @@ struct ClaudeProjectsColumn: View {
             let open = isOpen(group)
             VStack(alignment: .leading, spacing: 0) {
                 if let project = group.project {
-                    ProjectHeader(project: project, expanded: open) {
+                    ProjectHeader(project: project, expanded: open, glass: glass) {
                         toggle(group)
                     } onNew: {
                         ws.newSession(folder: project.path, profileID: ws.accountFilter)
@@ -451,7 +462,7 @@ struct ClaudeProjectsColumn: View {
                             }
                         }
                     }
-                    .padding(.bottom, 4)
+                    .padding(.bottom, glass ? 0 : 4)
                 }
                 if !open {
                     ForEach(activeSessions(group)) { s in
@@ -476,19 +487,21 @@ struct ClaudeProjectsColumn: View {
     /// account when it is filtered to another one, then scrolls to its row.
     private struct OpenTabsMemory: View {
         let ws: ClaudeWorkspace
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
         var body: some View {
+            let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
             if ws.totalMemory > 0 {
                 Text(ProcessMemory.format(ws.totalMemory))
-                    .font(.syCaption2.monospacedDigit())
+                    .font(glass ? .sy(size: 12).monospacedDigit() : .syCaption2.monospacedDigit())
                     .foregroundStyle(Color.syDim)
                     .help("Memory used by running agent sessions")
             }
             if ws.awakeCount > 0 {
                 Button { ws.sleepAll() } label: { Image(systemName: "moon.zzz") }
                     .buttonStyle(.borderless)
-                    .font(.syCaption)
-                    .foregroundStyle(Color.syMuted)
+                    .font(glass ? .sy(size: 11) : .syCaption)
+                    .foregroundStyle(glass ? Color.syDim : Color.syMuted)
                     .help("Sleep all idle sessions and free memory")
                     .accessibilityLabel("Sleep all idle sessions")
             }
@@ -619,18 +632,21 @@ struct ClaudeProjectsColumn: View {
             depth: depth,
             last: last,
             showAccount: prefs.grouping != .account && ws.accountFilter == nil && ClaudeProfiles.shared.hasSeveral,
+            glass: glass,
             onToggle: {
                 withAnimation(Motion.smooth) {
                     if collapsedParents.contains(s.id) { collapsedParents.remove(s.id) } else { collapsedParents.insert(s.id) }
                 }
             }
         )
-        .padding(.leading, indent)
-        .padding(.horizontal, 8)
-        .background(AgentRowBackground(selected: ws.selectedTab.map { !$0.sessionId.isEmpty && $0.sessionId == s.id } ?? false, focused: listFocused && cursor == s.id))
-        .modifier(HoverHighlight(radius: 7))
+        // Glass: the mockup's fixed 24pt leading replaces the per-group indent.
+        .padding(.leading, glass ? 0 : indent)
+        .modifier(AgentRowChrome(
+            glass: glass, glassRadius: 9,
+            selected: ws.selectedTab.map { !$0.sessionId.isEmpty && $0.sessionId == s.id } ?? false,
+            focused: listFocused && cursor == s.id
+        ))
         .rowAppear(s.id, ws.sessionRows)
-        .contentShape(Rectangle())
         .id(s.id)
         .pyScrollID(s.id)
         .onTapGesture {
@@ -638,6 +654,16 @@ struct ClaudeProjectsColumn: View {
             listFocused = true
             ws.resume(s)
         }
+        // Double-click opens the session and wakes it straight away. Simultaneous, so a
+        // single click still opens instantly instead of waiting out the double-click delay.
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            let tab = ws.resume(s)
+            if let chat = tab.chat {
+                chat.wake()
+            } else if !tab.running {
+                ws.restart(tab)
+            }
+        })
         .contextMenu { sessionMenu(s, children: children) }
     }
 
@@ -907,10 +933,16 @@ struct AgentProjectPicker: View {
                     .onSubmit { if let first = projects.first { open(first.path) } }
             }
             .font(.syBody)
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.sySunken))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(searchFocused ? Color.syLineStrong : Color.syLine))
+            .glassSwitch { base in
+                base.padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .glassPillStyle()
+            } plain: { base in
+                base.padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.sySunken))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(searchFocused ? Color.syLineStrong : Color.syLine))
+            }
             PYScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     if !environments.isEmpty {
@@ -934,7 +966,7 @@ struct AgentProjectPicker: View {
                 .padding(4)
             }
             .frame(height: 300)
-            .card(radius: 10, fill: .sySunken)
+            .glassSwitch { $0.glassCardStyle(radius: 14) } plain: { $0.card(radius: 10, fill: .sySunken) }
             HStack {
                 Group {
                     Button { chooseFolder() } label: { Label("Choose folder…", systemImage: "folder") }
@@ -949,24 +981,22 @@ struct AgentProjectPicker: View {
                     guard let selection else { return }
                     if selection.hasPrefix("env:"), let env = AgentEnvironments.shared.environment(id: String(selection.dropFirst(4))) { start(env) } else { open(selection) }
                 }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.syAgentFill)
+                    .glassSheetPrimary(tint: .syCoralFill, plainTint: .syAgentFill)
                     .keyboardShortcut(.defaultAction)
                     .disabled(selection == nil)
             }
+            .glassSheetPills()
         }
         .padding(20)
         .frame(width: 560)
-        .surface(.panel)
+        .glassSheetBackground()
         .tint(Color.syAgentAccent)
         .onAppear { searchFocused = true }
         .sheet(item: $envDraft) { d in AgentEnvironmentSheet(editing: d.editing, draftName: d.name, draftFolders: d.folders) }
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.syCaption.weight(.semibold))
-            .foregroundStyle(Color.syMuted)
+        GlassSheetHeader(title: text)
             .padding(.horizontal, 8)
             .padding(.top, 6)
             .padding(.bottom, 2)
@@ -989,8 +1019,7 @@ struct AgentProjectPicker: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.syText.opacity(0.1) : Color.clear))
-        .modifier(HoverHighlight(radius: 8))
+        .modifier(GlassSheetRow(selected: selected))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { start(env) }
         .simultaneousGesture(TapGesture().onEnded { selection = key })
@@ -1031,8 +1060,7 @@ struct AgentProjectPicker: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.syText.opacity(0.1) : Color.clear))
-        .modifier(HoverHighlight(radius: 8))
+        .modifier(GlassSheetRow(selected: selected))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { open(p.path) }
         .simultaneousGesture(TapGesture().onEnded { selection = p.path })
@@ -1056,6 +1084,7 @@ struct AgentProjectPicker: View {
 struct ProjectHeader: View {
     let project: ClaudeProject
     let expanded: Bool
+    var glass = false
     let onToggle: () -> Void
     let onNew: () -> Void
     @State private var hover = false
@@ -1063,6 +1092,70 @@ struct ProjectHeader: View {
     private var alias: String? { AgentSessionPrefs.shared.projectName(project.path) }
 
     var body: some View {
+        if glass { glassBody } else { plainBody }
+    }
+
+    /// Mockup `.proj`: 30 tall, padding 0 10, gap 8; light dim chevron, 7×7 dot (repo colour
+    /// in Fleet, dim otherwise), 13pt semibold muted name (repo colour in Fleet), 12pt dim count.
+    private var glassBody: some View {
+        let fleet = Theme.isFleet
+        let tint = fleet ? RepoHue.color(for: project.name) : Color.syDim
+        return HStack(spacing: 8) {
+            Image(systemName: "chevron.right")
+                .font(.sy(size: 10, weight: .light))
+                .foregroundStyle(Color.syDim)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .frame(width: 7)
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(tint)
+                .frame(width: 7, height: 7)
+            Text(alias ?? project.name)
+                .font(.sy(size: 13, weight: .semibold))
+                .foregroundStyle(!project.exists ? Color.syDim : fleet ? tint : Color.syMuted)
+                .lineLimit(1)
+            if alias != nil {
+                Text(verbatim: "(\(project.name))")
+                    .font(.sy(size: 12))
+                    .foregroundStyle(Color.syDim)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+            }
+            Text(verbatim: "\(project.sessions.count)")
+                .font(.sy(size: 12).monospacedDigit())
+                .foregroundStyle(Color.syDim)
+            Spacer(minLength: 4)
+            newButton
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover ? Color.syText.opacity(0.06) : Color.clear))
+        .modifier(headerBehaviour)
+    }
+
+    private var newButton: some View {
+        Button(action: onNew) {
+            Image(systemName: "plus")
+                .font(.syCaption.weight(.semibold))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(Color.syMuted)
+        .opacity(hover ? 1 : 0)
+        .help("New session in \(project.name)")
+        .accessibilityLabel("New session in \(project.name)")
+        .disabled(!project.exists)
+    }
+
+    private var headerBehaviour: ProjectHeaderBehaviour {
+        ProjectHeaderBehaviour(
+            hover: $hover, onToggle: onToggle,
+            help: project.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"),
+            label: "\(alias ?? project.name), \(project.sessions.count) sessions, \(expanded ? "expanded" : "collapsed")"
+        )
+    }
+
+    private var plainBody: some View {
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
                 .font(.syCaption2.weight(.semibold))
@@ -1085,31 +1178,32 @@ struct ProjectHeader: View {
                 .font(.syCaption2.monospacedDigit())
                 .foregroundStyle(Color.syDim)
             Spacer(minLength: 4)
-            Button(action: onNew) {
-                Image(systemName: "plus")
-                    .font(.syCaption.weight(.semibold))
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(Color.syMuted)
-            .opacity(hover ? 1 : 0)
-            .help("New session in \(project.name)")
-            .accessibilityLabel("New session in \(project.name)")
-            .disabled(!project.exists)
+            newButton
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .frame(minHeight: 28)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover ? Color.syText.opacity(0.05) : Color.clear))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onToggle)
-        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
-        .help(project.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
-        .textCase(nil)
+        .modifier(headerBehaviour)
         .padding(.top, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(alias ?? project.name), \(project.sessions.count) sessions, \(expanded ? "expanded" : "collapsed")")
+    }
+}
+
+private struct ProjectHeaderBehaviour: ViewModifier {
+    @Binding var hover: Bool
+    let onToggle: () -> Void
+    let help: String
+    let label: String
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onToggle)
+            .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hover = h } }
+            .help(help)
+            .textCase(nil)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(label)
     }
 }
 
@@ -1168,15 +1262,44 @@ struct SessionRow: View {
     var depth = 0
     var last = false
     var showAccount = false
+    /// Mockup `.srow` metrics: 31 tall, text 24pt in (42 for nested rows), 11.5pt age and PR.
+    var glass = false
     var onToggle: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var expired = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if depth > 0 {
-                SessionTreeGuide(last: last).padding(.leading, 6)
+        if glass {
+            // The state dot lives in the 24pt leading gutter so titles line up with or without one.
+            HStack(spacing: 0) {
+                if depth > 0 {
+                    SessionTreeGuide(last: last).padding(.leading, 20)
+                }
+                dot
+                    .frame(width: depth > 0 ? 12 : 14)
+                    .padding(.leading, depth > 0 ? 0 : 6)
+                    .padding(.trailing, depth > 0 ? 0 : 4)
+                columns
             }
+            .padding(.trailing, 10)
+            .frame(height: 31)
+            .help(details)
+        } else {
+            HStack(spacing: 8) {
+                if depth > 0 {
+                    SessionTreeGuide(last: last).padding(.leading, 6)
+                }
+                dot
+                columns
+            }
+            .padding(.vertical, 5)
+            .padding(.leading, 2)
+            .frame(minHeight: 28)
+            .help(details)
+        }
+    }
+
+    private var dot: some View {
             SessionIndicatorDot(indicator: expired ? SessionIndicator(closed: session) : indicator)
                 .task(id: indicator == .working && !open) {
                     guard indicator == .working && !open else { return }
@@ -1184,8 +1307,12 @@ struct SessionRow: View {
                     if left > 0 { try? await Task.sleep(for: .seconds(left + 0.2)) }
                     expired = true
                 }
+    }
+
+    private var columns: some View {
+        HStack(spacing: 8) {
             Text(session.title)
-                .font(.syBody)
+                .font(glass ? .sy(size: 13) : .syBody)
                 .fontWeight(open ? .medium : .regular)
                 .foregroundStyle(depth > 0 ? Color.syMuted : Color.syText)
                 .lineLimit(1)
@@ -1194,9 +1321,9 @@ struct SessionRow: View {
                 Button(action: onToggle) {
                     HStack(spacing: 2) {
                         Image(systemName: "chevron.down")
-                            .font(.syCaption2.weight(.semibold))
+                            .font(glass ? .sy(size: 9, weight: .regular) : .syCaption2.weight(.semibold))
                             .rotationEffect(.degrees(collapsed ? -90 : 0))
-                        Text(verbatim: "\(childCount)").font(.syCaption2.monospacedDigit())
+                        Text(verbatim: "\(childCount)").font(glass ? .sy(size: 11).monospacedDigit() : .syCaption2.monospacedDigit())
                     }
                     .foregroundStyle(Color.syDim)
                     .padding(.horizontal, 3)
@@ -1210,7 +1337,7 @@ struct SessionRow: View {
             if let n = session.prNumber {
                 let state = PRStateCache.shared.state(for: session.prURL)
                 Text(verbatim: "#\(n)")
-                    .font(.syCaption2.monospaced())
+                    .font(glass ? .sy(size: 11.5, design: .monospaced) : .syCaption2.monospaced())
                     .foregroundStyle(state?.color ?? Color.syDim)
                     .animation(Motion.settle, value: state?.title)
                     .accessibilityLabel(state.map { "Pull request \(n), \($0.title)" } ?? "Pull request \(n)")
@@ -1226,14 +1353,10 @@ struct SessionRow: View {
                     .accessibilityLabel("Account \(profile.label)")
             }
             Text(Self.age(session.modified))
-                .font(.syCaption2.monospacedDigit())
+                .font(glass ? .sy(size: 11.5).monospacedDigit() : .syCaption2.monospacedDigit())
                 .foregroundStyle(Color.syDim)
                 .frame(minWidth: 22, alignment: .trailing)
         }
-        .padding(.vertical, 5)
-        .padding(.leading, 2)
-        .frame(minHeight: 28)
-        .help(details)
     }
 
     static func age(_ date: Date) -> String {
@@ -1263,8 +1386,49 @@ struct OpenTabRow: View {
     let tab: ClaudeTab
     let selected: Bool
     var pinned = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) { glassBody } else { plainBody }
+    }
+
+    /// Mockup `.open`: 33 tall, padding 0 10, gap 9; 6pt dot / 11pt spinner; 13pt semibold
+    /// title; 11.5pt repo (repo colour in Fleet, muted otherwise) or live activity (dim).
+    private var glassBody: some View {
+        HStack(spacing: 9) {
+            AgentTabGlyph(state: tab.state, unread: tab.unread)
+                // The glyph draws in a 14pt box; lay it out at its visible size.
+                .frame(width: tab.state == .working || tab.state == .waiting ? 11 : 6, height: 14)
+            Text(tab.title)
+                .font(.sy(size: 13, weight: .semibold))
+                .foregroundStyle(Color.syText)
+                .lineLimit(1)
+                .workingWave(tab.state == .working)
+            Spacer(minLength: 6)
+            if pinned {
+                Image(systemName: "pin.fill").font(.sy(size: 10)).foregroundStyle(Color.syDim)
+            }
+            if let live = liveTool {
+                DwellText(text: live)
+                    .font(.sy(size: 11.5))
+                    .foregroundStyle(Color.syDim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 130, alignment: .trailing)
+            } else {
+                Text(tab.projectName)
+                    .font(.sy(size: 11.5))
+                    .foregroundStyle(Theme.isFleet ? RepoHue.color(for: tab.projectName) : Color.syMuted)
+                    .lineLimit(1)
+                    .frame(maxWidth: 110, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 33)
+        .hoverTip(activityTip)
+    }
+
+    private var plainBody: some View {
         HStack(spacing: 8) {
             AgentTabGlyph(state: tab.state, unread: tab.unread)
             Text(tab.title)
@@ -1333,7 +1497,8 @@ struct SessionStateGlyph: View {
     var body: some View {
         Group {
             switch state {
-            case .working: PYLoader(size: 11, label: "Working")
+            case .working:
+                if Theme.usesGlass { GlassSpinner().accessibilityLabel("Working") } else { PYLoader(size: 11, label: "Working") }
             case .waiting: Circle().fill(Color.syAmber).frame(width: 7, height: 7)
             case .active: Circle().fill(Color.syMuted).frame(width: 5, height: 5)
             case .sleeping, .stopped: Circle().strokeBorder(Color.syDim, lineWidth: 1).frame(width: 6, height: 6)
@@ -1342,6 +1507,41 @@ struct SessionStateGlyph: View {
         .frame(width: 12, height: 12)
         .help(state.help)
         .accessibilityLabel(state.title)
+    }
+}
+
+/// Inset, selection and hover of a sessions-column row. Glass off: today's 8pt padding,
+/// flat selection and 7pt hover. Glass on (mockup `.open` / `.srow`): the row lays out its
+/// own padding, sits 4pt in from the list edge (10 from the column edge) and selects with
+/// the `--sel` pill and its top highlight.
+struct AgentRowChrome: ViewModifier {
+    let glass: Bool
+    let glassRadius: CGFloat
+    let selected: Bool
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        if glass {
+            content
+                .modifier(HoverHighlight(radius: glassRadius))
+                .background(AgentRowBackground(selected: selected, focused: focused, glassRadius: glassRadius))
+                .padding(.horizontal, 4)
+                .contentShape(Rectangle())
+        } else {
+            content
+                .padding(.horizontal, 8)
+                .background(AgentRowBackground(selected: selected, focused: focused))
+                .modifier(HoverHighlight(radius: 7))
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+extension View {
+    /// Tints a control only on glass chrome; glass off keeps the inherited accent.
+    @ViewBuilder
+    func agentGlassTint(_ glass: Bool, _ color: Color) -> some View {
+        if glass { self.tint(color) } else { self }
     }
 }
 
@@ -1359,21 +1559,68 @@ struct ClaudeRowHighlight: View {
 }
 
 struct ClaudeHairline: View {
+    /// Chrome hairlines (bars, inspector headers) vanish under Liquid Glass: the glass
+    /// panel's own edge separates the chrome, a drawn line would only add noise.
+    var chrome = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        Rectangle().fill(Color.syLine).frame(height: 1)
+        if chrome, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            EmptyView()
+        } else {
+            Rectangle().fill(Color.syLine).frame(height: 1)
+        }
     }
 }
 
 struct ClaudeBarBackground: ViewModifier {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if Theme.isBrand || scheme == .dark {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            // The bars sit inside one floating glass panel (see ClaudeWorkspaceView).
+            content
+        } else if Theme.isBrand || scheme == .dark {
             content
                 .background(Color.syBar)
                 .overlay(alignment: .bottom) { ClaudeHairline() }
         } else {
             content.background(.bar)
+        }
+    }
+}
+
+/// `.surface(_:)` that steps aside under Liquid Glass, so a glass panel supplied by the
+/// container (projects column, inspector) shows through instead of an opaque fill.
+struct ClaudeGlassAwareSurface: ViewModifier {
+    let surface: Surface
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.scrollContentBackground(.hidden)
+        } else {
+            content.surface(surface)
+        }
+    }
+}
+
+extension View {
+    func claudeSurface(_ s: Surface) -> some View { modifier(ClaudeGlassAwareSurface(surface: s)) }
+
+    /// The agents content layer (chat/terminal column, empty and sign-in states). Glass off:
+    /// today's flat `.panel` surface. Glass on: the shell gives this column no background, so
+    /// it draws an opaque rounded `syPanel` card that the floating glass chrome sits over.
+    @ViewBuilder
+    func claudeContentLayer(glass: Bool) -> some View {
+        if glass {
+            self.scrollContentBackground(.hidden)
+                .modifier(GlassChatContentLayer())
+                // No clip: the chat web view has a transparent page, so its square corners show
+                // nothing, and a rounded mask over a WKWebView costs a pass on every scroll frame.
+        } else {
+            self.surface(.panel)
         }
     }
 }
@@ -1389,8 +1636,12 @@ struct CompactLabelStyle: LabelStyle {
 
 struct ClaudeWorkspaceView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("agents.inspectorWidth") private var inspectorWidth: Double = 380
     @State private var inspectorExpanded = false
+    /// Height of the floating glass tab/control panel; only changes when its layout does
+    /// (never per scroll frame), and feeds the chat's top inset.
+    @State private var chromeHeight: CGFloat = 0
 
     private static let inspectorMin: Double = 280
     private static let inspectorDefault: Double = 380
@@ -1405,54 +1656,28 @@ struct ClaudeWorkspaceView: View {
     var body: some View {
         let ws = app.claude
         let account = ClaudeAccountStore.shared
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         Group {
             if case .loggedOut = account.status, !FixTour.shared.active {
-                ClaudeAuthView()
+                ClaudeAuthView().claudeContentLayer(glass: glass)
             } else if case .notInstalled = account.status, !FixTour.shared.active {
-                ClaudeAuthView()
+                ClaudeAuthView().claudeContentLayer(glass: glass)
             } else if let tab = ws.selectedTab {
                 GeometryReader { geo in
                     let maxWidth = max(Self.inspectorMin, min(Double(geo.size.width) * 0.6, Double(geo.size.width) - 421))
                     let width = min(max(inspectorWidth, Self.inspectorMin), maxWidth)
                     let expanded = inspectorExpanded && ws.showInspector
+                    // Docked inspector span: resize handle + panel. Under glass the handle is the
+                    // gutter between the chat's content layer and the floating inspector; the
+                    // shell already supplies the outer gutters.
+                    let span = glass ? width + Double(GlassChrome.gutter) : width + 1
                     ZStack(alignment: .trailing) {
-                        VStack(spacing: 0) {
-                            ClaudeTabBar()
-                            ClaudeControlBar(tab: tab)
-                            if !Theme.isBrand { Divider() }
-                            Group {
-                                if let chat = tab.chat {
-                                    ChatView(tab: tab, chat: chat)
-                                } else {
-                                    ZStack {
-                                        ClaudeTerminalHost(tab: tab)
-                                        if !tab.running {
-                                            VStack(spacing: 10) {
-                                                if tab.terminalSleeping {
-                                                    Label("Sleeping to save memory", systemImage: "moon.zzz").foregroundStyle(Color.syMuted)
-                                                } else {
-                                                    Text("Session ended" + (tab.exitCode.map { " (\($0))" } ?? "")).foregroundStyle(Color.syMuted)
-                                                }
-                                                HStack {
-                                                    Button("Resume session") { ws.restart(tab) }.buttonStyle(.borderedProminent).tint(.syAgentFill)
-                                                    Button("Close tab") { ws.close(tab) }
-                                                }
-                                            }
-                                            .padding(16)
-                                            .card(radius: 12)
-                                            .transition(.pop)
-                                        }
-                                    }
-                                    .animation(Motion.smooth, value: tab.running)
-                                }
-                            }
-                            .id(tab.id)
-                        }
-                        .frame(minWidth: ws.showInspector ? max(0, min(420, geo.size.width - width - 1)) : 0, maxWidth: .infinity)
-                        .surface(.panel)
-                        .padding(.trailing, ws.showInspector ? width + 1 : 0)
-                        .allowsHitTesting(!expanded)
-                        .accessibilityHidden(expanded)
+                        mainColumn(tab: tab, ws: ws, glass: glass)
+                            .frame(minWidth: ws.showInspector ? max(0, min(420, geo.size.width - span)) : 0, maxWidth: .infinity)
+                            .claudeContentLayer(glass: glass)
+                            .padding(.trailing, ws.showInspector ? span : 0)
+                            .allowsHitTesting(!expanded)
+                            .accessibilityHidden(expanded)
                         if ws.showInspector {
                             HStack(spacing: 0) {
                                 if !expanded {
@@ -1460,12 +1685,13 @@ struct ClaudeWorkspaceView: View {
                                         width: Binding(get: { width }, set: { inspectorWidth = $0 }),
                                         range: Self.inspectorMin...maxWidth,
                                         edge: .trailing,
-                                        reset: Self.inspectorDefault
+                                        reset: Self.inspectorDefault,
+                                        gap: glass ? GlassChrome.gutter : nil
                                     )
                                 }
-                                ClaudeInspector(tab: tab, expanded: expanded, onToggleExpand: toggleExpanded)
+                                ClaudeInspector(tab: tab, expanded: expanded, onToggleExpand: toggleExpanded, floating: true)
                             }
-                            .frame(width: expanded ? geo.size.width : width + 1)
+                            .frame(width: expanded ? geo.size.width : span)
                             .background {
                                 if expanded {
                                     Button("Collapse inspector") { toggleExpanded() }
@@ -1495,10 +1721,79 @@ struct ClaudeWorkspaceView: View {
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if ws.selectedTab != nil {
-                    Button { toggleInspector() } label: { Label("Inspector", systemImage: "sidebar.right") }
+                    GlassToolbarAction("Inspector", systemImage: "sidebar.right") { toggleInspector() }
                         .help(ws.showInspector ? "Hide changes panel" : "Show changes panel")
                 }
             }
+        }
+    }
+
+    /// Tab bar + control bar over the session. Glass off: today's opaque bars stacked above
+    /// the content. Glass on: both bars share one floating glass panel; a chat runs full
+    /// height underneath it (told how much it covers via `glassChromeInsets`), a terminal
+    /// still starts below it. The panel keeps its identity across chat and terminal tabs.
+    @ViewBuilder
+    private func mainColumn(tab: ClaudeTab, ws: ClaudeWorkspace, glass: Bool) -> some View {
+        let floats = glass && tab.chat != nil
+        // Mockup `.floattop`: inset 10 from the chat column's left, right and top.
+        let gutter: CGFloat = GlassChrome.topPanelInset
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                if !glass {
+                    ClaudeTabBar()
+                    ClaudeControlBar(tab: tab)
+                    if !Theme.isBrand { Divider() }
+                } else if !floats {
+                    Color.clear.frame(height: chromeHeight + 2 * gutter)
+                }
+                sessionContent(tab: tab, ws: ws)
+                    .id(tab.id)
+                    .environment(\.glassOverScroll, true)
+                    .environment(\.glassChromeInsets, EdgeInsets(top: floats ? chromeHeight + gutter : 0, leading: 0, bottom: 0, trailing: 0))
+            }
+            if glass {
+                PYGlassGroup {
+                    VStack(spacing: 0) {
+                        ClaudeTabBar()
+                        ClaudeControlBar(tab: tab)
+                    }
+                    // Floating top panel: radius GlassChrome.topPanelRadius, padding 6 8.
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .pyGlassPanel(radius: GlassChrome.topPanelRadius, fallback: .bar)
+                    .environment(\.glassOverScroll, floats)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chromeHeight = $0 }
+                .padding(gutter)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sessionContent(tab: ClaudeTab, ws: ClaudeWorkspace) -> some View {
+        if let chat = tab.chat {
+            ChatView(tab: tab, chat: chat)
+        } else {
+            ZStack {
+                ClaudeTerminalHost(tab: tab)
+                if !tab.running {
+                    VStack(spacing: 10) {
+                        if tab.terminalSleeping {
+                            Label("Sleeping to save memory", systemImage: "moon.zzz").foregroundStyle(Color.syMuted)
+                        } else {
+                            Text("Session ended" + (tab.exitCode.map { " (\($0))" } ?? "")).foregroundStyle(Color.syMuted)
+                        }
+                        HStack {
+                            Button("Resume session") { ws.restart(tab) }.buttonStyle(.borderedProminent).tint(.syAgentFill)
+                            Button("Close tab") { ws.close(tab) }
+                        }
+                    }
+                    .padding(16)
+                    .card(radius: 12)
+                    .transition(.pop)
+                }
+            }
+            .animation(Motion.smooth, value: tab.running)
         }
     }
 
@@ -1514,6 +1809,7 @@ struct ClaudeWorkspaceView: View {
 
 struct ClaudeEmptyState: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let ws = app.claude
@@ -1551,7 +1847,7 @@ struct ClaudeEmptyState: View {
             .padding(32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .surface(.panel)
+        .claudeContentLayer(glass: GlassChrome.isActive(reduceTransparency: reduceTransparency))
     }
 }
 
@@ -1592,9 +1888,11 @@ private struct AgentProjectCard: View {
 
 struct ClaudeTabBar: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let ws = app.claude
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(ws.barTabs) { tab in
@@ -1631,11 +1929,13 @@ struct ClaudeTabBar: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .frame(width: glass ? 28 : nil, height: glass ? 28 : nil)
                 .help("New session")
                 .accessibilityLabel("New session")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            // Glass: the floating panel supplies the padding (mockup `.tabbar` has none).
+            .padding(.horizontal, glass ? 0 : 10)
+            .padding(.vertical, glass ? 0 : 6)
         }
         .scrollBounceBehavior(.basedOnSize)
         .fixedSize(horizontal: false, vertical: true)
@@ -1645,13 +1945,18 @@ struct ClaudeTabBar: View {
 
 struct ClaudeControlBar: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let tab: ClaudeTab
 
     var body: some View {
         let ws = app.claude
-        HStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Text(tab.projectName).fontWeight(.semibold).foregroundStyle(Color.syText).lineLimit(1)
+        // Glass (mockup `.ctrl`): gap 10, 12.5pt, padding 6 4 2 8 inside the floating panel.
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
+        HStack(spacing: glass ? 10 : 6) {
+            HStack(spacing: glass ? 10 : 8) {
+                Text(tab.projectName)
+                    .font(glass ? .sy(size: 13.5, weight: .bold) : nil)
+                    .fontWeight(glass ? .bold : .semibold).foregroundStyle(Color.syText).lineLimit(1)
                     .layoutPriority(2)
                 AgentAccountChip(profile: tab.profile)
                 if let env = tab.environment {
@@ -1695,31 +2000,43 @@ struct ClaudeControlBar: View {
                     Button { ws.mode = m } label: { checkLabel(m.title, ws.mode == m) }
                 }
             }
-            } else if let chat = tab.chat, chat.totalCost > 0 || chat.sessionId != nil {
-                Text(chat.model.replacingOccurrences(of: "claude-", with: "")).font(.syCaption).foregroundStyle(Color.syMuted)
-                    .lineLimit(1)
-                    .fixedSize()
+            } else if let chat = tab.chat, glass || chat.totalCost > 0 || chat.sessionId != nil {
+                // The model is already shown in the composer; under glass the control row omits it.
+                if !glass {
+                    Text(chat.model.isEmpty ? ws.defaults.modelTitle : chat.model.replacingOccurrences(of: "claude-", with: "")).font(.syCaption).foregroundStyle(Color.syMuted)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 if chat.totalCost > 0, SessionCost.billedPerUse || SessionCost.budget > 0 {
                     Text(SessionCost.format(chat.totalCost))
                         .lineLimit(1)
                         .fixedSize()
-                        .font(.syCaption.monospacedDigit())
+                        .font(glass ? .sy(size: 12.5).monospacedDigit() : .syCaption.monospacedDigit())
                         .foregroundStyle(chat.budgetPaused ? Color.syAmber : Color.syMuted)
                         .help(SessionCost.budget > 0 ? "Session cost · limit \(SessionCost.format(SessionCost.budget))" : "Session cost")
                         .accessibilityLabel("Session cost \(SessionCost.format(chat.totalCost))")
                 }
             }
             OpenInMenu(folder: tab.folder)
-            Picker("", selection: Binding(get: { tab.kind }, set: { k in
+                // Glass: the app icon alone (no chevron); the other apps stay on long-press.
+                .menuIndicator(glass ? .hidden : .automatic)
+            let kind = Binding(get: { tab.kind }, set: { k in
                 if k == .terminal && tab.kind == .chat { ws.openInTerminal(tab) }
                 if k == .chat && tab.kind == .terminal { ws.openInChat(tab) }
-            })) {
-                Image(systemName: "bubble.left.and.text.bubble.right").accessibilityLabel("Chat").tag(ClaudeTabKind.chat)
-                Image(systemName: "terminal").accessibilityLabel("Terminal").tag(ClaudeTabKind.terminal)
+            })
+            Group {
+                if glass {
+                    AgentKindSegments(kind: kind)
+                } else {
+                    Picker("", selection: kind) {
+                        Image(systemName: "bubble.left.and.text.bubble.right").accessibilityLabel("Chat").tag(ClaudeTabKind.chat)
+                        Image(systemName: "terminal").accessibilityLabel("Terminal").tag(ClaudeTabKind.terminal)
+                    }
+                    .pickerStyle(.segmented).tint(Color.sySlateFill)
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
-            .pickerStyle(.segmented).tint(Color.sySlateFill)
-            .labelsHidden()
-            .fixedSize()
             .disabled(tab.sessionId.isEmpty)
             .help("Chat or terminal (same session)")
             .accessibilityLabel("Chat or terminal")
@@ -1759,17 +2076,23 @@ struct ClaudeControlBar: View {
                         .disabled(chat.items.isEmpty)
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                // Glass: a plain accent ⋯ in a 28pt hit circle, no outline.
+                Image(systemName: glass ? "ellipsis" : "ellipsis.circle")
+                    .font(glass ? .sy(size: 13, weight: .regular) : nil)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .frame(width: glass ? 28 : nil, height: glass ? 28 : nil)
+            .contentShape(Circle())
             .help("More actions")
             .accessibilityLabel("More actions")
         }
-        .font(.syCallout)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .font(glass ? .sy(size: 12.5) : .syCallout)
+        .padding(.top, 6)
+        .padding(.bottom, glass ? 2 : 6)
+        .padding(.leading, glass ? 8 : 12)
+        .padding(.trailing, glass ? 4 : 12)
         .frame(maxWidth: .infinity)
         .clipped()
         .modifier(ClaudeBarBackground())
@@ -1778,6 +2101,62 @@ struct ClaudeControlBar: View {
     @ViewBuilder
     private func checkLabel(_ title: String, _ on: Bool) -> some View {
         if on { Label(title, systemImage: "checkmark") } else { Text(title) }
+    }
+}
+
+/// Chat / terminal switch on glass chrome (mockup `.seg`): a capsule `--inset` track with 2pt
+/// padding holding two 32×24 capsule buttons; the selected one is `--sel` with the top
+/// highlight, the other a dim glyph only.
+/// Sessions-column header glyph buttons: plain under glass (exact glyph size, no bezel padding).
+private struct HeaderGlyphStyle: ViewModifier {
+    let glass: Bool
+
+    func body(content: Content) -> some View {
+        if glass { content.buttonStyle(.plain).contentShape(Rectangle()) } else { content.buttonStyle(.borderless) }
+    }
+}
+
+private struct HeaderMenuPlain: ViewModifier {
+    let glass: Bool
+
+    func body(content: Content) -> some View {
+        if glass { content.menuStyle(.button).buttonStyle(.plain) } else { content.menuStyle(.borderlessButton) }
+    }
+}
+
+struct AgentKindSegments: View {
+    @Binding var kind: ClaudeTabKind
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(.chat, label: "Chat") {
+                Image(systemName: "bubble.left.fill").font(.sy(size: 11.5))
+            }
+            segment(.terminal, label: "Terminal") {
+                Text(verbatim: "›_").font(.sy(size: 12, weight: .semibold, design: .monospaced))
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(AgentGlass.inset(dark: scheme == .dark)))
+        .opacity(enabled ? 1 : 0.5)
+        .fixedSize()
+    }
+
+    private func segment<Glyph: View>(_ value: ClaudeTabKind, label: String, @ViewBuilder glyph: () -> Glyph) -> some View {
+        let on = kind == value
+        return Button { kind = value } label: {
+            glyph()
+                // Mockup: the selected glyph takes the text colour (#ECECEC in dark System).
+                .foregroundStyle(on ? (scheme == .dark ? Color(white: 0xEC / 255.0) : Color.syText) : Color.syDim)
+                .frame(width: 32, height: 24)
+                .background { if on { AgentGlassSelection(shape: Capsule()) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PYPress())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -1822,6 +2201,8 @@ struct ClaudeInspector: View {
     let tab: ClaudeTab
     var expanded = false
     var onToggleExpand: (() -> Void)?
+    /// Docked beside the chat: under Liquid Glass it draws itself as a floating glass panel.
+    var floating = false
     @AppStorage("agents.inspectorTab") private var selection: InspectorTab = .changes
     @AppStorage("agents.inspectorHidden") private var hiddenRaw = ""
 
@@ -1872,8 +2253,66 @@ struct ClaudeInspector: View {
         }
     }
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Glass header (mockup `.ihead`): padding 10 10 6 12, gap 6, capsule tab pills,
+    /// dim ⋯ and expand glyphs on the right.
+    private var glassHeader: some View {
+        HStack(spacing: 6) {
+            InspectorGlassTabs(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }))
+                .contextMenu { panelChoices }
+            Spacer(minLength: 0)
+            Menu {
+                panelChoices
+            } label: {
+                Image(systemName: "ellipsis").font(.sy(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(Color.syDim)
+            .agentGlassTint(true, Color.syDim)
+            .help("Choose which panels to show")
+            .accessibilityLabel("Choose panels")
+            if let onToggleExpand {
+                Button(action: onToggleExpand) {
+                    Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.sy(size: 11))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.syDim)
+                .help(expanded ? "Collapse (Esc)" : "Expand over the chat")
+                .accessibilityLabel(expanded ? "Collapse inspector" : "Expand inspector")
+            }
+        }
+        .padding(.top, 10)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.bottom, 6)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            if floating, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                glassHeader
+            } else {
+                plainHeader
+            }
+            ClaudeHairline(chrome: true)
+            switch current {
+            case .changes: ChangesPanel(tab: tab)
+            case .tasks:
+                if let chat = tab.chat { ChatTasksPanel(chat: chat) } else { ChangesPanel(tab: tab) }
+            case .files: LocalFilesPanel(root: tab.folder)
+            case .pr: BranchPRPanel(tab: tab)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+        .modifier(InspectorBackground(floating: floating))
+    }
+
+    private var plainHeader: some View {
             HStack(spacing: 0) {
                 TabStrip(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }))
                     .contextMenu { panelChoices }
@@ -1901,19 +2340,73 @@ struct ClaudeInspector: View {
                 }
             }
             .padding(.top, 4)
-            ClaudeHairline()
-            switch current {
-            case .changes: ChangesPanel(tab: tab)
-            case .tasks:
-                if let chat = tab.chat { ChatTasksPanel(chat: chat) } else { ChangesPanel(tab: tab) }
-            case .files: LocalFilesPanel(root: tab.folder)
-            case .pr: BranchPRPanel(tab: tab)
+    }
+}
+
+/// Inspector tabs on glass (mockup `.itab`): capsule pills 28 tall, padding 0 11, gap 7,
+/// 13pt semibold; the active one is `--sel` with the top highlight, the rest dim. Drops the
+/// titles (icons only) when the panel is too narrow for them.
+private struct InspectorGlassTabs: View {
+    let items: [TabItem<InspectorTab>]
+    @Binding var selection: InspectorTab
+    @State private var hovered: InspectorTab?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            strip(titles: true)
+            strip(titles: false)
+        }
+        .animation(Motion.smooth, value: selection)
+    }
+
+    private func strip(titles: Bool) -> some View {
+        HStack(spacing: 6) {
+            ForEach(items) { item in
+                let selected = item.id == selection
+                Button { selection = item.id } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: item.icon).font(.sy(size: 11.5, weight: .medium))
+                        if titles { Text(item.title).lineLimit(1).fixedSize() }
+                        if let badge = item.badge {
+                            Text(badge)
+                                .font(.sy(size: 10.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(item.badgeColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.syText.opacity(0.08)))
+                                .fixedSize()
+                        }
+                    }
+                    .font(.sy(size: 13, weight: .semibold))
+                    .foregroundStyle(selected || hovered == item.id ? Color.syText : Color.syDim)
+                    .padding(.horizontal, titles ? 11 : 9)
+                    .frame(height: 28)
+                    .background { if selected { AgentGlassSelection(shape: Capsule()) } }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PYPress())
+                .onScrollSafeHover { h in hovered = h ? item.id : (hovered == item.id ? nil : hovered) }
+                .help(item.title)
+                .accessibilityLabel(item.badge.map { "\(item.title), \($0)" } ?? item.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .clipped()
-        .background(Theme.isBrand ? Color.syPanel : Color.syWindow)
-        .overlay(alignment: .leading) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(width: 1) } }
+        .fixedSize()
+    }
+}
+
+private struct InspectorBackground: ViewModifier {
+    let floating: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if floating, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            content.pyGlassPanel(radius: 20, fallback: .panel)
+        } else {
+            content
+                .background(Theme.isBrand ? Color.syPanel : Color.syWindow)
+                .overlay(alignment: .leading) { if Theme.isBrand { Rectangle().fill(Color.syLine).frame(width: 1) } }
+        }
     }
 }
 
@@ -1967,7 +2460,7 @@ struct ChangesPanel: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
             }
-            ClaudeHairline()
+            ClaudeHairline(chrome: true)
             if git.changes.isEmpty {
                 InspectorEmptyState(icon: "checkmark.seal", title: "Working tree clean", message: "Changes the agent makes will show up here automatically.")
             } else {
@@ -2001,7 +2494,7 @@ struct LocalFilesPanel: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                ClaudeHairline()
+                ClaudeHairline(chrome: true)
                 List(entries) { e in
                     EntryRow(entry: e)
                         .contentShape(Rectangle())
@@ -2011,7 +2504,7 @@ struct LocalFilesPanel: View {
                         .listRowBackground(ClaudeRowHighlight(selected: file == e.path))
                 }
                 .listStyle(.plain)
-                .surface(.panel)
+                .claudeSurface(.panel)
             }
             .frame(minHeight: 140, idealHeight: 220)
             Group {
@@ -2175,7 +2668,7 @@ struct BranchPRPanel: View {
             }
         }
         .listStyle(.inset)
-        .surface(.panel)
+        .claudeSurface(.panel)
         .liveRefresh(updated: lastUpdated, refreshing: branchLoading || listLoading, footer: false, button: false) { await load() }
     }
 
@@ -2186,7 +2679,7 @@ struct BranchPRPanel: View {
                 Text(item.title).font(.syBody).lineLimit(2).fontWeight(.medium).foregroundStyle(Color.syText)
             }
             HStack(spacing: 6) {
-                Text("#\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : Color.syMuted)
+                Text(verbatim: "#\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : Color.syMuted)
                 Text(item.author?.login ?? "").foregroundStyle(Color.syMuted)
                 CIIcon(state: item.ciState)
                 if let a = item.additions, let d = item.deletions { DiffStat(additions: a, deletions: d) }
@@ -2328,7 +2821,7 @@ struct ForgeBranchPanel: View {
                             Text(item.title).font(.syBody).lineLimit(2).fontWeight(.medium).foregroundStyle(Color.syText)
                         }
                         HStack(spacing: 6) {
-                            Text("#\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : Color.syMuted)
+                            Text(verbatim: "#\(item.number)").foregroundStyle(item.isPR ? item.visualState.color : Color.syMuted)
                             Text(item.author?.login ?? "").foregroundStyle(Color.syMuted)
                             Spacer()
                             Text(Fmt.rel(item.updatedAt)).foregroundStyle(Color.syDim)
@@ -2355,7 +2848,7 @@ struct ForgeBranchPanel: View {
             }
         }
         .listStyle(.inset)
-        .surface(.panel)
+        .claudeSurface(.panel)
         .task(id: "\(remote.host)/\(remote.path)|\(client == nil)") { await load() }
         .onLiveTick { await load() }
         .onChange(of: tab.busy) { _, busy in if !busy { Task { await load() } } }
@@ -2412,7 +2905,7 @@ struct InspectorPRDetail: View {
                     .controlSize(.small)
             }
             .padding(10)
-            ClaudeHairline()
+            ClaudeHairline(chrome: true)
             if let pr = model?.pr {
                 PYScrollView { content(pr).padding(12) }
                     .liveRefresh(updated: model?.lastUpdated, refreshing: model?.loading ?? false, footer: false, button: false) { await model?.load(full: true) }
@@ -2448,7 +2941,7 @@ struct InspectorPRDetail: View {
                 Text(pr.title).font(.syHeadline).textSelection(.enabled)
                 HStack(spacing: 6) {
                     StateBadge(state: pr.visualState)
-                    Text("#\(pr.number)").foregroundStyle(Color.syMuted)
+                    Text(verbatim: "#\(pr.number)").foregroundStyle(Color.syMuted)
                     DiffStat(additions: pr.additions, deletions: pr.deletions)
                 }
                 HStack(spacing: 4) {
@@ -2559,6 +3052,7 @@ struct AgentBranchMenu: View {
     let pr: (number: Int, url: String)?
     var style: Style = .full
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var hover = false
     @State private var open = false
     @State private var query = ""
@@ -2615,17 +3109,14 @@ struct AgentBranchMenu: View {
                     }
                     if let pr, style != .minimal {
                         Text("·").foregroundStyle(Color.syDim)
-                        Text("#\(pr.number)")
+                        Text(verbatim: "#\(pr.number)")
                     }
-                    Image(systemName: "chevron.down").font(.syCaption2.weight(.semibold)).foregroundStyle(Color.syDim)
+                    Image(systemName: "chevron.down").font(glass ? .sy(size: 8.5, weight: .regular) : .syCaption2.weight(.semibold)).foregroundStyle(Color.syDim)
                 }
-                .font(.syCallout)
-                .foregroundStyle(Color.syMuted)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.syText.opacity(hover || open ? 0.08 : 0.04)))
-                .contentShape(Rectangle())
+                .modifier(BranchLabelChrome(glass: glass, active: hover || open))
     }
+
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     // MARK: Popover
 
@@ -2682,7 +3173,7 @@ struct AgentBranchMenu: View {
                 .padding(.bottom, 2)
                 if others.count > 8 {
                     TextField("Filter branches", text: $query)
-                        .textFieldStyle(.roundedBorder)
+                        .glassSheetTextField(height: 26)
                         .controlSize(.small)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 4)
@@ -2734,6 +3225,7 @@ struct AgentBranchMenu: View {
         }
         .padding(6)
         .frame(width: 360)
+        .glassSheetRoot()
         .onDisappear { query = "" }
         .task {
             let dir = tab.folder
@@ -2774,6 +3266,36 @@ struct AgentBranchMenu: View {
     }
 }
 
+/// Glass off: today's 6pt rounded well. Glass on (mockup `.branch`): a capsule 24 tall,
+/// padding 0 9, gap 5, `--inset` fill, muted 12.5pt text.
+private struct BranchLabelChrome: ViewModifier {
+    let glass: Bool
+    let active: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if glass {
+            let dark = scheme == .dark
+            content
+                .font(.sy(size: 12.5))
+                .foregroundStyle(Color.syMuted)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Capsule().fill(AgentGlass.inset(dark: dark)))
+                .overlay { if active { Capsule().fill(AgentGlass.hover(dark: dark)) } }
+                .contentShape(Capsule())
+        } else {
+            content
+                .font(.syCallout)
+                .foregroundStyle(Color.syMuted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.syText.opacity(active ? 0.08 : 0.04)))
+                .contentShape(Rectangle())
+        }
+    }
+}
+
 private struct BranchPanelRow: View {
     var icon = "arrow.triangle.branch"
     let name: String
@@ -2782,8 +3304,11 @@ private struct BranchPanelRow: View {
     var disabled = false
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
@@ -2808,7 +3333,13 @@ private struct BranchPanelRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, current ? 6 : 2)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !current && !disabled ? Color.syText.opacity(0.07) : Color.clear))
+            .background {
+                if glass {
+                    if current { GlassSelection() } else if hover && !disabled { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark)) }
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !current && !disabled ? Color.syText.opacity(0.07) : Color.clear)
+                }
+            }
             .contentShape(Rectangle())
             .opacity(disabled ? 0.45 : 1)
         }
@@ -2858,12 +3389,100 @@ private struct ClaudeTabChip: View {
     let selected: Bool
     var pinned = false
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
     var body: some View {
         let ws = app.claude
+        Group {
+            if GlassChrome.isActive(reduceTransparency: reduceTransparency) { glassChip } else { plainChip }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { ws.selectedTabID = tab.id }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { AgentTabMenu.rename(tab, ws: ws) })
+        .contextMenu { AgentTabMenu(tab: tab, ws: ws) }
+        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(tab.title), \(tab.projectName), \(tab.state.title)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { ws.selectedTabID = tab.id }
+    }
+
+    private var needsYou: some View {
+        Text("Needs you")
+            .font(.sy(size: 10, weight: .semibold))
+            .foregroundStyle(Color.syCoralInk)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Color.syCoral.opacity(0.14)))
+    }
+
+    private func closeButton(glass: Bool) -> some View {
+        Button { app.claude.requestClose(tab) } label: {
+            Group {
+                if glass {
+                    // Mockup: a plain 11.5pt regular ✕ in the dim colour.
+                    Text(verbatim: "✕").font(.sy(size: 11.5, weight: .regular))
+                } else {
+                    Image(systemName: "xmark").font(.syCaption2.weight(.semibold))
+                }
+            }
+            .frame(width: glass ? 14 : 16, height: glass ? 14 : 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(glass ? Color.syDim : Color.syMuted)
+        .opacity(selected || hovering ? 1 : 0)
+        .help("Close \(tab.title)")
+        .accessibilityLabel("Close \(tab.title)")
+    }
+
+    /// Mockup `.tchip`: capsule 30 tall, padding 0 12, gap 8, 12.5pt; inactive is bare muted
+    /// text, active is `--sel` with the top highlight and a half-point line, semibold.
+    private var glassChip: some View {
         let waiting = tab.state == .waiting
-        HStack(spacing: 6) {
+        return HStack(spacing: 8) {
+            if pinned {
+                Image(systemName: "pin.fill").font(.sy(size: 10)).foregroundStyle(Color.syDim)
+            }
+            SessionStateGlyph(state: tab.state)
+                .frame(width: tab.state == .working || tab.state == .waiting ? 11 : 6, height: 12)
+            Text(tab.title)
+                .italic(tab.peek)
+                .lineLimit(1)
+                .frame(maxWidth: 190, alignment: .leading)
+                .foregroundStyle(selected ? Color.syText : Color.syMuted)
+            AgentAccountChip(profile: tab.profile, compact: true)
+            if waiting {
+                needsYou
+            } else {
+                Text(tab.projectName)
+                    .font(.sy(size: 11.5))
+                    .fontWeight(.regular)
+                    .foregroundStyle(Theme.isFleet ? RepoHue.color(for: tab.projectName) : Color.syMuted)
+                    .lineLimit(1)
+            }
+            closeButton(glass: true)
+        }
+        .font(.sy(size: 12.5, weight: selected ? .semibold : .regular))
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background {
+            if selected {
+                AgentGlassSelection(shape: Capsule(), outlined: true)
+            } else if hovering {
+                Capsule().fill(AgentGlass.hover(dark: scheme == .dark))
+            }
+        }
+        .overlay {
+            if waiting, !selected { Capsule().strokeBorder(Color.syCoral.opacity(0.4)) }
+        }
+    }
+
+    private var plainChip: some View {
+        let waiting = tab.state == .waiting
+        return HStack(spacing: 6) {
             if pinned {
                 Image(systemName: "pin.fill").font(.syCaption2).foregroundStyle(Color.syDim)
             }
@@ -2876,21 +3495,11 @@ private struct ClaudeTabChip: View {
                 .fontWeight(selected ? .medium : .regular)
             AgentAccountChip(profile: tab.profile, compact: true)
             if waiting {
-                Text("Needs you")
-                    .font(.sy(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.syCoralInk)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.syCoral.opacity(0.14)))
+                needsYou
             } else {
                 Text(tab.projectName).font(.syCaption).foregroundStyle(Color.syDim).lineLimit(1)
             }
-            Button { ws.requestClose(tab) } label: { Image(systemName: "xmark").font(.syCaption2.weight(.semibold)).frame(width: 16, height: 16).contentShape(Rectangle()) }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Color.syMuted)
-                .opacity(selected || hovering ? 1 : 0)
-                .help("Close \(tab.title)")
-                .accessibilityLabel("Close \(tab.title)")
+            closeButton(glass: false)
         }
         .font(.syCallout)
         .padding(.horizontal, 10)
@@ -2909,15 +3518,6 @@ private struct ClaudeTabChip: View {
                 Capsule().fill(Color.syAgentAccent).frame(height: 2).padding(.horizontal, 10).offset(y: 1)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { ws.selectedTabID = tab.id }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { AgentTabMenu.rename(tab, ws: ws) })
-        .contextMenu { AgentTabMenu(tab: tab, ws: ws) }
-        .onScrollSafeHover { h in withAnimation(.easeOut(duration: Motion.Dur.micro)) { hovering = h } }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(tab.title), \(tab.projectName), \(tab.state.title)")
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { ws.selectedTabID = tab.id }
     }
 }
 

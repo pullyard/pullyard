@@ -245,20 +245,19 @@ struct ReviewDraftsSheet: View {
                 switch phase {
                 case .idle, .failed:
                     Button("Draft comments") { start() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.syAgentAccent)
+                        .glassSheetPrimary(tint: .syCoralFill, plainTint: .syAgentAccent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(ClaudeLauncher.claudeBinary == nil)
                 case .ready:
                     Button("Add \(chosen.count) to review") { accept() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.syAgentAccent)
+                        .glassSheetPrimary(tint: .syCoralFill, plainTint: .syAgentAccent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(chosen.isEmpty)
                 default:
                     EmptyView()
                 }
             }
+            .glassSheetPills()
         }
         .frame(width: 720)
         .onDisappear { run.cancel() }
@@ -310,7 +309,12 @@ struct ReviewDraftsSheet: View {
             }
             .toggleStyle(.checkbox)
             TextField("Comment", text: d.body, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
+                .glassSwitch { base in
+                    base.textFieldStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .glassCardStyle(radius: 10)
+                } plain: { $0.textFieldStyle(.roundedBorder) }
                 .font(.syCallout)
                 .lineLimit(2...8)
                 .padding(.leading, 20)

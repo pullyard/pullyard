@@ -111,6 +111,7 @@ struct CommandPalette: View {
     @State private var hoverPoint: CGPoint?
     @Namespace private var highlightSpace
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var scrollProxy = PYScrollProxy()
 
     private var rowHeight: CGFloat { TextZoom.shared.size(34) }
@@ -270,9 +271,15 @@ struct CommandPalette: View {
         .frame(height: rowHeight)
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(Color.syAccent.opacity(0.12))
-                    .matchedGeometryEffect(id: "palette.selection", in: highlightSpace)
+                Group {
+                    if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+                        GlassSelection()
+                    } else {
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(Color.syAccent.opacity(0.12))
+                    }
+                }
+                .matchedGeometryEffect(id: "palette.selection", in: highlightSpace)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -646,9 +653,16 @@ struct CommandPalette: View {
 
 private struct PaletteSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        if GlassSupport.isAvailable, !reduceTransparency {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            // Glass theme: the shared sheet background (theme hue), never the system material.
+            content
+                .glassSheetBackground()
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GlassChrome.cardRing(dark: scheme == .dark), lineWidth: 0.5))
+        } else if GlassSupport.isAvailable, !reduceTransparency {
             content
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .pyGlass(in: RoundedRectangle(cornerRadius: 14), outline: false)

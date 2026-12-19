@@ -55,6 +55,10 @@ enum TokenFormat {
 
 struct UsageRingButton: View {
     let chat: ChatSession
+    /// Floating glass composer: mockup `.usage` (12pt, 10pt gaps, semibold text-colour values,
+    /// 20pt ring with a faint track and a muted arc).
+    var floating = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var open = false
 
     private var limits: [RateWindow] {
@@ -70,6 +74,45 @@ struct UsageRingButton: View {
             ClaudeUsageFetcher.refresh(configDir: chat.configDir)
             open.toggle()
         } label: {
+            if floating {
+                floatingLabel(pct, limits)
+            } else {
+                dockedLabel(pct, limits)
+            }
+        }
+        .buttonStyle(PYPress())
+        .help(helpText(pct, limits))
+        .popover(isPresented: $open, arrowEdge: .top) {
+            UsageOverlay(chat: chat)
+        }
+        .task(id: chat.configDir) {
+            while !Task.isCancelled {
+                ClaudeUsageFetcher.refresh(configDir: chat.configDir)
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+    }
+
+    private func floatingLabel(_ pct: Int, _ limits: [RateWindow]) -> some View {
+        HStack(spacing: 10) {
+            ForEach(limits) { w in
+                LimitTag(window: w, floating: true)
+            }
+            ZStack {
+                Circle().stroke(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.16), lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: CGFloat(min(max(pct, 1), 100)) / 100)
+                    .stroke(pct >= 65 ? ringStyle(pct) : AnyShapeStyle(Color.syMuted), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 15, height: 15)
+            .frame(width: 20, height: 20)
+        }
+        .font(.sy(size: 12))
+        .contentShape(Rectangle())
+    }
+
+    private func dockedLabel(_ pct: Int, _ limits: [RateWindow]) -> some View {
             HStack(spacing: 6) {
                 if !limits.isEmpty {
                     HStack(spacing: 5) {
@@ -90,18 +133,6 @@ struct UsageRingButton: View {
             }
             .padding(3)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(PYPress())
-        .help(helpText(pct, limits))
-        .popover(isPresented: $open, arrowEdge: .top) {
-            UsageOverlay(chat: chat)
-        }
-        .task(id: chat.configDir) {
-            while !Task.isCancelled {
-                ClaudeUsageFetcher.refresh(configDir: chat.configDir)
-                try? await Task.sleep(for: .seconds(300))
-            }
-        }
     }
 
     private func helpText(_ pct: Int, _ limits: [RateWindow]) -> String {
@@ -118,13 +149,21 @@ struct UsageRingButton: View {
 
 private struct LimitTag: View {
     let window: RateWindow
+    var floating = false
 
     var body: some View {
         let value = Int((window.utilization * 100).rounded())
-        HStack(spacing: 2) {
-            Text(window.key == "five_hour" ? "5h" : "wk").foregroundStyle(Color.syDim)
-            Text("\(value)%").foregroundStyle(window.utilization >= 0.9 ? Color.syRed : window.utilization >= 0.7 ? Color.syAmber : Color.syMuted)
+        let warn: Color? = window.utilization >= 0.9 ? .syRed : window.utilization >= 0.7 ? .syAmber : nil
+        HStack(spacing: floating ? 3.5 : 2) {
+            Text(window.key == "five_hour" ? "5h" : "wk").foregroundStyle(floating ? Color.syMuted : Color.syDim)
+            if floating {
+                Text("\(value)%").fontWeight(.semibold).monospacedDigit().foregroundStyle(warn ?? Color.syText)
+            } else {
+                Text("\(value)%").foregroundStyle(warn ?? Color.syMuted)
+            }
         }
+        .lineLimit(1)
+        .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(TokenFormat.windowTitle(window.key)) \(value)%")
     }
@@ -149,10 +188,10 @@ struct UsageOverlay: View {
         VStack(alignment: .leading, spacing: 10) {
             contextSection
                 .padding(12)
-                .card(radius: 10)
+                .glassCardOr(radius: 10)
             limitsSection
                 .padding(12)
-                .card(radius: 10)
+                .glassCardOr(radius: 10)
             HStack {
                 Button(detailed ? "Hide breakdown" : "See detailed breakdown") { withAnimation(Motion.quick) { detailed.toggle() } }
                     .controlSize(.small)
@@ -169,11 +208,13 @@ struct UsageOverlay: View {
                 }
                 .frame(maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
-                .card(radius: 10, fill: .sySunken)
+                .glassCardOr(radius: 10, fill: .sySunken)
             }
         }
+        .glassSheetPills()
         .padding(12)
         .frame(width: 380)
+        .glassSheetRoot()
     }
 
     @ViewBuilder

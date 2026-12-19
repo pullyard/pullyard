@@ -10,7 +10,9 @@ struct PYBackdrop: View, Equatable {
     }
 
     var body: some View {
-        base
+        // Under glass the shell's content layer is the backdrop; an opaque window fill here
+        // would paint the page black over it.
+        (Theme.usesGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? Color.clear : base)
             .ignoresSafeArea()
             .allowsHitTesting(false)
     }
@@ -166,9 +168,34 @@ struct PYListRowBackground: View {
     var accent: Color = .syAccent
     var rail: Color?
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            glass
+        } else {
+            flat
+        }
+    }
+
+    /// Glass: no base fill (the list sits on the backdrop), the app-wide selection and hover.
+    private var glass: some View {
         ZStack(alignment: .leading) {
+            if selected {
+                GlassSelection()
+            } else if hover {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark))
+            }
+            if let rail {
+                Capsule().fill(rail).frame(width: 3).padding(.vertical, 9).padding(.leading, 2)
+            }
+        }
+    }
+
+    private var flat: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return ZStack(alignment: .leading) {
             Color.syList
             if let rail, !selected {
                 shape

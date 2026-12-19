@@ -85,8 +85,7 @@ struct ClaudeFolderRow: View {
             if folder == nil, !detecting, let clone, cloner.phase != .running {
                 Button("Clone into \(CloneRoot.display(root))/\(repo.name)") { startClone(clone) }
                     .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.syAccentFill)
+                    .glassSheetPrimary(tint: Color.syAccentFill, plainTint: Color.syAccentFill)
                     .help(clone.isGitHub && GHCLI.binary != nil ? "Runs gh repo clone \(repo.full) on this Mac" : "Runs git clone \(clone.remote) on this Mac")
             }
             Button(folder == nil ? "Choose folder…" : "Change…") {
@@ -94,10 +93,11 @@ struct ClaudeFolderRow: View {
             }
             .controlSize(.small)
             .disabled(cloner.phase == .running)
+            .glassSheetPills()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .card(radius: 8)
+        .glassCardOr(radius: 8)
     }
 
     private func startClone(_ clone: CloneSource) {
@@ -139,10 +139,9 @@ struct ClaudeLaunchRow: View {
             .frame(width: 200)
             .disabled(target == .desktop || target == .copy || target == .app)
             Spacer()
-            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).glassSheetPills()
             Button(target == .copy ? "Copy" : "Launch", action: onLaunch)
-                .buttonStyle(.borderedProminent)
-                .tint(Color.syCoralFill)
+                .glassSheetPrimary(tint: Color.syCoralFill, plainTint: Color.syCoralFill)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canLaunch)
         }
@@ -231,9 +230,10 @@ struct ClaudeWorktreeRow: View {
                 .disabled(!enabled)
                 .popover(isPresented: $open, arrowEdge: .bottom) { picker }
             }
+            .glassSheetPills()
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .card(radius: 8)
+            .glassCardOr(radius: 8)
             if let folder, enabled {
                 Text(detail(choice, folder: folder))
                     .font(.syCaption)
@@ -263,6 +263,7 @@ struct ClaudeWorktreeRow: View {
         }
         .padding(6)
         .frame(width: 380)
+        .glassSheetRoot()
     }
 
     private func option(_ c: Choice) -> some View {
@@ -351,8 +352,11 @@ private struct WorktreeOptionRow: View {
     let selected: Bool
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let glass = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon)
@@ -371,7 +375,13 @@ private struct WorktreeOptionRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear))
+            .background {
+                if glass {
+                    if selected { GlassSelection() } else if hover { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark)) }
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover && !selected ? Color.syText.opacity(0.07) : Color.clear)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())

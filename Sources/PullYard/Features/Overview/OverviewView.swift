@@ -176,7 +176,7 @@ struct OverviewView: View {
                 needsYou
                 agentsCard
                 WeeklyRecapLine()
-                FirstRunChecklist()
+                FirstRunChecklist(fullWidth: true)
                 recentStrip
             }
             .padding(.horizontal, 32)
@@ -184,7 +184,8 @@ struct OverviewView: View {
             .frame(maxWidth: 1080, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background { Color.syPanel.ignoresSafeArea() }
+        // Glass: the shell's content layer shows through (same hue as the panels, never black).
+        .background { if !Theme.usesGlass { Color.syPanel.ignoresSafeArea() } }
         .columnTitle("Overview", subtitle: subtitle)
         .panelToolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -338,7 +339,7 @@ struct OverviewView: View {
                 if !waiting.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(waiting.prefix(5).enumerated()), id: \.element.id) { index, item in
-                            if index > 0 { Rectangle().fill(Color.syLine).frame(height: 1) }
+                            if index > 0 { OverviewDivider() }
                             OverviewRow(item: item) { app.open(item.route) }
                         }
                     }
@@ -350,11 +351,7 @@ struct OverviewView: View {
                 }
             }
             .padding(20)
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.syRaised)
-            }
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+            .overviewCard()
         }
     }
 
@@ -377,18 +374,14 @@ struct OverviewView: View {
                     VStack(spacing: 0) {
                         if !fixable.isEmpty {
                             FixableNowRow(items: fixable, prefix: app.provider.numberPrefix, openList: { open(.mine) }, openItem: { app.open($0) }, fix: { app.openFix($0) })
-                            if !active.isEmpty { Rectangle().fill(Color.syLine).frame(height: 1).padding(.leading, 12) }
+                            if !active.isEmpty { OverviewDivider().padding(.leading, 12) }
                         }
                         ForEach(Array(active.enumerated()), id: \.element) { index, kind in
-                            if index > 0 { Rectangle().fill(Color.syLine).frame(height: 1).padding(.leading, 12) }
+                            if index > 0 { OverviewDivider().padding(.leading, 12) }
                             NeedsYouRow(kind: kind, count: count(kind) ?? 0, peeks: peeks(kind), openList: { open(kind) }, openItem: { app.open($0) })
                         }
                     }
-                    .background {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.syRaised)
-                    }
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+                    .overviewCard()
                 }
                 if !quiet.isEmpty {
                     let line = quiet.map(\.zeroPhrase).joined(separator: " · ")
@@ -443,15 +436,22 @@ struct OverviewView: View {
             }
             Spacer()
             if running > 0 { PYLoader(size: 14, label: "Agents working") }
-            Button(running + attention > 0 ? "Open Agents" : "New session") {
-                if running + attention > 0 { app.section = .claude } else { app.newAgentSession() }
+            if Theme.usesGlass {
+                Button(running + attention > 0 ? "Open Agents" : "New session") {
+                    if running + attention > 0 { app.section = .claude } else { app.newAgentSession() }
+                }
+                .buttonStyle(GlassPrimaryButtonStyle(tint: .syAgentFill))
+            } else {
+                Button(running + attention > 0 ? "Open Agents" : "New session") {
+                    if running + attention > 0 { app.section = .claude } else { app.newAgentSession() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.syAgentFill)
+                .controlSize(.regular)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.syAgentFill)
-            .controlSize(.regular)
         }
         .padding(16)
-        .pyCardSurface(radius: 12)
+        .modifier(AgentsCardSurface())
     }
 
     private var agentsLine: String {
@@ -474,10 +474,7 @@ struct OverviewView: View {
                                     Text(ShortLink.make(ref))
                                         .font(.syCallout.monospaced())
                                         .foregroundStyle(Color.syText)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(Capsule().fill(Color.syRaised))
-                                        .overlay(Capsule().strokeBorder(Color.syLine))
+                                        .modifier(RecentChip())
                                 }
                                 .buttonStyle(PressScale())
                             }
@@ -537,7 +534,7 @@ private struct NeedsYouRow: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: TextZoom.shared.size(36))
-        .background { if hovering { Color.syHover } }
+        .background { if hovering { OverviewRowHover() } }
         .contentShape(Rectangle())
         .onScrollSafeHover { hovering = $0 }
         .accessibilityElement(children: .contain)
@@ -581,15 +578,12 @@ private struct FixableNowRow: View {
             .font(.syCallout)
             .lineLimit(1)
             Spacer(minLength: 8)
-            Button("Fix") { fix(first) }
-                .controlSize(.small)
-                .buttonStyle(.bordered)
-                .tint(Color.syCoral)
+            FixNowButton { fix(first) }
                 .help("Open \(prefix)\(first.item.number) and start an agent session for it")
         }
         .padding(.horizontal, 12)
         .frame(minHeight: TextZoom.shared.size(36))
-        .background { if hovering { Color.syHover } }
+        .background { if hovering { OverviewRowHover() } }
         .contentShape(Rectangle())
         .onScrollSafeHover { hovering = $0 }
         .accessibilityElement(children: .contain)
@@ -632,8 +626,7 @@ struct WeeklyRecapLine: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.syRaised))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+            .overviewCard()
             .help("Counted on this Mac from what PullYard saw: reviews you submitted, agent fixes that went green, and your pull requests that merged. Nothing leaves the Mac.")
             .accessibilityElement(children: .combine)
         }
@@ -764,5 +757,90 @@ private struct SinceAwayLink: View {
         }
         .buttonStyle(PYPress(radius: 4))
         .onScrollSafeHover { hovering = $0 }
+    }
+}
+
+// MARK: Glass
+
+/// A card on the Overview page. Glass: black@.20 (dark) / text@.04 (light), radius 14, 0.5pt
+/// white@.08 / black@.08 ring, sitting on the shell's content layer. Otherwise the old raised card.
+private struct OverviewCard: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .glassCardStyle(radius: 14)
+        } else {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.syRaised)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syLine))
+        }
+    }
+}
+
+extension View {
+    fileprivate func overviewCard() -> some View { modifier(OverviewCard()) }
+}
+
+/// The agents card: the glass card under glass, `pyCardSurface` otherwise (unchanged).
+private struct AgentsCardSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass { content.overviewCard() } else { content.pyCardSurface(radius: 12) }
+    }
+}
+
+/// Hairline between rows inside an Overview card: softer under glass.
+private struct OverviewDivider: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle()
+            .fill(Theme.usesGlass ? (scheme == .dark ? Color.white : Color.black).opacity(0.06) : Color.syLine)
+            .frame(height: Theme.usesGlass ? 0.5 : 1)
+    }
+}
+
+/// Hover fill of a row inside an Overview card.
+private struct OverviewRowHover: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if Theme.usesGlass { GlassChrome.hoverFill(dark: scheme == .dark) } else { Color.syHover }
+    }
+}
+
+/// The "Fixable now" row's Fix button: the shared primary button with a coral fill under glass,
+/// the old small bordered coral button otherwise.
+private struct FixNowButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        if Theme.usesGlass {
+            Button("Fix", action: action)
+                .buttonStyle(GlassPrimaryButtonStyle(tint: .syCoralFill))
+        } else {
+            Button("Fix", action: action)
+                .controlSize(.small)
+                .buttonStyle(.bordered)
+                .tint(Color.syCoral)
+        }
+    }
+}
+
+/// A "Recently opened" chip: the design's raised capsule pill under glass.
+private struct RecentChip: ViewModifier {
+    func body(content: Content) -> some View {
+        if Theme.usesGlass {
+            content.glassPill(height: 28, horizontal: 12)
+        } else {
+            content
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.syRaised))
+                .overlay(Capsule().strokeBorder(Color.syLine))
+        }
     }
 }

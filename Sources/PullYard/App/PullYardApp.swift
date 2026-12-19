@@ -274,7 +274,7 @@ struct ShortcutsView: View {
             .padding(20)
         }
         .frame(width: 520, height: 600)
-        .surface(.panel)
+        .glassSheetBackground()
     }
 }
 

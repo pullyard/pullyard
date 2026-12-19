@@ -5,8 +5,13 @@ import UniformTypeIdentifiers
 struct ChatView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// Height of the floating glass tab/control panel above this view (0 without glass).
+    @Environment(\.glassChromeInsets) private var chromeInsets
     let tab: ClaudeTab
     let chat: ChatSession
+    /// Height of the floating composer stack, including its bottom margin.
+    @State private var composerHeight: CGFloat = 0
     @State private var follow = ChatFollow()
     @State private var search = ChatSearchState()
     @State private var tableController = ChatTableController()
@@ -18,11 +23,30 @@ struct ChatView: View {
         return found.isEmpty ? nil : found[min(search.index, found.count - 1)]
     }
 
+    private var webTranscript: Bool { !ScrollProbe.experiment("tablechat") && !ScrollProbe.experiment("swiftuichat") }
+
+    /// Liquid Glass layout: the web transcript runs the full height and scrolls under the
+    /// floating top panel and the floating composer capsule.
+    private var floatingChrome: Bool { webTranscript && GlassChrome.isActive(reduceTransparency: reduceTransparency) }
+
+    private var insetTop: CGFloat { chromeInsets.top }
+    private var insetBottom: CGFloat { floatingChrome ? composerHeight : 0 }
+
     var body: some View {
         VStack(spacing: 0) {
-            if !ScrollProbe.experiment("tablechat") && !ScrollProbe.experiment("swiftuichat") {
+            if webTranscript {
                 // Transcript as an HTML page in WKWebView (see Web/WebChatCore.swift).
                 WebChatView(tab: tab, chat: chat, highlight: currentMatch, controller: tableController)
+                    // Mockup: nothing of the transcript shows in the 10 pt gutter above the
+                    // floating top panel or the 14 pt one below the composer. Covered by two
+                    // static opaque bands; a clip/mask over a WKWebView would force an extra
+                    // compositing pass on every scroll frame.
+                    .overlay(alignment: .top) {
+                        if floatingChrome { GutterBand(top: true).frame(height: GlassChrome.chatTopRadius) }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if floatingChrome { GutterBand(top: false).frame(height: GlassChrome.chatBottomRadius) }
+                    }
                     .background {
                         // The native WorkingIndicator / PermissionCard shortcuts, kept for the web
                         // transcript so they work while the composer has focus.
@@ -36,12 +60,19 @@ struct ChatView: View {
                     .overlay(alignment: .topTrailing) {
                         if search.open {
                             ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
+                                .padding(.top, insetTop)
                                 .transition(.opacity)
                         }
                     }
                     .overlay(alignment: .bottom) {
                         ChatTableJumpToLatest(controller: tableController, chat: chat)
+                            .padding(.bottom, insetBottom)
                     }
+                    // Pushed to the page through the controller, so a resize never re-runs
+                    // WebChatView's body (which re-serializes the transcript).
+                    .onAppear { tableController.setInsets(top: insetTop, bottom: insetBottom) }
+                    .onChange(of: insetTop) { tableController.setInsets(top: insetTop, bottom: insetBottom) }
+                    .onChange(of: insetBottom) { tableController.setInsets(top: insetTop, bottom: insetBottom) }
             } else if !ScrollProbe.experiment("swiftuichat") {
                 // AppKit table: scrolls on AppKit's concurrent scrolling thread (see ChatTableList).
                 let entries = chat.displayItems
@@ -152,23 +183,30 @@ struct ChatView: View {
                 }
             }
             }
-            if chat.sleeping && !chat.running {
-                HStack(spacing: 8) {
-                    Image(systemName: "moon.zzz").foregroundStyle(Color.syMuted)
-                    Text("Sleeping to save memory. Send a message and it picks up where it left off.")
-                        .font(.syCallout)
-                        .foregroundStyle(Color.syMuted)
-                    Spacer()
-                    Button("Wake up") { chat.wake() }.controlSize(.small)
+            if !floatingChrome {
+                if chat.sleeping && !chat.running {
+                    sleepingStrip
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.syText.opacity(0.03))
+                        .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color.syText.opacity(0.03))
-                .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+                ChatComposer(tab: tab, chat: chat)
             }
-            ChatComposer(tab: tab, chat: chat)
         }
-        .background(Theme.isBrand || colorScheme == .dark ? Color.syPanel : Color(nsColor: .textBackgroundColor).opacity(0.35))
+        .overlay(alignment: .bottom) {
+            if floatingChrome {
+                // One continuous glass capsule: the sleeping / permission / to-do strips are its
+                // top sections (see ChatComposer.layout). The measured height below covers the
+                // whole stack, so the transcript's bottom inset clears all of it.
+                ChatComposer(tab: tab, chat: chat, floating: true)
+                // Inset so the column's bottom corners stay concentric with the composer.
+                .padding(.horizontal, GlassChrome.composerInset)
+                .padding(.bottom, GlassChrome.composerInset)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { composerHeight = $0 }
+            }
+        }
+        .background(floatingChrome ? Color.clear : (Theme.isBrand || colorScheme == .dark ? Color.syPanel : Color(nsColor: .textBackgroundColor).opacity(0.35)))
         .overlay { ChatDropOverlay(active: chat.dropTargeted) }
         .task(id: tab.id) { tab.loadPendingHistory() }
         .background {
@@ -176,6 +214,8 @@ struct ChatView: View {
         }
         .onDrop(of: ChatDropDelegate.types, delegate: ChatDropDelegate(chat: chat))
     }
+
+    private var sleepingStrip: some View { ChatSleepingStrip(chat: chat) }
 
     static func turnStarts(_ entries: [ChatDisplayItem]) -> Set<String> {
         var out: Set<String> = []
@@ -220,6 +260,32 @@ struct ChatView: View {
     private func scrollDown(_ proxy: ScrollViewProxy) {
         guard follow.stick else { return }
         proxy.scrollTo("bottom", anchor: .bottom)
+    }
+}
+
+/// The view's rect minus fixed top and bottom bands.
+private struct GutterBand: View {
+    /// Top band rounds its top corners, bottom band its bottom ones, matching the content layer.
+    let top: Bool
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let t = GlassChrome.chatTopRadius, b = GlassChrome.chatBottomRadius
+        UnevenRoundedRectangle(
+            topLeadingRadius: top ? t : 0, bottomLeadingRadius: top ? 0 : b,
+            bottomTrailingRadius: top ? 0 : b, topTrailingRadius: top ? t : 0,
+            style: .continuous
+        )
+        .fill(GlassChrome.contentColor(dark: scheme == .dark))
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ChromeGutterClip: Shape {
+    var top: CGFloat
+    var bottom: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top - bottom)))
     }
 }
 
@@ -448,9 +514,48 @@ struct JumpToLatestButton: View {
     @State private var hover = false
     @State private var pressed = false
     @State private var start = Date()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     var body: some View {
         Button(action: action) {
+            if glass { glassLabel } else { plainLabel }
+        }
+        .buttonStyle(PressReporter(pressed: $pressed))
+        .onScrollSafeHover { h in withAnimation(Motion.curve(0.3)) { hover = h } }
+        .animation(Motion.curve(0.3), value: newCount)
+        .help(newCount > 0 ? "\(newCount) new — jump to the latest message" : "Jump to the latest message")
+    }
+
+    /// Glass: a 36 pt frosted circle with a plain down arrow, like the other floating chrome.
+    private var glassLabel: some View {
+        Image(systemName: "arrow.down")
+            .font(.sy(size: 13, weight: .medium))
+            .foregroundStyle(hover ? Color.syText : Color.syMuted)
+            .frame(width: 36, height: 36)
+            .contentShape(Circle())
+            .pyGlass(in: Circle())
+            .overlay(alignment: .topTrailing) { badge }
+            .scaleEffect(pressed ? 0.97 : 1)
+    }
+
+    @ViewBuilder
+    private var badge: some View {
+        if newCount > 0 {
+            Text(newCount > 99 ? "99+" : "\(newCount)")
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Color.syOnAccent)
+                .padding(.horizontal, 5)
+                .frame(minWidth: 18, minHeight: 18)
+                .background(Capsule().fill(Color.syAccentFill))
+                .offset(x: 6, y: -4)
+                .transition(.scale.combined(with: .opacity))
+                .id(newCount)
+        }
+    }
+
+    private var plainLabel: some View {
             ZStack {
                 Circle()
                     .fill(Color.syRaised)
@@ -482,11 +587,6 @@ struct JumpToLatestButton: View {
                 }
             }
             .scaleEffect(pressed ? 0.97 : 1)
-        }
-        .buttonStyle(PressReporter(pressed: $pressed))
-        .onScrollSafeHover { h in withAnimation(Motion.curve(0.3)) { hover = h } }
-        .animation(Motion.curve(0.3), value: newCount)
-        .help(newCount > 0 ? "\(newCount) new — jump to the latest message" : "Jump to the latest message")
     }
 }
 

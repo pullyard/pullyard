@@ -18,6 +18,9 @@ struct SidebarCustomizeSheet: View, Equatable {
     let groups: [Group]
     @State private var layout = SidebarLayout.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glassOn: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var sectionKeys: [String] { groups.filter(\.hideable).map(\.key) }
 
@@ -55,6 +58,7 @@ struct SidebarCustomizeSheet: View, Equatable {
                 }
             }
             .listStyle(.inset)
+            .modifier(SidebarCustomizeListGlass(on: glassOn))
             .frame(minHeight: 380)
             HStack {
                 Button("Show All") { withAnimation(Motion.smooth) { layout.showAll() } }
@@ -62,12 +66,21 @@ struct SidebarCustomizeSheet: View, Equatable {
                 Button("Reset Sidebar") { withAnimation(Motion.fade) { layout.resetAll() } }
                     .disabled(!layout.isCustomised)
                 Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                if glassOn {
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(GlassPrimaryButtonStyle())
+                } else {
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
             }
+            .modifier(SidebarCustomizePills(on: glassOn))
             .padding(16)
         }
         .frame(width: 420, height: 560)
+        // Under glass the sheet is the shared glass sheet background (theme hue), never black.
+        .glassSheetRoot()
     }
 
     private func rowView(_ row: Row, dimmed: Bool) -> some View {
@@ -119,5 +132,21 @@ struct SidebarCustomizeSheet: View, Equatable {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Under glass the list sits on the sheet's content colour: no opaque list background.
+private struct SidebarCustomizeListGlass: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.scrollContentBackground(.hidden) } else { content }
+    }
+}
+
+/// Under glass the secondary buttons are capsule pills (Done keeps its own primary style).
+private struct SidebarCustomizePills: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.buttonStyle(GlassPillButtonStyle()) } else { content }
     }
 }

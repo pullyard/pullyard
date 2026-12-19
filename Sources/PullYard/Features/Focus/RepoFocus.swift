@@ -67,6 +67,7 @@ final class RepoFocus {
 struct FocusSidebarRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.sidebarCompact) private var compact
+    @Environment(\.sidebarGlass) private var sidebarGlass
     @State private var showPicker = false
     @State private var hovering = false
     private var focus: RepoFocus { .shared }
@@ -84,6 +85,8 @@ struct FocusSidebarRow: View {
                                 Circle().fill(Color.syAccentFill).frame(width: 7, height: 7).offset(x: -6, y: 2)
                             }
                         }
+                } else if sidebarGlass {
+                    glassLabel(active)
                 } else {
                     HStack(spacing: 8) {
                         SidebarIcon(systemImage: "scope", color: active ? .syAccent : .syMuted)
@@ -112,7 +115,7 @@ struct FocusSidebarRow: View {
                 }
             }
             .background {
-                if hovering {
+                if hovering, !(sidebarGlass && !compact) {
                     RoundedRectangle(cornerRadius: Radius.m + 1, style: .continuous).fill(Color.syHover)
                 }
             }
@@ -120,7 +123,7 @@ struct FocusSidebarRow: View {
         }
         .buttonStyle(PYPress())
         .onScrollSafeHover { hovering = $0 }
-        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+        .listRowInsets(sidebarGlass && !compact ? EdgeInsets() : EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
         .popover(isPresented: $showPicker, arrowEdge: .trailing) {
             FocusPicker()
                 .environment(app)
@@ -128,6 +131,54 @@ struct FocusSidebarRow: View {
         .help("Focus on: \(focus.summary(app.cacheAccount))")
         .accessibilityLabel("Focus on")
         .accessibilityValue(focus.summary(app.cacheAccount))
+    }
+}
+
+extension FocusSidebarRow {
+    /// Glass sidebar (agents.html `.filter`): when a focus is set, an accent chip 30 tall,
+    /// radius 10, accent 10% fill with a 25% half-point ring, 10 pt in from the panel, with a
+    /// 16 pt round clear button. Without a focus it reads like a nav row.
+    @ViewBuilder
+    fileprivate func glassLabel(_ active: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        HStack(spacing: active ? 8 : 10) {
+            SidebarIcon(systemImage: "scope", color: active ? .syAccent : GlassSidebar.icon(section: .repos, item: .syTeal), side: 15)
+            Text(focus.summary(app.cacheAccount))
+                .font(.syBody)
+                .foregroundStyle(active ? Color.syAccent : Color.syText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if active {
+                Button { focus.clear(app.cacheAccount) } label: {
+                    Image(systemName: "xmark")
+                        .font(.syIcon(7, weight: .semibold))
+                        .foregroundStyle(Color.syMuted)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(Color.syText.opacity(0.06)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PYPress())
+                .help("Clear focus")
+                .accessibilityLabel("Clear focus")
+            } else {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.syIcon(9, weight: .regular))
+                    .foregroundStyle(Color.syDim)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: active ? 30 : GlassSidebar.rowHeight)
+        .background {
+            if active {
+                shape.fill(Color.syAccent.opacity(0.10))
+                    .overlay { shape.strokeBorder(Color.syAccent.opacity(0.25), lineWidth: 0.5) }
+            } else if hovering {
+                GlassSidebarPill(selected: false)
+            }
+        }
+        // The list cell sits 16 pt in; the chip is 10 pt from the panel, a nav row 8.
+        .padding(.horizontal, active ? -6 : -GlassSidebar.cellOutset)
     }
 }
 
@@ -278,9 +329,15 @@ struct FocusPicker: View {
                 }
             }
             .font(.syCallout)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.syLine.opacity(0.7)))
+            .glassSwitch { base in
+                base.padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .glassPillStyle()
+            } plain: { base in
+                base.padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.syLine.opacity(0.7)))
+            }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
             if app.forge == nil {
@@ -340,6 +397,7 @@ struct FocusPicker: View {
             .padding(.vertical, 9)
         }
         .frame(width: 380)
+        .glassSheetRoot()
         .task(id: app.cacheAccount) {
             involved = involvedRepos()
             if let cached = OrgCache.repos[app.cacheAccount ?? "_"] { accessible = cached }
@@ -353,9 +411,7 @@ struct FocusPicker: View {
     @ViewBuilder
     private func section(_ title: String, _ repos: [String]) -> some View {
         if !repos.isEmpty {
-            Text(title)
-                .font(.sy(size: 10, weight: .semibold))
-                .foregroundStyle(Color.syDim)
+            GlassSheetHeader(title: title, plainFont: .sy(size: 10, weight: .semibold), plainColor: .syDim)
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
                 .padding(.bottom, 3)
@@ -393,6 +449,7 @@ private struct FocusRepoRow: View {
     var adding = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
 
     private var owner: String { repo.split(separator: "/").first.map(String.init) ?? "" }
     private var name: String { repo.split(separator: "/").dropFirst().joined(separator: "/") }
@@ -416,7 +473,17 @@ private struct FocusRepoRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: Radius.m - 1).fill(hovering ? Color.syHover : checked ? Color.syAccent.opacity(0.08) : Color.clear))
+            .background {
+                if Theme.usesGlass {
+                    if checked {
+                        GlassSelection()
+                    } else if hovering {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark))
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: Radius.m - 1).fill(hovering ? Color.syHover : checked ? Color.syAccent.opacity(0.08) : Color.clear)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(PYPress())
@@ -432,21 +499,59 @@ struct FocusBanner: View {
 
     var body: some View {
         if focus.isActive(app.cacheAccount) {
-            HStack(spacing: 6) {
-                Image(systemName: "scope").foregroundStyle(Color.syAccent)
-                Text("Focused on \(focus.summary(app.cacheAccount))")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(focus.repos(app.cacheAccount).joined(separator: "\n"))
-                Spacer(minLength: 4)
-                Button("Show all") { focus.clear(app.cacheAccount) }
-                    .buttonStyle(.link)
-            }
-            .font(.syCaption)
-            .foregroundStyle(Color.syMuted)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.syAccent.opacity(0.08))
+            if Theme.usesGlass { glassBanner } else { plainBanner }
         }
+    }
+
+    /// Glass: a rounded accent-tinted banner (accent@.12, 0.5pt accent@.25 ring, radius 10)
+    /// inside the bare list column instead of a full-bleed strip.
+    private var glassBanner: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "scope")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.syAccent)
+            Text("Focused on \(focus.summary(app.cacheAccount))")
+                .font(.sy(size: 12, weight: .medium))
+                .foregroundStyle(Color.syAccent)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(focus.repos(app.cacheAccount).joined(separator: "\n"))
+            Spacer(minLength: 4)
+            Button { focus.clear(app.cacheAccount) } label: {
+                Text("Show all")
+                    .font(.sy(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.syMuted)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(Capsule().fill(Color.syText.opacity(0.06)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PYPress())
+            .accessibilityLabel("Show all repositories")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .frame(height: 30)
+        .background(GlassBannerBackground(color: .syAccent))
+        .padding(.horizontal, 2)
+        .padding(.bottom, 6)
+    }
+
+    private var plainBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "scope").foregroundStyle(Color.syAccent)
+            Text("Focused on \(focus.summary(app.cacheAccount))")
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(focus.repos(app.cacheAccount).joined(separator: "\n"))
+            Spacer(minLength: 4)
+            Button("Show all") { focus.clear(app.cacheAccount) }
+                .buttonStyle(.link)
+        }
+        .font(.syCaption)
+        .foregroundStyle(Color.syMuted)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.syAccent.opacity(0.08))
     }
 }
