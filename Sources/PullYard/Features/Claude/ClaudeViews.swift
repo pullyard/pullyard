@@ -182,6 +182,11 @@ struct ClaudeProjectsColumn: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
                 .padding(.bottom, 2)
+            VStack(alignment: .leading, spacing: 0) {
+                openSection
+                projectsHeader
+            }
+            .padding(.horizontal, 6)
             PYScrollView(proxy: scrollProxy) {
                 VStack(alignment: .leading, spacing: 0) {
                     listContent
@@ -310,10 +315,11 @@ struct ClaudeProjectsColumn: View {
         return all.filter { $0.headerless || open.contains($0.id) }.flatMap { $0.sessions.prefix(30).map(\.id) }
     }
 
+    /// Open tabs stay pinned under the header; only history below them scrolls.
     @ViewBuilder
-    private var historyContent: some View {
+    private var openSection: some View {
         let listedTabs = ws.listedTabs
-        if !listedTabs.isEmpty {
+        if ready, ClaudeAccountStore.shared.isLoggedIn || ClaudeProfiles.shared.hasSeveral, !listedTabs.isEmpty {
             AgentSectionHeader(title: "Open", collapsed: $openCollapsed, count: listedTabs.count) {
                 OpenTabsMemory(ws: ws)
             }
@@ -338,21 +344,14 @@ struct ClaudeProjectsColumn: View {
                     .transition(.opacity)
             }
         }
-        let pinnedSessions = pinnedSessions
-        if !pinnedSessions.isEmpty {
-            AgentSectionHeader(title: "Pinned")
-            ForEach(pinnedSessions) { s in
-                sessionRow(s)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        if ws.accountFilter != nil, ClaudeProfiles.shared.hasSeveral, query.isEmpty, accountScoped.isEmpty, !ws.loadingProjects {
-            AgentAccountEmpty(profile: pickerProfile) { pickerFor = pickerProfile }
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-        }
+    }
+
+    /// Projects / Recent header line, pinned above the scrolling project list.
+    @ViewBuilder
+    private var projectsHeader: some View {
         let groups = groups
-        if !groups.isEmpty, !(groups.count == 1 && groups[0].headerless && groups[0].sessions.isEmpty) {
+        if ready, ClaudeAccountStore.shared.isLoggedIn || ClaudeProfiles.shared.hasSeveral,
+           !groups.isEmpty, !(groups.count == 1 && groups[0].headerless && groups[0].sessions.isEmpty) {
             AgentSectionHeader(title: prefs.grouping == .none ? "Recent" : prefs.grouping == .account ? "Accounts" : "Projects") {
                 ForEach(headerActions) { action in
                     Button { run(action) } label: {
@@ -390,6 +389,24 @@ struct ClaudeProjectsColumn: View {
                 .accessibilityLabel("Group, sort and filter")
             }
         }
+    }
+
+    @ViewBuilder
+    private var historyContent: some View {
+        let pinnedSessions = pinnedSessions
+        if !pinnedSessions.isEmpty {
+            AgentSectionHeader(title: "Pinned")
+            ForEach(pinnedSessions) { s in
+                sessionRow(s)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        if ws.accountFilter != nil, ClaudeProfiles.shared.hasSeveral, query.isEmpty, accountScoped.isEmpty, !ws.loadingProjects {
+            AgentAccountEmpty(profile: pickerProfile) { pickerFor = pickerProfile }
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
+        }
+        let groups = groups
         ForEach(groups) { group in
             let open = isOpen(group)
             VStack(alignment: .leading, spacing: 0) {
