@@ -35,153 +35,11 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             if webTranscript {
-                // Transcript as an HTML page in WKWebView (see Web/WebChatCore.swift).
-                WebChatView(tab: tab, chat: chat, highlight: currentMatch, controller: tableController)
-                    // Mockup: nothing of the transcript shows in the 10 pt gutter above the
-                    // floating top panel or the 14 pt one below the composer. Covered by two
-                    // static opaque bands; a clip/mask over a WKWebView would force an extra
-                    // compositing pass on every scroll frame.
-                    .overlay(alignment: .top) {
-                        if floatingChrome { GutterBand(top: true).frame(height: GlassChrome.chatTopRadius) }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if floatingChrome { GutterBand(top: false).frame(height: GlassChrome.chatBottomRadius) }
-                    }
-                    .background {
-                        // The native WorkingIndicator / PermissionCard shortcuts, kept for the web
-                        // transcript so they work while the composer has focus.
-                        if chat.busy {
-                            Button("") { chat.interrupt() }.keyboardShortcut(.escape, modifiers: []).hidden()
-                        }
-                        if let p = chat.pendingPermissions.first(where: { !$0.resolved }), p.toolName != "AskUserQuestion", p.toolName != "ExitPlanMode" {
-                            Button("") { chat.respond(p, allow: true) }.keyboardShortcut(.return, modifiers: [.command]).hidden()
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if search.open {
-                            ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
-                                .padding(.top, insetTop)
-                                .transition(.opacity)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        ChatTableJumpToLatest(controller: tableController, chat: chat)
-                            .padding(.bottom, insetBottom)
-                    }
-                    // Pushed to the page through the controller, so a resize never re-runs
-                    // WebChatView's body (which re-serializes the transcript).
-                    .onAppear { tableController.setInsets(top: insetTop, bottom: insetBottom) }
-                    .onChange(of: insetTop) { tableController.setInsets(top: insetTop, bottom: insetBottom) }
-                    .onChange(of: insetBottom) { tableController.setInsets(top: insetTop, bottom: insetBottom) }
+                webTranscriptView
             } else if !ScrollProbe.experiment("swiftuichat") {
-                // AppKit table: scrolls on AppKit's concurrent scrolling thread (see ChatTableList).
-                let entries = chat.displayItems
-                ChatTableList(tab: tab, chat: chat, entries: entries, starts: Self.turnStarts(entries), highlight: currentMatch, controller: tableController)
-                    .overlay(alignment: .topTrailing) {
-                        if search.open {
-                            ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
-                                .transition(.opacity)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        ChatTableJumpToLatest(controller: tableController, chat: chat)
-                    }
+                tableTranscriptView
             } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if chat.items.isEmpty {
-                            ChatWelcome(chat: chat, folder: tab.folder)
-                        }
-                        let entries = chat.displayItems
-                        let starts = Self.turnStarts(entries)
-                        ForEach(entries) { entry in
-                            let start = starts.contains(entry.id)
-                            Group {
-                                switch entry {
-                                case .item(let item):
-                                    ChatItemView(item: item, chat: chat, folder: tab.folder)
-                                case .tools(let id, let steps):
-                                    ToolGroupView(id: id, steps: steps, chat: chat, folder: tab.folder)
-                                }
-                            }
-                            .padding(.top, start ? 28 : 0)
-                            .overlay(alignment: .topLeading) {
-                                if start { AgentTurnMark() }
-                            }
-                            .background {
-                                if currentMatch == entry.id {
-                                    RoundedRectangle(cornerRadius: 10).fill(Color.syAccent.opacity(0.12)).padding(-8)
-                                }
-                            }
-                            .id(entry.id)
-                            .transition(.rise)
-                        }
-                        if let url = chat.createdPR {
-                            CreatedPRCard(url: url)
-                                .id("created-pr")
-                                .transition(.pop)
-                        }
-                        if chat.busy {
-                            WorkingIndicator(chat: chat)
-                                .transition(.opacity)
-                        }
-                        if chat.budgetPaused {
-                            BudgetPausedBanner(chat: chat)
-                                .transition(.pop)
-                        }
-                        if let e = chat.lastError {
-                            ErrorBanner(text: e, retry: { app.claude.restart(tab) }, reconnect: { app.claude.reconnect(tab) })
-                                .transition(.pop)
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .modifier(UnpinnedAnimation(follow: follow, value: chat.busy))
-                    .animation(Motion.smooth, value: chat.lastError)
-                    .frame(maxWidth: 920)
-                    .frame(maxWidth: .infinity)
-                    .background(ChatScrollObserver(follow: follow))
-                }
-                .modifier(VisibleTopTracker(follow: follow))
-                .background {
-                    GeometryReader { g in
-                        Color.clear.preference(key: ChatViewportKey.self, value: g.size.height)
-                    }
-                }
-                .modifier(InitialBottomAnchor())
-                .onPreferenceChange(ChatViewportKey.self) { follow.viewportHeight = $0 }
-                .onChange(of: chat.items.count) {
-                    if case .user? = chat.items.last {
-                        jumpToBottom(proxy)
-                    } else {
-                        scrollDown(proxy)
-                    }
-                }
-                .onChange(of: chat.busy) { scrollDown(proxy) }
-                .onChange(of: chat.expandedTools) { follow.holdUntil = Date().addingTimeInterval(0.6) }
-                .onChange(of: chat.lastError) { scrollDown(proxy) }
-                .onChange(of: chat.pendingCount) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { scrollDown(proxy) }
-                }
-                .onChange(of: follow.resizeTick) { keepPosition(proxy) }
-                .onAppear { jumpToBottom(proxy) }
-                .onChange(of: tab.id) { jumpToBottom(proxy) }
-                .overlay(alignment: .topTrailing) {
-                    if search.open {
-                        ChatSearchBar(state: $search, matches: searchMatches) { id in
-                            follow.stick = false
-                            withAnimation(Motion.quick) { proxy.scrollTo(id, anchor: .center) }
-                        }
-                        .transition(.opacity)
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    JumpToLatestOverlay(follow: follow, chat: chat, proxy: proxy)
-                }
-            }
+                swiftUITranscriptView
             }
             if !floatingChrome {
                 if chat.sleeping && !chat.running {
@@ -194,19 +52,8 @@ struct ChatView: View {
                 ChatComposer(tab: tab, chat: chat)
             }
         }
-        .overlay(alignment: .bottom) {
-            if floatingChrome {
-                // One continuous glass capsule: the sleeping / permission / to-do strips are its
-                // top sections (see ChatComposer.layout). The measured height below covers the
-                // whole stack, so the transcript's bottom inset clears all of it.
-                ChatComposer(tab: tab, chat: chat, floating: true)
-                // Inset so the column's bottom corners stay concentric with the composer.
-                .padding(.horizontal, GlassChrome.composerInset)
-                .padding(.bottom, GlassChrome.composerInset)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { composerHeight = $0 }
-            }
-        }
-        .background(floatingChrome ? Color.clear : (Theme.isBrand || colorScheme == .dark ? Color.syPanel : Color(nsColor: .textBackgroundColor).opacity(0.35)))
+        .overlay(alignment: .bottom) { floatingComposer }
+        .background(chatBackground)
         .overlay { ChatDropOverlay(active: chat.dropTargeted) }
         .task(id: tab.id) { tab.loadPendingHistory() }
         .background {
@@ -214,6 +61,188 @@ struct ChatView: View {
         }
         .onDrop(of: ChatDropDelegate.types, delegate: ChatDropDelegate(chat: chat))
     }
+
+    // Split out of `body` so the type checker handles each piece separately (CI timed out on
+    // the single expression).
+
+    private var chatBackground: Color {
+        floatingChrome ? Color.clear : (Theme.isBrand || colorScheme == .dark ? Color.syPanel : Color(nsColor: .textBackgroundColor).opacity(0.35))
+    }
+
+    @ViewBuilder
+    private var floatingComposer: some View {
+        if floatingChrome {
+            // One continuous glass capsule: the sleeping / permission / to-do strips are its
+            // top sections (see ChatComposer.layout). The measured height below covers the
+            // whole stack, so the transcript's bottom inset clears all of it.
+        // One continuous glass capsule: the sleeping / permission / to-do strips are its
+        // top sections (see ChatComposer.layout). The measured height below covers the
+        // whole stack, so the transcript's bottom inset clears all of it.
+        ChatComposer(tab: tab, chat: chat, floating: true)
+        // Inset so the column's bottom corners stay concentric with the composer.
+        .padding(.horizontal, GlassChrome.composerInset)
+        .padding(.bottom, GlassChrome.composerInset)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { composerHeight = $0 }
+        }
+    }
+
+    @ViewBuilder
+    private var webTranscriptView: some View {
+        // Transcript as an HTML page in WKWebView (see Web/WebChatCore.swift).
+        WebChatView(tab: tab, chat: chat, highlight: currentMatch, controller: tableController)
+            // Mockup: nothing of the transcript shows in the 10 pt gutter above the
+            // floating top panel or the 14 pt one below the composer. Covered by two
+            // static opaque bands; a clip/mask over a WKWebView would force an extra
+            // compositing pass on every scroll frame.
+            .overlay(alignment: .top) {
+                if floatingChrome { GutterBand(top: true).frame(height: GlassChrome.chatTopRadius) }
+            }
+            .overlay(alignment: .bottom) {
+                if floatingChrome { GutterBand(top: false).frame(height: GlassChrome.chatBottomRadius) }
+            }
+            .background {
+                // The native WorkingIndicator / PermissionCard shortcuts, kept for the web
+                // transcript so they work while the composer has focus.
+                if chat.busy {
+                    Button("") { chat.interrupt() }.keyboardShortcut(.escape, modifiers: []).hidden()
+                }
+                if let p = chat.pendingPermissions.first(where: { !$0.resolved }), p.toolName != "AskUserQuestion", p.toolName != "ExitPlanMode" {
+                    Button("") { chat.respond(p, allow: true) }.keyboardShortcut(.return, modifiers: [.command]).hidden()
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if search.open {
+                    ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
+                        .padding(.top, insetTop)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                ChatTableJumpToLatest(controller: tableController, chat: chat)
+                    .padding(.bottom, insetBottom)
+            }
+            // Pushed to the page through the controller, so a resize never re-runs
+            // WebChatView's body (which re-serializes the transcript).
+            .onAppear { tableController.setInsets(top: insetTop, bottom: insetBottom) }
+            .onChange(of: insetTop) { tableController.setInsets(top: insetTop, bottom: insetBottom) }
+            .onChange(of: insetBottom) { tableController.setInsets(top: insetTop, bottom: insetBottom) }
+    }
+
+    @ViewBuilder
+    private var tableTranscriptView: some View {
+        // AppKit table: scrolls on AppKit's concurrent scrolling thread (see ChatTableList).
+        let entries = chat.displayItems
+        ChatTableList(tab: tab, chat: chat, entries: entries, starts: Self.turnStarts(entries), highlight: currentMatch, controller: tableController)
+            .overlay(alignment: .topTrailing) {
+                if search.open {
+                    ChatSearchBar(state: $search, matches: searchMatches) { id in tableController.scroll(to: id) }
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                ChatTableJumpToLatest(controller: tableController, chat: chat)
+            }
+    }
+
+    @ViewBuilder
+    private var swiftUITranscriptView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if chat.items.isEmpty {
+                        ChatWelcome(chat: chat, folder: tab.folder)
+                    }
+                    let entries = chat.displayItems
+                    let starts = Self.turnStarts(entries)
+                    ForEach(entries) { entry in
+                        let start = starts.contains(entry.id)
+                        Group {
+                            switch entry {
+                            case .item(let item):
+                                ChatItemView(item: item, chat: chat, folder: tab.folder)
+                            case .tools(let id, let steps):
+                                ToolGroupView(id: id, steps: steps, chat: chat, folder: tab.folder)
+                            }
+                        }
+                        .padding(.top, start ? 28 : 0)
+                        .overlay(alignment: .topLeading) {
+                            if start { AgentTurnMark() }
+                        }
+                        .background {
+                            if currentMatch == entry.id {
+                                RoundedRectangle(cornerRadius: 10).fill(Color.syAccent.opacity(0.12)).padding(-8)
+                            }
+                        }
+                        .id(entry.id)
+                        .transition(.rise)
+                    }
+                    if let url = chat.createdPR {
+                        CreatedPRCard(url: url)
+                            .id("created-pr")
+                            .transition(.pop)
+                    }
+                    if chat.busy {
+                        WorkingIndicator(chat: chat)
+                            .transition(.opacity)
+                    }
+                    if chat.budgetPaused {
+                        BudgetPausedBanner(chat: chat)
+                            .transition(.pop)
+                    }
+                    if let e = chat.lastError {
+                        ErrorBanner(text: e, retry: { app.claude.restart(tab) }, reconnect: { app.claude.reconnect(tab) })
+                            .transition(.pop)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 28)
+                .padding(.vertical, 20)
+                .modifier(UnpinnedAnimation(follow: follow, value: chat.busy))
+                .animation(Motion.smooth, value: chat.lastError)
+                .frame(maxWidth: 920)
+                .frame(maxWidth: .infinity)
+                .background(ChatScrollObserver(follow: follow))
+            }
+            .modifier(VisibleTopTracker(follow: follow))
+            .background {
+                GeometryReader { g in
+                    Color.clear.preference(key: ChatViewportKey.self, value: g.size.height)
+                }
+            }
+            .modifier(InitialBottomAnchor())
+            .onPreferenceChange(ChatViewportKey.self) { follow.viewportHeight = $0 }
+            .onChange(of: chat.items.count) {
+                if case .user? = chat.items.last {
+                    jumpToBottom(proxy)
+                } else {
+                    scrollDown(proxy)
+                }
+            }
+            .onChange(of: chat.busy) { scrollDown(proxy) }
+            .onChange(of: chat.expandedTools) { follow.holdUntil = Date().addingTimeInterval(0.6) }
+            .onChange(of: chat.lastError) { scrollDown(proxy) }
+            .onChange(of: chat.pendingCount) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { scrollDown(proxy) }
+            }
+            .onChange(of: follow.resizeTick) { keepPosition(proxy) }
+            .onAppear { jumpToBottom(proxy) }
+            .onChange(of: tab.id) { jumpToBottom(proxy) }
+            .overlay(alignment: .topTrailing) {
+                if search.open {
+                    ChatSearchBar(state: $search, matches: searchMatches) { id in
+                        follow.stick = false
+                        withAnimation(Motion.quick) { proxy.scrollTo(id, anchor: .center) }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                JumpToLatestOverlay(follow: follow, chat: chat, proxy: proxy)
+            }
+        }
+    }
+
 
     private var sleepingStrip: some View { ChatSleepingStrip(chat: chat) }
 
