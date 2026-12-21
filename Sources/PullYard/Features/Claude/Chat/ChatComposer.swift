@@ -353,125 +353,19 @@ struct ChatComposer: View {
 
     private var bottomBar: some View {
         HStack(spacing: floating ? 11 : 8) {
-            Menu {
-                ForEach(ClaudeMode.allCases) { m in
-                    Button { pickMode(m.rawValue) } label: { checked(m.title, chat.permissionMode == m.rawValue) }
+            if floating {
+                // Never wider than the chat column: full labels if they fit, icon-only labels
+                // if not, and as a last resort the left group scrolls sideways. The limits
+                // and the send button on the right always stay visible.
+                ViewThatFits(in: .horizontal) {
+                    leftControls(compact: false)
+                    leftControls(compact: true)
+                    ScrollView(.horizontal, showsIndicators: false) { leftControls(compact: true) }
                 }
-                defaultsFooter(isDefault: defaults.mode.rawValue == chat.permissionMode) { defaults.adopt(mode: chat.permissionMode) }
-                permissionRuleItems
-            } label: {
-                barLabel(modeTitle, icon: modeIcon, tint: .syAccent)
+                .layoutPriority(-1)
+            } else {
+                leftControls(compact: false)
             }
-            .modifier(ComposerMenuStyle(floating: floating))
-            .help("Permission mode (⇧⇥ to cycle)")
-            Menu {
-                ForEach(chat.models) { m in
-                    Button { pickModel(m.value) } label: { checked(m.description.isEmpty ? m.displayName : "\(m.displayName) — \(m.description)", chat.modelValue == m.value) }
-                }
-                defaultsFooter(isDefault: defaults.model == (chat.modelValue == "default" ? "" : chat.modelValue)) { defaults.adopt(model: chat.modelValue) }
-            } label: {
-                barLabel(modelTitle, icon: "cpu")
-            }
-            .modifier(ComposerMenuStyle(floating: floating))
-            // Floating: never greyed out while the model list loads (the label stays muted
-            // like its neighbours); the menu just has nothing to pick yet.
-            .disabled(!floating && chat.models.isEmpty)
-            if !effortLevels.isEmpty {
-                Menu {
-                    Button { pickEffort("") } label: { checked("Default", chat.effort.isEmpty) }
-                    ForEach(effortLevels, id: \.self) { e in
-                        Button { pickEffort(e) } label: { checked(e, chat.effort == e) }
-                    }
-                    defaultsFooter(isDefault: defaults.effort.rawValue == chat.effort) { defaults.adopt(effort: chat.effort) }
-                } label: {
-                    barLabel(chat.effort.isEmpty ? "effort" : chat.effort, icon: "gauge.with.dots.needle.50percent")
-                }
-                .modifier(ComposerMenuStyle(floating: floating))
-            }
-            if chat.preparingWorktree {
-                HStack(spacing: 5) {
-                    WakeLoader()
-                    Text("Creating worktree…")
-                }
-                .foregroundStyle(Color.syMuted)
-            } else if chat.worktreeAvailable, chat.items.isEmpty {
-                barToggle(Binding(get: { chat.useWorktree }, set: { chat.useWorktree = $0 })) {
-                    Label("Worktree", systemImage: "arrow.triangle.branch")
-                } compactLabel: {
-                    Text("Worktree")
-                }
-                .help("Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees")
-            } else if !chat.items.isEmpty {
-                barToggle(Binding(get: { chat.autoSendNow }, set: { chat.autoSendNow = $0 })) {
-                    Label("Auto send now", systemImage: "bolt")
-                } compactLabel: {
-                    Text("Auto send now")
-                }
-                .help(AgentDefaults.shared.sendNowMode == .fork
-                      ? "Messages you send while Claude is working are answered right away by a parallel copy of the chat, while Claude keeps working"
-                      : "Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end")
-            }
-            if !chat.mcpServers.isEmpty {
-                let broken = chat.mcpServers.filter { !$0.healthy && !$0.pending }
-                Menu {
-                    ForEach(chat.mcpServers) { server in
-                        Text("\(server.healthy ? "●" : server.pending ? "◌" : "▲") \(server.name) — \(server.title)")
-                    }
-                    if !broken.isEmpty {
-                        Divider()
-                        Text("Run /mcp in a terminal session to sign in or fix a server")
-                    }
-                } label: {
-                    if floating {
-                        barLabel(broken.isEmpty ? "\(chat.mcpServers.count)" : "\(broken.count) down", icon: broken.isEmpty ? "puzzlepiece.extension" : "exclamationmark.triangle.fill", iconTint: broken.isEmpty ? nil : .syAmber)
-                    } else {
-                        Label(broken.isEmpty ? "\(chat.mcpServers.count)" : "\(broken.count) down", systemImage: broken.isEmpty ? "puzzlepiece.extension" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(broken.isEmpty ? Color.syMuted : Color.syAmber)
-                    }
-                }
-                .modifier(ComposerMenuStyle(floating: floating))
-                .help(broken.isEmpty ? "MCP servers: all connected" : "MCP servers: \(broken.map(\.name).joined(separator: ", ")) not connected")
-                .accessibilityLabel("MCP servers")
-            }
-            Menu {
-                let saved = PromptLibrary.shared.prompts
-                ForEach(saved) { prompt in
-                    Button(prompt.title) { insertSaved(prompt) }
-                }
-                if !saved.isEmpty { Divider() }
-                Button("Save Current Text as a Prompt") { PromptLibrary.shared.add(text: text) }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Manage Saved Prompts…") {
-                    UserDefaults.standard.set("agents", forKey: "settings.tab")
-                    openSettings()
-                }
-            } label: {
-                Image(systemName: "bookmark")
-            }
-            .modifier(ComposerMenuStyle(floating: floating))
-            .menuIndicator(.hidden)
-            .foregroundStyle(Color.syMuted)
-            .help("Saved prompts")
-            .accessibilityLabel("Saved prompts")
-            Button { attachImage() } label: { Image(systemName: "photo.badge.plus") }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Color.syMuted)
-                .help("Attach image")
-                .accessibilityLabel("Attach image")
-            Button { dictate() } label: { dictationIcon }
-                .buttonStyle(.borderless)
-                .foregroundStyle(recorder.phase == .recording ? Color.syRed : Color.syMuted)
-                .disabled(recorder.phase == .transcribing)
-                .help(dictationHelp)
-                .accessibilityLabel(recorder.phase == .recording ? "Stop dictation" : "Dictate a prompt")
-                .alert("Dictation didn’t work", isPresented: Binding(get: { dictationError != nil }, set: { if !$0 { dictationError = nil } })) {
-                    if !WhisperEngine.shared.isReady, WhisperEngine.shared.engine == .whisper {
-                        Button("Open settings") { openSettings() }
-                    }
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(dictationError ?? "")
-                }
             Spacer()
             if floating {
                 // Mockup `.usage`: 10pt gap between the limits, the ring and the round button.
@@ -516,24 +410,133 @@ struct ChatComposer: View {
 
     /// Control-row menu label. Floating: icon, text and a small light chevron in the row colour
     /// (mockup `.crow .o`); docked: the system label.
+    private func leftControls(compact: Bool) -> some View {
+        HStack(spacing: floating ? 11 : 8) {
+            Menu {
+                ForEach(ClaudeMode.allCases) { m in
+                    Button { pickMode(m.rawValue) } label: { checked(m.title, chat.permissionMode == m.rawValue) }
+                }
+                defaultsFooter(isDefault: defaults.mode.rawValue == chat.permissionMode) { defaults.adopt(mode: chat.permissionMode) }
+                permissionRuleItems
+            } label: {
+                barLabel(compact: compact, modeTitle, icon: modeIcon, tint: .syAccent)
+            }
+            .modifier(ComposerMenuStyle(floating: floating))
+            .help("Permission mode (⇧⇥ to cycle)")
+            Menu {
+                ForEach(chat.models) { m in
+                    Button { pickModel(m.value) } label: { checked(m.description.isEmpty ? m.displayName : "\(m.displayName) — \(m.description)", chat.modelValue == m.value) }
+                }
+                defaultsFooter(isDefault: defaults.model == (chat.modelValue == "default" ? "" : chat.modelValue)) { defaults.adopt(model: chat.modelValue) }
+            } label: {
+                barLabel(compact: compact, modelTitle, icon: "cpu")
+            }
+            .modifier(ComposerMenuStyle(floating: floating))
+            // Floating: never greyed out while the model list loads (the label stays muted
+            // like its neighbours); the menu just has nothing to pick yet.
+            .disabled(!floating && chat.models.isEmpty)
+            if !effortLevels.isEmpty {
+                Menu {
+                    Button { pickEffort("") } label: { checked("Default", chat.effort.isEmpty) }
+                    ForEach(effortLevels, id: \.self) { e in
+                        Button { pickEffort(e) } label: { checked(e, chat.effort == e) }
+                    }
+                    defaultsFooter(isDefault: defaults.effort.rawValue == chat.effort) { defaults.adopt(effort: chat.effort) }
+                } label: {
+                    barLabel(compact: compact, chat.effort.isEmpty ? "effort" : chat.effort, icon: "gauge.with.dots.needle.50percent")
+                }
+                .modifier(ComposerMenuStyle(floating: floating))
+            }
+            if chat.preparingWorktree {
+                HStack(spacing: 5) {
+                    WakeLoader()
+                    Text("Creating worktree…")
+                }
+                .foregroundStyle(Color.syMuted)
+            } else if chat.worktreeAvailable, chat.items.isEmpty {
+                barToggle(compact: compact, Binding(get: { chat.useWorktree }, set: { chat.useWorktree = $0 })) {
+                    Label("Worktree", systemImage: "arrow.triangle.branch")
+                } compactLabel: {
+                    Text("Worktree")
+                }
+                .help("Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees")
+            } else if !chat.items.isEmpty {
+                barToggle(compact: compact, Binding(get: { chat.autoSendNow }, set: { chat.autoSendNow = $0 })) {
+                    Label("Auto send now", systemImage: "bolt")
+                } compactLabel: {
+                    Text("Auto send now")
+                }
+                .help(AgentDefaults.shared.sendNowMode == .fork
+                      ? "Messages you send while Claude is working are answered right away by a parallel copy of the chat, while Claude keeps working"
+                      : "Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end")
+            }
+            // MCP server status ("N down") was removed from the composer bar on request.
+            Menu {
+                let saved = PromptLibrary.shared.prompts
+                ForEach(saved) { prompt in
+                    Button(prompt.title) { insertSaved(prompt) }
+                }
+                if !saved.isEmpty { Divider() }
+                Button("Save Current Text as a Prompt") { PromptLibrary.shared.add(text: text) }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Manage Saved Prompts…") {
+                    UserDefaults.standard.set("agents", forKey: "settings.tab")
+                    openSettings()
+                }
+            } label: {
+                Image(systemName: "bookmark")
+            }
+            .modifier(ComposerMenuStyle(floating: floating))
+            .menuIndicator(.hidden)
+            .foregroundStyle(Color.syMuted)
+            .help("Saved prompts")
+            .accessibilityLabel("Saved prompts")
+            Button { attachImage() } label: { Image(systemName: "photo.badge.plus") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.syMuted)
+                .help("Attach image")
+                .accessibilityLabel("Attach image")
+            Button { dictate() } label: { dictationIcon }
+                .buttonStyle(.borderless)
+                .foregroundStyle(recorder.phase == .recording ? Color.syRed : Color.syMuted)
+                .disabled(recorder.phase == .transcribing)
+                .help(dictationHelp)
+                .accessibilityLabel(recorder.phase == .recording ? "Stop dictation" : "Dictate a prompt")
+                .alert("Dictation didn’t work", isPresented: Binding(get: { dictationError != nil }, set: { if !$0 { dictationError = nil } })) {
+                    if !WhisperEngine.shared.isReady, WhisperEngine.shared.engine == .whisper {
+                        Button("Open settings") { openSettings() }
+                    }
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(dictationError ?? "")
+                }
+        }
+    }
+
     @ViewBuilder
-    private func barLabel(_ title: String, icon: String, tint: Color? = nil, iconTint: Color? = nil) -> some View {
+    private func barLabel(compact: Bool = false, _ title: String, icon: String, tint: Color? = nil, iconTint: Color? = nil) -> some View {
         if floating {
             HStack(spacing: 5) {
                 Image(systemName: icon).foregroundStyle(iconTint ?? tint ?? Color.syMuted)
-                Text(title)
+                if !compact { Text(title).lineLimit(1) }
                 Image(systemName: "chevron.down").font(.sy(size: 8, weight: .regular))
             }
             .foregroundStyle(tint ?? Color.syMuted)
             .contentShape(Rectangle())
+            .help(compact ? title : "")
         } else {
             Label(title, systemImage: icon)
         }
     }
 
     @ViewBuilder
-    private func barToggle<L: View, C: View>(_ isOn: Binding<Bool>, @ViewBuilder label: () -> L, @ViewBuilder compactLabel: () -> C) -> some View {
-        if floating {
+    private func barToggle<L: View, C: View>(compact: Bool = false, _ isOn: Binding<Bool>, @ViewBuilder label: () -> L, @ViewBuilder compactLabel: () -> C) -> some View {
+        if floating && compact {
+            Toggle(isOn: isOn, label: compactLabel)
+                .toggleStyle(ComposerCheckboxStyle())
+                .labelsHidden()
+                .fixedSize()
+        } else if floating {
             Toggle(isOn: isOn, label: compactLabel)
                 .toggleStyle(ComposerCheckboxStyle())
                 .fixedSize()

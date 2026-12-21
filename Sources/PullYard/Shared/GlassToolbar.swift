@@ -16,7 +16,7 @@ extension EnvironmentValues {
 
 enum GlassToolbarMetrics {
     static let height: CGFloat = 36
-    static let searchWidth: CGFloat = 300
+    static let searchWidth: CGFloat = 292
     /// Gap between the trailing action capsule and the search capsule.
     static let groupGap: CGFloat = 10
     /// The action capsule's padding around the toolbar's own item frames. The mockup pads its
@@ -153,6 +153,9 @@ struct GlassToolbarSearchField: View {
         // trailing margin; pad to the mockup's 10 pt gap and 12 pt window inset.
         .padding(.leading, GlassToolbarMetrics.groupGap + GlassToolbarMetrics.groupTrailingPad)
         .padding(.trailing, GlassToolbarMetrics.trailingInset - GlassToolbarMetrics.nativeTrailingMargin)
+        // Room for the capsule's rim and shadow: the toolbar clips its items at their bounds.
+        .padding(.vertical, 2)
+        .padding(.trailing, 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(spec.prompt)
     }
@@ -176,17 +179,24 @@ struct GlassToolbarIconButton: View {
     let label: String
     let action: () -> Void
 
+    @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(GlassToolbarMetrics.glyph)
-                .foregroundStyle(Color.syMuted)
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
-                .padding(4)
-                .pyGlassCapsule()
-        }
-        .buttonStyle(.plain)
+        // Not a Button: macOS 26 draws its own square hover bezel behind toolbar buttons, which
+        // showed through next to the round capsule. A tappable capsule with its own hover instead.
+        Image(systemName: systemImage)
+            .font(GlassToolbarMetrics.glyph)
+            .foregroundStyle(hover ? Color.syText : Color.syMuted)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(hover ? GlassChrome.hoverFill(dark: scheme == .dark) : .clear))
+            .padding(4)
+            .pyGlassCapsule()
+            .contentShape(Circle())
+            .onHover { hover = $0 }
+            .onTapGesture(perform: action)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
         // The toolbar places the first leading item 5 pt right of the mockup's x 82 and the
         // window title 4.5 pt after it (mockup: 12.5). Shift the capsule without moving the
         // layout, and widen the item so the title lands at the mockup's x 130.5.

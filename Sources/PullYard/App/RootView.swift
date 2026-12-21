@@ -616,6 +616,9 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .background(SidebarHighlightOff())
+        // Re-applied on every update: rebuilt sidebars (theme switch, section change) would
+        // otherwise get AppKit's square row highlight back on top of the rounded pill.
+        .background(ListColumnHighlightOff())
         .environment(\.sidebarCompact, compact)
         .environment(\.sidebarCollapsedTitles, glass ? collapsedTitles : [])
         .task(id: "\(RepoFocus.shared.query(app.cacheAccount))|\(app.cacheAccount ?? "")") { await app.refreshFocusCounts() }
