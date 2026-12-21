@@ -276,69 +276,96 @@ struct FrostedGlass<S: Shape>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.glassOverScroll) private var overScroll
 
+    private var dark: Bool { scheme == .dark }
+    private var clear: Bool { Theme.glass == .clear }
+
     var body: some View {
-        let dark = scheme == .dark
-        let clear = Theme.glass == .clear
+        fill
+            .clipShape(shape)
+            .overlay { lensRim }
+            .overlay { hairline }
+            .overlay { topHighlight }
+            .overlay { bottomShade }
+            .shadow(color: .black.opacity(dark ? 0.40 : 0.14), radius: 15, y: 10)
+            // Flatten the whole glass (fills, rims, masks, shadow) into one cached bitmap layer:
+            // drawn once, then only composited. Without this, every mask/shadow layer is
+            // re-rendered offscreen on each frame while the chat scrolls underneath (120 Hz jank).
+            .padding(Self.shadowRoom)
+            .drawingGroup()
+            .padding(-Self.shadowRoom)
+            .allowsHitTesting(false)
+    }
+
+    // Split into small typed pieces so the compiler type-checks quickly (CI timed out).
+
+    private var tintColor: Color { tint ?? Color.syPanel }
+
+    private var tintOpacity: Double {
+        if overScroll { return dark ? 0.42 : 0.40 }
+        if clear { return dark ? 0.18 : 0.16 }
+        return dark ? 0.42 : 0.40
+    }
+
+    @ViewBuilder
+    private var base: some View {
+        if overScroll {
+            // Over scrolling content: same look as blurred content under the tint, without a
+            // per-frame blur.
+            GlassChrome.contentColor(dark: dark)
+        } else {
+            // The window backdrop is static, so instead of a live blur draw the same backdrop
+            // here in window coordinates, boosted like CSS `saturate(180%) brightness(1.05)`.
+            WindowBackdropSlice(dark: dark)
+        }
+    }
+
+    private var fill: some View {
         ZStack {
-            if overScroll {
-                // Over scrolling content: same look as blurred content under the tint, without a
-                // per-frame blur.
-                GlassChrome.contentColor(dark: dark)
-                (tint ?? Color.syPanel).opacity(dark ? 0.42 : 0.40)
-            } else {
-                // The window backdrop is static, so instead of a live blur draw the same backdrop
-                // here in window coordinates, boosted like CSS `saturate(180%) brightness(1.05)`.
-                GeometryReader { geo in
-                    let win = GlassWindowMetrics.shared.frame
-                    let me = geo.frame(in: .global)
-                    ThemeBackdrop()
-                        .frame(width: max(win.width, 1), height: max(win.height, 1))
-                        .offset(x: win.minX - me.minX, y: win.minY - me.minY)
-                        .saturation(1.8)
-                        .brightness(dark ? 0.03 : 0.02)
-                }
-                (tint ?? Color.syPanel).opacity(clear ? (dark ? 0.18 : 0.16) : (dark ? 0.42 : 0.40))
-            }
-            LinearGradient(colors: [.white.opacity(dark ? 0.07 : 0.35), .white.opacity(dark ? 0.015 : 0.10)],
-                           startPoint: .top, endPoint: .bottom)
-            GeometryReader { geo in
-                RadialGradient(colors: [.white.opacity(dark ? (clear ? 0.10 : 0.07) : 0.35), .clear],
-                               center: .topLeading, startRadius: 0,
-                               endRadius: max(geo.size.width, geo.size.height) * 0.62)
-            }
+            base
+            tintColor.opacity(tintOpacity)
+            topLight
+            GlassSheen(opacity: dark ? (clear ? 0.10 : 0.07) : 0.35)
         }
-        .clipShape(shape)
-        .overlay {
-            shape.stroke(
-                LinearGradient(stops: [
-                    .init(color: .white.opacity(dark ? (overScroll ? 0.20 : 0.45) : 0.95), location: 0),
-                    .init(color: .clear, location: 0.35),
-                    .init(color: .clear, location: 0.65),
-                    .init(color: (dark ? Color.white : Color.black).opacity(dark ? (overScroll ? 0.06 : 0.12) : 0.10), location: 1),
-                ], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1
-            )
-        }
-        .overlay { shape.stroke((dark ? Color.white : Color.black).opacity(dark ? (overScroll ? 0.07 : 0.14) : 0.08), lineWidth: 0.5) }
-        // CSS `inset 0 1px 0` highlight on top and `inset 0 -1px 0` shade at the bottom.
-        .overlay {
-            shape.stroke(Color.white.opacity(dark ? (overScroll ? 0.12 : 0.22) : 0.9), lineWidth: 2)
-                .mask(VStack(spacing: 0) { Rectangle().frame(height: 1); Spacer(minLength: 0) })
-                .clipShape(shape)
-        }
-        .overlay {
-            shape.stroke(Color.black.opacity(dark ? 0.25 : 0.06), lineWidth: 2)
-                .mask(VStack(spacing: 0) { Spacer(minLength: 0); Rectangle().frame(height: 1) })
-                .clipShape(shape)
-        }
-        .shadow(color: .black.opacity(dark ? 0.40 : 0.14), radius: 15, y: 10)
-        // Flatten the whole glass (fills, rims, masks, shadow) into one cached bitmap layer:
-        // drawn once, then only composited. Without this, every mask/shadow layer is
-        // re-rendered offscreen on each frame while the chat scrolls underneath (120 Hz jank).
-        .padding(Self.shadowRoom)
-        .drawingGroup()
-        .padding(-Self.shadowRoom)
-        .allowsHitTesting(false)
+    }
+
+    private var topLight: LinearGradient {
+        LinearGradient(colors: [Color.white.opacity(dark ? 0.07 : 0.35), Color.white.opacity(dark ? 0.015 : 0.10)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    private var lensGradient: LinearGradient {
+        let top: Double = dark ? (overScroll ? 0.20 : 0.45) : 0.95
+        let bottom: Double = dark ? (overScroll ? 0.06 : 0.12) : 0.10
+        let bottomColor: Color = dark ? Color.white : Color.black
+        let stops: [Gradient.Stop] = [
+            Gradient.Stop(color: Color.white.opacity(top), location: 0),
+            Gradient.Stop(color: Color.clear, location: 0.35),
+            Gradient.Stop(color: Color.clear, location: 0.65),
+            Gradient.Stop(color: bottomColor.opacity(bottom), location: 1),
+        ]
+        return LinearGradient(stops: stops, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private var lensRim: some View { shape.stroke(lensGradient, lineWidth: 1) }
+
+    private var hairline: some View {
+        let colour: Color = dark ? Color.white : Color.black
+        let opacity: Double = dark ? (overScroll ? 0.07 : 0.14) : 0.08
+        return shape.stroke(colour.opacity(opacity), lineWidth: 0.5)
+    }
+
+    // CSS `inset 0 1px 0` highlight on top and `inset 0 -1px 0` shade at the bottom.
+    private var topHighlight: some View {
+        let opacity: Double = dark ? (overScroll ? 0.12 : 0.22) : 0.9
+        return shape.stroke(Color.white.opacity(opacity), lineWidth: 2)
+            .mask(EdgeStrip(top: true))
+            .clipShape(shape)
+    }
+
+    private var bottomShade: some View {
+        shape.stroke(Color.black.opacity(dark ? 0.25 : 0.06), lineWidth: 2)
+            .mask(EdgeStrip(top: false))
+            .clipShape(shape)
     }
 
     private static var shadowRoom: CGFloat { 30 }
@@ -633,4 +660,44 @@ private struct GlassSheetBackground: ViewModifier {
 extension View {
     /// Use on the root of every sheet / dialog / popover content under glass.
     func glassSheetBackground(fallback: Surface = .panel) -> some View { modifier(GlassSheetBackground(fallback: fallback)) }
+}
+
+/// 1pt strip at the top or bottom edge, used to mask the inner highlight / shade lines.
+private struct EdgeStrip: View {
+    let top: Bool
+    var body: some View {
+        VStack(spacing: 0) {
+            if !top { Spacer(minLength: 0) }
+            Rectangle().frame(height: 1)
+            if top { Spacer(minLength: 0) }
+        }
+    }
+}
+
+/// Soft top-left sheen of the glass.
+private struct GlassSheen: View {
+    let opacity: Double
+    var body: some View {
+        GeometryReader { geo in
+            RadialGradient(colors: [Color.white.opacity(opacity), Color.clear],
+                           center: .topLeading, startRadius: 0,
+                           endRadius: max(geo.size.width, geo.size.height) * 0.62)
+        }
+    }
+}
+
+/// The window backdrop drawn behind a glass panel in window coordinates (static).
+private struct WindowBackdropSlice: View {
+    let dark: Bool
+    var body: some View {
+        GeometryReader { geo in
+            let win: CGRect = GlassWindowMetrics.shared.frame
+            let me: CGRect = geo.frame(in: .global)
+            ThemeBackdrop()
+                .frame(width: max(win.width, 1), height: max(win.height, 1))
+                .offset(x: win.minX - me.minX, y: win.minY - me.minY)
+                .saturation(1.8)
+                .brightness(dark ? 0.03 : 0.02)
+        }
+    }
 }
