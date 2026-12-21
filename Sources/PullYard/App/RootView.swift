@@ -173,7 +173,9 @@ struct AppShell: View {
     init() { _ = Self.glassSidebarReset }
 
     private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
-    private var compact: Bool { windowWidth > 0 && windowWidth < Self.compactBelow }
+    @AppStorage(SidebarRailToggle.key) private var rail = false
+    /// Icon-only rail: chosen with the sidebar's collapse button, or forced on narrow windows.
+    private var compact: Bool { rail || (windowWidth > 0 && windowWidth < Self.compactBelow) }
     private var showsList: Bool { !(app.section == .overview && app.forge == nil) && app.section != .jira }
     private var storedSidebar: Binding<Double> { glass ? $glassSidebarStored : $sidebarStored }
     private var storedList: Binding<Double> { glass ? $glassListWidth : $listWidth }
@@ -452,8 +454,15 @@ struct SidebarToggleButton: View {
     var body: some View {
         Group {
             if glass {
-                GlassToolbarIconButton(systemImage: "sidebar.left", label: hidden ? "Show sidebar" : "Hide sidebar") {
+                GlassToolbarIconButton(systemImage: "sidebar.left", label: hidden ? "Show sidebar" : "Hide sidebar",
+                                       help: hidden ? "Show sidebar (⌃⌘S)" : "Hide sidebar (⌃⌘S)") {
                     withAnimation(Motion.smooth) { hidden.toggle() }
+                }
+                // The capsule isn't a Button (no macOS hover bezel), so ⌃⌘S lives on a hidden one.
+                .background {
+                    Button("") { withAnimation(Motion.smooth) { hidden.toggle() } }
+                        .keyboardShortcut(AppCommand.toggleSidebar)
+                        .hidden()
                 }
             } else {
                 Button { withAnimation(Motion.smooth) { hidden.toggle() } } label: {
@@ -584,10 +593,16 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 list
                 footer
+                SidebarRailToggle(compact: compact)
             }
             .environment(\.sidebarGlass, true)
         } else {
-            list.safeAreaInset(edge: .bottom) { footer }
+            list.safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    footer
+                    SidebarRailToggle(compact: compact)
+                }
+            }
         }
     }
 
@@ -1798,5 +1813,39 @@ private struct ListColumnHighlightOff: NSViewRepresentable {
             for sub in view.subviews { out += tables(in: sub) }
             return out
         }
+    }
+}
+
+/// Small round button at the bottom of the sidebar: collapses it to the icon-only rail and back.
+/// The choice is remembered; narrow windows still force the rail on their own.
+struct SidebarRailToggle: View {
+    static let key = "shell.sidebarRail"
+    let compact: Bool
+    @AppStorage(SidebarRailToggle.key) private var rail = false
+    @State private var hover = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack {
+            if !compact { Spacer(minLength: 0) }
+            Button {
+                withAnimation(Motion.smooth) { rail.toggle() }
+            } label: {
+                Image(systemName: compact ? "chevron.right.2" : "chevron.left.2")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hover ? Color.syText : Color.syDim)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(hover ? GlassChrome.hoverFill(dark: scheme == .dark) : Color.syText.opacity(0.04)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .help(compact ? "Expand the sidebar" : "Collapse the sidebar to icons")
+            .accessibilityLabel(compact ? "Expand the sidebar" : "Collapse the sidebar to icons")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, compact ? 0 : 12)
+        .padding(.bottom, 8)
+        .padding(.top, 2)
     }
 }

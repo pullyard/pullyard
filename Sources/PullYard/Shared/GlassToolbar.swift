@@ -177,6 +177,7 @@ private struct GlassToolbarSearchMarker: NSViewRepresentable {
 struct GlassToolbarIconButton: View {
     let systemImage: String
     let label: String
+    var help: String? = nil
     let action: () -> Void
 
     @State private var hover = false
@@ -194,6 +195,7 @@ struct GlassToolbarIconButton: View {
             .pyGlassCapsule()
             .contentShape(Circle())
             .onHover { hover = $0 }
+            .help(help ?? label)
             .onTapGesture(perform: action)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { action() }
