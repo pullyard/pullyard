@@ -448,25 +448,13 @@ struct ClaudeProjectsColumn: View {
                         .contextMenu { groupMenu }
                 }
                 Collapsible(open: open) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(nodes(group)) { node in
-                            sessionRow(node.session, children: node.children.count, indent: group.headerless ? 0 : 8)
-                            if !node.children.isEmpty {
-                                Collapsible(open: !collapsedParents.contains(node.id)) {
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        ForEach(Array(node.children.enumerated()), id: \.element.id) { index, child in
-                                            sessionRow(child, depth: 1, last: index == node.children.count - 1, indent: group.headerless ? 0 : 8)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.bottom, glass ? 0 : 4)
+                    groupRows(group)
+                        .padding(.bottom, glass ? 0 : 4)
                 }
                 if !open {
-                    ForEach(activeSessions(group)) { s in
-                        sessionRow(s, indent: group.headerless ? 0 : 8)
+                    let active = activeSessions(group)
+                    ForEach(active) { s in
+                        sessionRow(s, branch: s.id == active.last?.id ? .end : .through)
                             .transition(.opacity)
                     }
                 }
@@ -480,6 +468,30 @@ struct ClaudeProjectsColumn: View {
                 .font(.syCaption)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 12)
+        }
+    }
+
+    /// The group's sessions, hanging off its header on a tree line that ends at the last one.
+    private func groupRows(_ group: SidebarGroup) -> some View {
+        let nodes = nodes(group)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(nodes) { node in
+                let lastNode = node.id == nodes.last?.id
+                sessionRow(node.session, children: node.children.count, branch: group.headerless ? .none : lastNode ? .end : .through)
+                if !node.children.isEmpty {
+                    Collapsible(open: !collapsedParents.contains(node.id)) {
+                        childRows(node, branch: group.headerless ? .none : lastNode ? .blank : .through)
+                    }
+                }
+            }
+        }
+    }
+
+    private func childRows(_ node: SessionTree.Node, branch: SessionGroupBranch.Kind) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(node.children) { child in
+                sessionRow(child, depth: 1, last: child.id == node.children.last?.id, branch: branch)
+            }
         }
     }
 
@@ -622,7 +634,7 @@ struct ClaudeProjectsColumn: View {
         Button("Delete All Sessions (\(project.sessions.count))", role: .destructive) { ws.trashAll(project.sessions, in: project.name) }
     }
 
-    private func sessionRow(_ s: ClaudeSessionInfo, children: Int = 0, depth: Int = 0, last: Bool = false, indent: CGFloat = 0) -> some View {
+    private func sessionRow(_ s: ClaudeSessionInfo, children: Int = 0, depth: Int = 0, last: Bool = false, branch: SessionGroupBranch.Kind = .none) -> some View {
         SessionRow(
             session: prefs.titles[s.id] == nil ? s : s.retitled(prefs.title(s)),
             open: ws.tab(forSession: s.id) != nil,
@@ -639,13 +651,13 @@ struct ClaudeProjectsColumn: View {
                 }
             }
         )
-        // Glass: the mockup's fixed 24pt leading replaces the per-group indent.
-        .padding(.leading, glass ? 0 : indent)
+        .padding(.leading, branch.indent(glass: glass))
         .modifier(AgentRowChrome(
             glass: glass, glassRadius: 9,
             selected: ws.selectedTab.map { !$0.sessionId.isEmpty && $0.sessionId == s.id } ?? false,
             focused: listFocused && cursor == s.id
         ))
+        .modifier(SessionGroupBranch(kind: branch))
         .rowAppear(s.id, ws.sessionRows)
         .id(s.id)
         .pyScrollID(s.id)
@@ -1253,6 +1265,35 @@ struct SessionTreeGuide: View {
     }
 }
 
+/// Ties a session row to the project (or account) header above it: a line that drops from the
+/// header's chevron, runs past every session and curves into the last one.
+struct SessionGroupBranch: ViewModifier {
+    enum Kind {
+        /// Not under a header: no line, no indent.
+        case none
+        case through, end
+        /// Below the group's last session (its nested rows): indented, the line has already ended.
+        case blank
+
+        /// Glass: titles line up with the project's name.
+        func indent(glass: Bool) -> CGFloat {
+            self == .none ? 0 : glass ? 16 : 20
+        }
+    }
+
+    let kind: Kind
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .leading) {
+            if kind == .through || kind == .end {
+                SessionTreeGuide(last: kind == .end)
+                    .padding(.leading, 17)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct SessionRow: View {
     let session: ClaudeSessionInfo
     let open: Bool
@@ -1638,7 +1679,7 @@ struct ClaudeWorkspaceView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("agents.inspectorWidth") private var inspectorWidth: Double = 380
-    @State private var inspectorExpanded = false
+    @AppStorage("agents.inspectorExpanded") private var inspectorExpanded = false
     /// Height of the floating glass tab/control panel; only changes when its layout does
     /// (never per scroll frame), and feeds the chat's top inset.
     @State private var chromeHeight: CGFloat = 0
@@ -2195,6 +2236,22 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .pr: return "PR"
         }
     }
+
+    /// Every tab in the user's saved order; tabs the saved order doesn't know go last.
+    static func ordered(_ raw: String) -> [InspectorTab] {
+        var out: [InspectorTab] = []
+        for tab in raw.split(separator: ",").compactMap({ InspectorTab(rawValue: String($0)) }) + allCases where !out.contains(tab) { out.append(tab) }
+        return out
+    }
+
+    /// The saved order after dropping one tab on another: the dragged tab takes its place.
+    static func moving(_ tab: InspectorTab, onto target: InspectorTab, in raw: String) -> String {
+        var order = ordered(raw)
+        guard tab != target, let from = order.firstIndex(of: tab), let to = order.firstIndex(of: target) else { return raw }
+        order.remove(at: from)
+        order.insert(tab, at: to)
+        return order.map(\.rawValue).joined(separator: ",")
+    }
 }
 
 struct ClaudeInspector: View {
@@ -2205,13 +2262,14 @@ struct ClaudeInspector: View {
     var floating = false
     @AppStorage("agents.inspectorTab") private var selection: InspectorTab = .changes
     @AppStorage("agents.inspectorHidden") private var hiddenRaw = ""
+    @AppStorage("agents.inspectorOrder") private var orderRaw = ""
 
     private var hidden: Set<InspectorTab> {
         Set(hiddenRaw.split(separator: ",").compactMap { InspectorTab(rawValue: String($0)) })
     }
 
     private var available: [InspectorTab] {
-        InspectorTab.allCases.filter { $0 != .tasks || tab.chat != nil }
+        InspectorTab.ordered(orderRaw).filter { $0 != .tasks || tab.chat != nil }
     }
 
     private var visible: [InspectorTab] {
@@ -2227,7 +2285,7 @@ struct ClaudeInspector: View {
         visible.map { item in
             switch item {
             case .changes:
-                return TabItem(id: item, title: item.title, icon: "plusminus", badge: tab.git.changes.isEmpty ? nil : "\(tab.git.changes.count)", badgeColor: .syAmber)
+                return TabItem(id: item, title: item.title, icon: "plusminus")
             case .tasks:
                 let running = tab.chat?.taskCalls.filter { ChatTaskState($0) == .running }.count ?? 0
                 return TabItem(id: item, title: item.title, icon: "terminal", badge: running > 0 ? "\(running)" : nil, badgeColor: .sySky)
@@ -2237,6 +2295,10 @@ struct ClaudeInspector: View {
                 return TabItem(id: item, title: item.title, icon: "arrow.triangle.pull")
             }
         }
+    }
+
+    private func move(_ item: InspectorTab, onto target: InspectorTab) {
+        orderRaw = InspectorTab.moving(item, onto: target, in: orderRaw)
     }
 
     private func setVisible(_ item: InspectorTab, _ show: Bool) {
@@ -2259,7 +2321,7 @@ struct ClaudeInspector: View {
     /// dim ⋯ and expand glyphs on the right.
     private var glassHeader: some View {
         HStack(spacing: 6) {
-            InspectorGlassTabs(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }))
+            InspectorGlassTabs(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }), onMove: move)
                 .contextMenu { panelChoices }
             Spacer(minLength: 0)
             Menu {
@@ -2314,7 +2376,7 @@ struct ClaudeInspector: View {
 
     private var plainHeader: some View {
             HStack(spacing: 0) {
-                TabStrip(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }))
+                TabStrip(items: tabs, selection: Binding(get: { current }, set: { selection = $0 }), onMove: move)
                     .contextMenu { panelChoices }
                 Menu {
                     panelChoices
@@ -2349,6 +2411,7 @@ struct ClaudeInspector: View {
 private struct InspectorGlassTabs: View {
     let items: [TabItem<InspectorTab>]
     @Binding var selection: InspectorTab
+    let onMove: (InspectorTab, InspectorTab) -> Void
     @State private var hovered: InspectorTab?
 
     var body: some View {
@@ -2363,7 +2426,7 @@ private struct InspectorGlassTabs: View {
         HStack(spacing: 6) {
             ForEach(items) { item in
                 let selected = item.id == selection
-                Button { selection = item.id } label: {
+                TabItemButton(item: item, items: items, onMove: onMove) { selection = item.id } label: {
                     HStack(spacing: 7) {
                         Image(systemName: item.icon).font(.sy(size: 11.5, weight: .medium))
                         if titles { Text(item.title).lineLimit(1).fixedSize() }
@@ -2384,7 +2447,6 @@ private struct InspectorGlassTabs: View {
                     .background { if selected { AgentGlassSelection(shape: Capsule()) } }
                     .contentShape(Capsule())
                 }
-                .buttonStyle(PYPress())
                 .onScrollSafeHover { h in hovered = h ? item.id : (hovered == item.id ? nil : hovered) }
                 .help(item.title)
                 .accessibilityLabel(item.badge.map { "\(item.title), \($0)" } ?? item.title)

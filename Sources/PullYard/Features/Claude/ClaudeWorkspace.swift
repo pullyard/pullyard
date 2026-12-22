@@ -274,7 +274,10 @@ final class ClaudeWorkspace {
     @ObservationIgnored private var indexWarmed = false
     @ObservationIgnored private(set) var sessionsByID: [String: ClaudeSessionInfo] = [:]
     let sessionRows = RowAppearTracker()
-    var showInspector = false
+    /// The Changes/Tasks panel stays open or closed across launches.
+    var showInspector = UserDefaults.standard.bool(forKey: "agents.inspectorShown") {
+        didSet { UserDefaults.standard.set(showInspector, forKey: "agents.inspectorShown") }
+    }
     var ciFixes: [ItemRef: CIFixLaunch] = AgentFixStore.load("ci") {
         didSet { AgentFixStore.save("ci", ciFixes) }
     }
