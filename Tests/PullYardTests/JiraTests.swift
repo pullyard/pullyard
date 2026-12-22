@@ -81,6 +81,40 @@ final class JiraTests: XCTestCase {
         XCTAssertEqual(JiraConnections.projectKey(of: "com-12"), "COM")
     }
 
+    func testWorkItemLinksResolveToSiteAndKey() {
+        let connections = [
+            JiraConnection(id: "a", name: "Acme", site: "https://acme.atlassian.net", email: ""),
+            JiraConnection(id: "b", name: "Self-hosted", site: "https://tools.example.com/jira", email: "")
+        ]
+        func link(_ s: String) -> String? {
+            JiraLinks.target(of: URL(string: s)!, connections: connections).map { $0.site + " " + $0.key }
+        }
+        XCTAssertEqual(link("https://acme.atlassian.net/browse/KRIS-792"), "https://acme.atlassian.net KRIS-792")
+        XCTAssertEqual(link("https://acme.atlassian.net/browse/KRIS-792?focusedCommentId=1"), "https://acme.atlassian.net KRIS-792")
+        XCTAssertEqual(link("https://acme.atlassian.net/jira/software/c/projects/KRIS/boards/1?selectedIssue=KRIS-7"), "https://acme.atlassian.net KRIS-7")
+        XCTAssertEqual(link("https://acme.atlassian.net/jira/software/projects/KRIS/issues/KRIS-8"), "https://acme.atlassian.net KRIS-8")
+        XCTAssertEqual(link("https://tools.example.com/jira/browse/OPS-1"), "https://tools.example.com/jira OPS-1")
+        XCTAssertEqual(link("https://other.atlassian.net/browse/X1-2"), "https://other.atlassian.net X1-2")
+        XCTAssertNil(link("https://acme.atlassian.net/browse/KRIS"))
+        XCTAssertNil(link("https://acme.atlassian.net/wiki/spaces/A/pages/1"))
+        XCTAssertNil(link("https://tools.example.com/other/browse/OPS-1"))
+        XCTAssertNil(link("https://github.com/browse/OPS-1"))
+        XCTAssertNil(link("mailto:a@acme.atlassian.net"))
+    }
+
+    func testLinkTriesEveryAccountOnItsSite() {
+        let connections = [
+            JiraConnection(id: "a", name: "A", site: "https://acme.atlassian.net", email: "1"),
+            JiraConnection(id: "b", name: "B", site: "https://beta.atlassian.net", email: "1"),
+            JiraConnection(id: "c", name: "C", site: "https://acme.atlassian.net", email: "2")
+        ]
+        let known = JiraLinks.placeholder(site: "https://acme.atlassian.net", key: "K-1")
+        XCTAssertEqual(JiraLinks.connections(for: known, preferred: "c", in: connections).map(\.id), ["c", "a"])
+        XCTAssertEqual(JiraLinks.connections(for: known, preferred: "b", in: connections).map(\.id), ["a", "c"])
+        let unknown = JiraLinks.placeholder(site: "https://other.atlassian.net", key: "K-1")
+        XCTAssertTrue(JiraLinks.connections(for: unknown, preferred: "a", in: connections).isEmpty)
+    }
+
     func testSiteNormalization() {
         XCTAssertEqual(JiraConnections.normalizedSite("https://minitok.atlassian.net/jira/software/c/projects/COM/list?jql=project%20%3D%20COM")?.absoluteString, "https://minitok.atlassian.net")
         XCTAssertEqual(JiraConnections.normalizedSite("acme.atlassian.net/browse/PAY-1")?.absoluteString, "https://acme.atlassian.net")

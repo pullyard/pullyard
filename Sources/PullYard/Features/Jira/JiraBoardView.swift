@@ -1251,12 +1251,14 @@ struct JiraIssueOverlay: View {
     let issue: JiraIssue
     let onClose: () -> Void
     let onChange: (JiraIssue) -> Void
+    // The caches below are keyed by the work item's address: two Jira sites can share a key.
     @State private var trail: [JiraIssue] = []
     @State private var current: JiraIssue?
     @State private var details: [String: JiraIssue] = [:]
     @State private var parents: [String: JiraIssue] = [:]
     @State private var children: [String: [JiraIssue]] = [:]
     @State private var errors: [String: String] = [:]
+    @State private var denied: Set<String> = []
     @State private var implementing = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
@@ -1265,7 +1267,7 @@ struct JiraIssueOverlay: View {
     private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var shown: JiraIssue { current ?? issue }
-    private var full: JiraIssue? { details[shown.key] }
+    private var full: JiraIssue? { details[shown.url] }
     /// The ticket is scrolled past its own header: shows the pinned title bar (glass only).
     @State private var scrolled = false
 
@@ -1339,34 +1341,49 @@ struct JiraIssueOverlay: View {
         .background {
             Button("Close") { trail.isEmpty ? onClose() : back() }.keyboardShortcut(.cancelAction).hidden()
         }
-        .task(id: shown.key) { await load(shown) }
+        .task(id: shown.url) { await load(shown) }
     }
 
     private func load(_ target: JiraIssue) async {
-        let key = target.key
-        guard details[key] == nil || children[key] == nil,
-              let client = JiraConnections.shared.client(for: target.connectionID ?? issue.connectionID) else { return }
-        let connection = target.connectionID ?? issue.connectionID
-        async let detail = client.issueWithParent(key)
-        async let kids = client.children(of: key)
-        do {
-            var (loaded, parent) = try await detail
-            loaded.connectionID = connection
-            details[key] = loaded
-            if var parent {
-                parent.connectionID = connection
-                parents[key] = parent
+        let id = target.url
+        guard details[id] == nil || children[id] == nil else { return }
+        errors[id] = nil
+        denied.remove(id)
+        let store = JiraConnections.shared
+        var failure: String?
+        for connection in JiraLinks.connections(for: target, preferred: issue.connectionID, in: store.connections) {
+            guard let client = store.client(for: connection.id) else {
+                failure = "\(connection.name) has no token. Reconnect it in Settings → Integrations."
+                continue
             }
-        } catch is CancellationError {
-            return
-        } catch {
-            errors[key] = error.localizedDescription
+            do {
+                try await load(target, from: client, connection: connection.id)
+                return
+            } catch {
+                if Task.isCancelled { return }
+                // No access with this account: another one on the same site may have it.
+                if let status = (error as? APIError)?.status, status == 403 || status == 404 { continue }
+                failure = error.localizedDescription
+            }
         }
-        let found = (try? await kids) ?? []
-        var merged = found
-        for sub in details[key]?.subtasks ?? [] where !merged.contains(where: { $0.key == sub.key }) { merged.append(sub) }
+        if let failure { errors[id] = failure } else { denied.insert(id) }
+    }
+
+    private func load(_ target: JiraIssue, from client: JiraClient, connection: String) async throws {
+        let id = target.url
+        async let detail = client.issueWithParent(target.key)
+        async let kids = client.children(of: target.key)
+        var (loaded, parent) = try await detail
+        loaded.connectionID = connection
+        details[id] = loaded
+        if var parent {
+            parent.connectionID = connection
+            parents[id] = parent
+        }
+        var merged = (try? await kids) ?? []
+        for sub in loaded.subtasks ?? [] where !merged.contains(where: { $0.key == sub.key }) { merged.append(sub) }
         withAnimation(Motion.fade) {
-            children[key] = merged.map { child in
+            children[id] = merged.map { child in
                 var c = child
                 c.connectionID = connection
                 return c
@@ -1376,24 +1393,33 @@ struct JiraIssueOverlay: View {
 
     private func open(_ key: String) {
         guard key != shown.key else { return }
-        let connection = shown.connectionID ?? issue.connectionID
-        let target = details[key]
-            ?? children[shown.key]?.first { $0.key == key }
-            ?? parents[shown.key].flatMap { $0.key == key ? $0 : nil }
-            ?? details[shown.key]?.links?.first { $0.issue.key == key }?.issue
+        let connection = full?.connectionID ?? shown.connectionID ?? issue.connectionID
+        let target = details[shown.siteBase + "/browse/" + key]
+            ?? children[shown.url]?.first { $0.key == key }
+            ?? parents[shown.url].flatMap { $0.key == key ? $0 : nil }
+            ?? details[shown.url]?.links?.first { $0.issue.key == key }?.issue
             ?? JiraBoardModel.shared.snap.issues.first { $0.key == key && $0.connectionID == connection }
             ?? JiraIssue(key: key, summary: shown.parentKey == key ? shown.parentSummary ?? "" : "", status: "", statusCategory: "",
                          type: shown.parentKey == key ? shown.parentType : nil, priority: nil, assignee: nil, assigneeAvatar: nil,
                          reporter: nil, description: "", url: shown.siteBase + "/browse/" + key, updated: nil)
         var next = target
         next.connectionID = connection
+        show(next)
+    }
+
+    private func openLink(_ linked: JiraIssue) {
+        guard linked.url != shown.url else { return }
+        show(details[linked.url] ?? linked)
+    }
+
+    private func show(_ next: JiraIssue) {
         trail.append(full ?? shown)
         current = next
     }
 
     private func back() {
         guard let previous = trail.popLast() else { return }
-        current = trail.isEmpty && previous.key == issue.key ? nil : previous
+        current = trail.isEmpty && previous.url == issue.url ? nil : previous
     }
 
     @ViewBuilder
@@ -1415,21 +1441,26 @@ struct JiraIssueOverlay: View {
                                 .padding(.horizontal, 18)
                                 .padding(.top, 12)
                         }
-                        JiraIssueCard(
-                            issue: full ?? shown,
-                            flat: true,
-                            onImplement: { withAnimation(Motion.fade) { implementing = true } },
-                            onClose: onClose,
-                            loadingDetails: full == nil && errors[shown.key] == nil,
-                            editable: true,
-                            onOpenRelated: open,
-                            children: children[shown.key]
-                        ) { updated in
-                            details[updated.key] = updated
-                            onChange(updated)
+                        if denied.contains(shown.url) {
+                            JiraNoAccessView(issue: shown, onClose: onClose)
+                        } else {
+                            JiraIssueCard(
+                                issue: full ?? shown,
+                                flat: true,
+                                onImplement: { withAnimation(Motion.fade) { implementing = true } },
+                                onClose: onClose,
+                                loadingDetails: full == nil && errors[shown.url] == nil,
+                                editable: true,
+                                onOpenRelated: open,
+                                children: children[shown.url]
+                            ) { updated in
+                                details[updated.url] = updated
+                                if updated.siteBase == issue.siteBase { onChange(updated) }
+                            }
+                            .opensJiraLinks(openLink)
+                            .id(shown.url)
                         }
-                        .id(shown.key)
-                        if let error = errors[shown.key] {
+                        if let error = errors[shown.url] {
                             Label(error, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syRed)
                                 .padding(.horizontal, 18).padding(.bottom, 12)
                         }

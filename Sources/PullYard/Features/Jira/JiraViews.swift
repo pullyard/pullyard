@@ -414,6 +414,7 @@ struct JiraTab: View {
                 JiraIssueCard(issue: issue, editable: true, manual: manual, onOpen: { withAnimation(Motion.fade) { opened = issue } }, onUnlink: { unlink(key) }, onHide: manual ? nil : { hide(key) }, onCollapse: primary ? nil : { open.remove(key) }) { updated in
                     if let i = issues.firstIndex(where: { $0.key == updated.key }) { issues[i] = updated }
                 }
+                .opensJiraLinks { linked in withAnimation(Motion.fade) { opened = linked.url == issue.url ? issue : linked } }
             } else {
                 JiraIssueRow(issue: issue, onHide: manual ? nil : { hide(key) }) { open.insert(key) }
             }
