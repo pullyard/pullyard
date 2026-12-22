@@ -358,11 +358,21 @@ final class WebChatWebView: WKWebView {
 
     weak var dropChat: ChatSession?
 
+    /// ⌘V while the transcript has focus: a copied picture is attached like a dropped one
+    /// (the composer handles its own paste).
+    @objc func paste(_ sender: Any?) {
+        let images = ChatTextView.pastedImages(from: .general)
+        // The transcript is read-only: without a picture there is nothing to paste here.
+        guard let chat = dropChat, !images.isEmpty else { return }
+        for image in images { chat.droppedItems.append(.image(image.data, image.type)) }
+    }
+
     private func carriesAttachment(_ sender: any NSDraggingInfo) -> Bool {
         guard dropChat != nil else { return false }
         let pb = sender.draggingPasteboard
         return pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             || pb.canReadItem(withDataConformingToTypes: [UTType.image.identifier])
+            || pb.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -393,6 +403,18 @@ final class WebChatWebView: WKWebView {
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         if !urls.isEmpty {
             chat.droppedItems.append(contentsOf: urls.map { .file($0) })
+            return true
+        }
+        // Photos (and other apps) drag "file promises": the file is written on request.
+        if let promises = pb.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver], !promises.isEmpty {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PullYardDrops", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for promise in promises {
+                promise.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: .main) { url, error in
+                    guard error == nil else { return }
+                    MainActor.assumeIsolated { chat.droppedItems.append(.file(url)) }
+                }
+            }
             return true
         }
         for item in pb.pasteboardItems ?? [] {

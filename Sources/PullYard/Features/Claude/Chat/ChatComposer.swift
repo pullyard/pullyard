@@ -43,7 +43,11 @@ final class ChatTextView: NSTextView {
         if !urls.isEmpty { return [] }
         let types = pb.types ?? []
         let rich = types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html)
-        if rich, pb.string(forType: .string)?.isEmpty == false { return [] }
+        // Copy Image in a browser or messenger puts the picture next to HTML whose text is just
+        // the image's link (or nothing): that is a picture, not a rich-text document.
+        let plain = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let justALink = plain.isEmpty || (!plain.contains(" ") && (plain.hasPrefix("http://") || plain.hasPrefix("https://") || plain.hasPrefix("file://")))
+        if rich, !justALink { return [] }
         for t in [NSPasteboard.PasteboardType.png, .init(UTType.jpeg.identifier), .init(UTType.gif.identifier), .init(UTType.webP.identifier), .init(UTType.heic.identifier), .tiff] {
             if let data = pb.data(forType: t), let type = UTType(t.rawValue), let out = image(data, type: type) { return [out] }
         }
@@ -165,6 +169,7 @@ struct CompletionItem: Identifiable, Hashable {
 }
 
 struct ChatComposer: View {
+    private var gate = SectionGate()
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var colorScheme
     @State private var historyIndex: Int?
@@ -214,8 +219,10 @@ struct ChatComposer: View {
                 consumeDrops()
             }
             .background {
-                Button("") { cycleMode() }.keyboardShortcut(.tab, modifiers: .shift).hidden()
-                Button("") { focusToken += 1 }.keyboardShortcut("j", modifiers: [.command]).hidden()
+                if !gate.hidden {
+                    Button("") { cycleMode() }.keyboardShortcut(.tab, modifiers: .shift).hidden()
+                    Button("") { focusToken += 1 }.keyboardShortcut("j", modifiers: [.command]).hidden()
+                }
             }
     }
 

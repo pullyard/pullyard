@@ -3,6 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ChatView: View {
+    /// Shortcuts stay off while the Agents section is hidden (kept alive behind another one).
+    private var gate = SectionGate()
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -57,7 +59,9 @@ struct ChatView: View {
         .overlay { ChatDropOverlay(active: chat.dropTargeted) }
         .task(id: tab.id) { tab.loadPendingHistory() }
         .background {
-            Button("") { search.open = true }.keyboardShortcut("f", modifiers: [.command]).hidden()
+            if !gate.hidden {
+                Button("") { search.open = true }.keyboardShortcut("f", modifiers: [.command]).hidden()
+            }
         }
         .onDrop(of: ChatDropDelegate.types, delegate: ChatDropDelegate(chat: chat))
     }

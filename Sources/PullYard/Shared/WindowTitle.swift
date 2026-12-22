@@ -15,11 +15,17 @@ private struct ColumnTitle: ViewModifier {
     let title: String
     let subtitle: String
 
+    private var gate = SectionGate()
+
     func body(content: Content) -> some View {
         let front = app.frontTitle
-        content
-            .navigationTitle(front?.title ?? title)
-            .navigationSubtitle(front?.subtitle ?? subtitle)
+        content.background {
+            if !gate.hidden {
+                Color.clear
+                    .navigationTitle(front?.title ?? title)
+                    .navigationSubtitle(front?.subtitle ?? subtitle)
+            }
+        }
     }
 }
 
@@ -27,13 +33,17 @@ private struct DetailTitleModifier: ViewModifier {
     @Environment(AppModel.self) private var app
     @Environment(\.detailKey) private var key
     @Environment(\.inEdgePanel) private var inEdgePanel
+    private var gate = SectionGate()
     let title: String
     let subtitle: String
 
     func body(content: Content) -> some View {
         content
-            .navigationTitle(title)
-            .navigationSubtitle(subtitle)
+            .background {
+                if !gate.hidden {
+                    Color.clear.navigationTitle(title).navigationSubtitle(subtitle)
+                }
+            }
             .onChange(of: DetailTitle(key: key ?? "", title: title, subtitle: subtitle), initial: true) { _, value in
                 publish(value)
             }
@@ -41,7 +51,7 @@ private struct DetailTitleModifier: ViewModifier {
     }
 
     private func publish(_ value: DetailTitle) {
-        guard !inEdgePanel, key != nil, app.frontDetailKey == value.key, app.detailTitle != value else { return }
+        guard !inEdgePanel, !gate.hidden, key != nil, app.frontDetailKey == value.key, app.detailTitle != value else { return }
         app.detailTitle = value
     }
 }

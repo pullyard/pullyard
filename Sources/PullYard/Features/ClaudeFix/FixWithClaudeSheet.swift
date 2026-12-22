@@ -4,17 +4,6 @@ enum FixSource: Hashable {
     case reviewer, composed, ci
 }
 
-/// Where the fix prompt goes: a new agent session (folder, worktree, Open in, Mode) or a session
-/// that already exists (an open agent tab, or a past session of this repo from history).
-enum FixDestination: Hashable {
-    case new, existing
-}
-
-enum FixSessionChoice: Hashable {
-    case tab(UUID)
-    case history(String)
-}
-
 struct FixWithClaudeSheet: View {
     let model: PRDetailModel
     let pr: PullRequestDetail
@@ -45,8 +34,8 @@ struct FixWithClaudeSheet: View {
     @State private var tickets: [JiraIssue] = []
     @State private var installing = false
     @State private var claudeInstalled = ClaudeLauncher.claudeBinary != nil
-    @State private var destination: FixDestination = .new
-    @State private var sessionChoice: FixSessionChoice?
+    @State private var destination: SessionDestination = .new
+    @State private var sessionChoice: AgentSessionChoice?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var allFailing: [CheckContext] { CIFailureCollector.failing(pr.checks) }
@@ -123,7 +112,7 @@ struct FixWithClaudeSheet: View {
             .toggleStyle(.checkbox)
             .onChange(of: options.push) { _, push in if !push { options.replyAndResolve = false } }
             promptEditor
-            destinationPicker
+            AgentSessionDestinationPicker(selection: $destination)
             if destination == .existing {
                 sessionList
                 if !claudeInstalled {
@@ -368,172 +357,11 @@ struct FixWithClaudeSheet: View {
 
     // MARK: - Destination: new or existing session
 
-    @ViewBuilder
-    private var destinationPicker: some View {
-        if PRGlass.isOn(reduceTransparency) {
-            GlassSegmented(selection: $destination, options: [(FixDestination.new, "New session"), (FixDestination.existing, "Existing session")])
-        } else {
-            Picker("", selection: $destination) {
-                Text("New session").tag(FixDestination.new)
-                Text("Existing session").tag(FixDestination.existing)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-        }
-    }
-
-    /// True when `path` is the PR's local clone, inside it (e.g. `.claude/worktrees/pr-N`) or a
-    /// legacy sibling worktree folder. Without a detected clone: same folder name as the repo.
-    private func inRepo(_ path: String) -> Bool {
-        let p = URL(fileURLWithPath: path).standardizedFileURL.path
-        guard let folder else { return (p as NSString).lastPathComponent.lowercased() == model.ref.repo.name.lowercased() }
-        let f = URL(fileURLWithPath: folder).standardizedFileURL.path
-        return p == f || p.hasPrefix(f + "/") || p.hasPrefix(f + "-worktrees/")
-    }
-
-    /// Open agent tabs, this repo's first (then most recently started).
-    private var openTabs: [ClaudeTab] {
-        app.claude.tabs.sorted { a, b in
-            let ra = inRepo(a.folder), rb = inRepo(b.folder)
-            if ra != rb { return ra }
-            return a.startedAt > b.startedAt
-        }
-    }
-
-    /// Past sessions of this repo that are not open in a tab, newest first.
-    private var historySessions: [ClaudeSessionInfo] {
-        let open = Set(app.claude.tabs.map(\.sessionId))
-        return app.claude.projects
-            .filter { inRepo($0.path) }
-            .flatMap(\.sessions)
-            .filter { !open.contains($0.id) && !$0.archived }
-            .sorted { $0.modified > $1.modified }
-            .prefix(10)
-            .map { $0 }
-    }
+    /// The PR's local clone (and anything inside it); without a detected clone, a folder named like the repo.
+    private var sessionMatch: AgentSessionMatch { AgentSessionMatch(folder: folder, name: model.ref.repo.name) }
 
     private var sessionList: some View {
-        let tabs = openTabs
-        let history = historySessions
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("Send to").font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
-            PYScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    if tabs.isEmpty && history.isEmpty {
-                        Text(app.claude.loadingProjects ? "Loading sessions…" : "No open agent sessions and no past sessions for this repository")
-                            .font(.syCallout)
-                            .foregroundStyle(Color.syDim)
-                            .padding(6)
-                    }
-                    if !tabs.isEmpty {
-                        sectionHeader("Open")
-                        ForEach(tabs) { tab in
-                            sessionRow(.tab(tab.id), title: tab.title, folder: tab.folder, detail: stateTitle(tab), dot: stateColor(tab), disabled: tab.chat == nil, disabledReason: "Terminal sessions can’t receive prompts from here")
-                        }
-                    }
-                    if !history.isEmpty {
-                        sectionHeader("Recent in \(model.ref.repo.name)")
-                        ForEach(history) { s in
-                            sessionRow(.history(s.id), title: AgentSessionPrefs.shared.title(s), folder: s.cwd, detail: Fmt.rel(s.modified), dot: .syDim, disabled: false, disabledReason: nil)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(4)
-            }
-            .frame(height: 170)
-            .glassCardOr(radius: 8)
-        }
-        .task { await app.claude.reloadProjects(force: false) }
-        .onAppear(perform: preselectSession)
-        .onChange(of: tabs.map(\.id)) { preselectSession() }
-    }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.syCaption2.weight(.semibold))
-            .foregroundStyle(Color.syDim)
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
-    }
-
-    private func sessionRow(_ choice: FixSessionChoice, title: String, folder: String, detail: String, dot: Color, disabled: Bool, disabledReason: String?) -> some View {
-        let selected = sessionChoice == choice
-        let glass = PRGlass.isOn(reduceTransparency)
-        return Button {
-            sessionChoice = choice
-        } label: {
-            HStack(spacing: 8) {
-                Circle().fill(dot).frame(width: 7, height: 7)
-                Text(title.isEmpty ? "Untitled session" : title)
-                    .font(.syCallout.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(disabled ? Color.syDim : Color.syText)
-                    .lineLimit(1)
-                Text((folder as NSString).lastPathComponent)
-                    .font(.syCaption)
-                    .foregroundStyle(Color.syMuted)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(disabled ? "Terminal" : detail)
-                    .font(.syCaption)
-                    .foregroundStyle(Color.syDim)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background {
-                if selected {
-                    if glass {
-                        GlassSelection()
-                    } else {
-                        RoundedRectangle(cornerRadius: 6).fill(Color.syAccent.opacity(0.14))
-                    }
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(disabled ? (disabledReason ?? "") : folder)
-        .accessibilityLabel("\(title), \((folder as NSString).lastPathComponent), \(disabled ? "terminal, unavailable" : detail)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func stateColor(_ tab: ClaudeTab) -> Color {
-        switch tab.state {
-        case .working: return .syAccent
-        case .waiting: return .syAmber
-        case .active: return .syGreen
-        case .sleeping, .stopped: return .syDim
-        }
-    }
-
-    private func stateTitle(_ tab: ClaudeTab) -> String {
-        switch tab.state {
-        case .working: return "Working"
-        case .waiting: return "Waiting for you"
-        case .active: return "Idle"
-        case .sleeping: return "Asleep"
-        case .stopped: return "Stopped"
-        }
-    }
-
-    /// Keeps a valid choice: the first chat tab of this repo, else the newest past session.
-    private func preselectSession() {
-        switch sessionChoice {
-        case .tab(let id)? where app.claude.tabs.contains(where: { $0.id == id && $0.chat != nil }): return
-        case .history(let id)? where historySessions.contains(where: { $0.id == id }): return
-        default: break
-        }
-        if let tab = openTabs.first(where: { $0.chat != nil && inRepo($0.folder) }) {
-            sessionChoice = .tab(tab.id)
-        } else if let s = historySessions.first {
-            sessionChoice = .history(s.id)
-        } else {
-            sessionChoice = openTabs.first(where: { $0.chat != nil }).map { .tab($0.id) }
-        }
+        AgentSessionList(choice: $sessionChoice, match: sessionMatch, historyTitle: "Recent in \(model.ref.repo.name)", emptyText: "No open agent sessions and no past sessions for this repository")
     }
 
     private var canSend: Bool {
@@ -555,26 +383,14 @@ struct FixWithClaudeSheet: View {
         }
     }
 
-    /// Sends the prompt to the chosen session: selects the open tab (or reopens the past
-    /// session), shows Agents, wakes the agent if asleep and sends; a busy agent queues it.
+    /// Sends the prompt to the chosen session (see `AgentSessionDestination.send`) and records
+    /// the fix so the PR page can follow it.
     private func sendToSession() {
-        let ws = app.claude
-        var tab: ClaudeTab?
-        switch sessionChoice {
-        case .tab(let id)?:
-            tab = ws.tabs.first { $0.id == id }
-        case .history(let id)?:
-            if let s = historySessions.first(where: { $0.id == id }) { tab = ws.resume(s, kind: .chat) }
-        case nil:
-            break
-        }
-        guard let tab, tab.chat != nil else {
-            error = "That session can’t receive prompts. Pick a chat session."
+        guard let tab = AgentSessionDestination.send(prompt, to: sessionChoice, match: sessionMatch, app: app) else {
+            error = AgentSessionDestination.unavailableMessage
             return
         }
-        ws.selectedTabID = tab.id
-        app.section = .claude
-        ws.send(prompt, to: tab)
+        let ws = app.claude
         let launch = CIFixLaunch(tabID: tab.id, target: .app, headOid: pr.headRefOid, at: Date())
         if source == .ci { ws.ciFixes[model.ref] = launch }
         ws.prFixes[model.ref] = launch

@@ -219,8 +219,7 @@ struct ClaudeProjectsColumn: View {
         .overlay { if ws.loadingProjects && ws.projects.isEmpty { SkeletonRows(avatar: false) } }
         .liveRefresh(updated: ws.projectsUpdated, refreshing: ws.loadingProjects) { await ws.reloadProjects() }
         .toolbarSearch(text: $query, prompt: "Search sessions")
-        .navigationTitle("Agents")
-        .navigationSubtitle(agentsSubtitle)
+        .modifier(SectionWindowTitle(title: "Agents", subtitle: agentsSubtitle))
         .panelToolbar {
             ToolbarItemGroup {
                 if FixTour.isAvailable {
@@ -661,21 +660,21 @@ struct ClaudeProjectsColumn: View {
         .rowAppear(s.id, ws.sessionRows)
         .id(s.id)
         .pyScrollID(s.id)
+        // One single-tap gesture only, so the click acts immediately (a count-2 gesture makes
+        // SwiftUI wait out the double-click interval first). The second click of a
+        // double-click arrives with clickCount 2 and also wakes the session.
         .onTapGesture {
             cursor = s.id
             listFocused = true
-            ws.resume(s)
-        }
-        // Double-click opens the session and wakes it straight away. Simultaneous, so a
-        // single click still opens instantly instead of waiting out the double-click delay.
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
             let tab = ws.resume(s)
-            if let chat = tab.chat {
-                chat.wake()
-            } else if !tab.running {
-                ws.restart(tab)
+            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                if let chat = tab.chat {
+                    chat.wake()
+                } else if !tab.running {
+                    ws.restart(tab)
+                }
             }
-        })
+        }
         .contextMenu { sessionMenu(s, children: children) }
     }
 
@@ -1757,8 +1756,7 @@ struct ClaudeWorkspaceView: View {
                 ClaudeEmptyState()
             }
         }
-        .navigationTitle(ws.selectedTab?.title ?? "Agents")
-        .navigationSubtitle(ws.selectedTab.map { Self.breadcrumb($0.folder) } ?? "")
+        .modifier(SectionWindowTitle(title: ws.selectedTab?.title ?? "Agents", subtitle: ws.selectedTab.map { Self.breadcrumb($0.folder) } ?? ""))
         .panelToolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if ws.selectedTab != nil {
@@ -3751,6 +3749,19 @@ enum AgentHeaderAction: String, CaseIterable, Identifiable {
         case .expandAll: return "rectangle.expand.vertical"
         case .sort: return "textformat.abc"
         case .archived: return showArchived ? "archivebox.fill" : "archivebox"
+        }
+    }
+}
+
+/// Window title from a background child, so a hidden, kept-alive section doesn't set it.
+struct SectionWindowTitle: ViewModifier {
+    let title: String
+    let subtitle: String
+    private var gate = SectionGate()
+
+    func body(content: Content) -> some View {
+        content.background {
+            if !gate.hidden { Color.clear.navigationTitle(title).navigationSubtitle(subtitle) }
         }
     }
 }

@@ -173,9 +173,7 @@ struct AppShell: View {
     init() { _ = Self.glassSidebarReset }
 
     private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
-    @AppStorage(SidebarRailToggle.key) private var rail = false
-    /// Icon-only rail: chosen with the sidebar's collapse button, or forced on narrow windows.
-    private var compact: Bool { rail || (windowWidth > 0 && windowWidth < Self.compactBelow) }
+    private var compact: Bool { windowWidth > 0 && windowWidth < Self.compactBelow }
     private var showsList: Bool { !(app.section == .overview && app.forge == nil) && app.section != .jira }
     private var storedSidebar: Binding<Double> { glass ? $glassSidebarStored : $sidebarStored }
     private var storedList: Binding<Double> { glass ? $glassListWidth : $listWidth }
@@ -209,13 +207,18 @@ struct AppShell: View {
                     } else {
                         ColumnResizeHandle(width: storedSidebar, range: 180...320, edge: .leading, reset: Double(glass ? Self.glassSidebarWidth : Self.sidebarWidth), gap: glass ? sideGap : nil)
                     }
+                    // The list column stays mounted (collapsed to zero width) on sections without
+                    // a list (Jira, Overview), so its kept-alive Agents sessions list survives
+                    // and switching back is instant. Padding goes inside the fixed width.
+                    ContentColumn()
+                        .modifier(ListColumnSurface(bare: true, padded: app.section != .claude))
+                        .frame(width: showsList ? effectiveListWidth : 0)
+                        .frame(maxHeight: .infinity)
+                        .opacity(showsList ? 1 : 0)
+                        .allowsHitTesting(showsList)
+                        .accessibilityHidden(!showsList)
+                        .clipped()
                     if showsList {
-                        // Padding goes inside the fixed width, so the column never overflows
-                        // into the sidebar or the content layer.
-                        ContentColumn()
-                            .modifier(ListColumnSurface(bare: true, padded: app.section != .claude))
-                            .frame(width: effectiveListWidth)
-                            .frame(maxHeight: .infinity)
                         ColumnResizeHandle(width: storedList, range: 280...(compact ? 320 : 560), edge: .leading, reset: listReset, gap: glass ? listGap : nil)
                     }
                 }
@@ -341,26 +344,61 @@ struct DetailColumn: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    /// Agents and Jira are built once and then kept mounted (hidden) while other sections are
+    /// shown: rebuilding them — the sessions, the web chat, the whole board — on every click is
+    /// what made switching sections lag. Everything else is still built on demand.
+    @State private var keptClaude = false
+    @State private var keptJira = false
+    @State private var keptRest = false
+
+    private var isClaude: Bool { app.section == .claude }
+    private var isJira: Bool { app.section == .jira }
+
     var body: some View {
-        if app.section == .claude, GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+        ZStack {
+            if keptClaude || isClaude {
+                claudeWorkspace.keepAlive(section: .claude)
+            }
+            if keptJira || isJira {
+                JiraBoardView()
+                    .surface(.panel)
+                    .modifier(DetailContentLayer())
+                    .keepAlive(section: .jira)
+            }
+            if keptRest || (!isClaude && !isJira) {
+                columns.modifier(DetailContentLayer())
+                    .keepAlive(group: .rest)
+            }
+        }
+        .onChange(of: app.section, initial: true) { old, _ in
+            if isClaude { keptClaude = true }
+            if isJira { keptJira = true }
+            if !isClaude && !isJira { keptRest = true }
+            // A hidden section keeps its views; drop keyboard focus so typing can't land in a
+            // hidden text field (e.g. the agents composer).
+            if old != app.section, old == .claude || old == .jira {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var claudeWorkspace: some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
             // Under glass the agents workspace lays out its own content layer (chat) and its
             // floating glass inspector, so the column itself stays transparent here.
             ClaudeWorkspaceView()
         } else {
-            columns.modifier(DetailContentLayer())
+            ClaudeWorkspaceView()
+                .surface(.panel)
+                .modifier(DetailContentLayer())
         }
     }
 
     @ViewBuilder
     private var columns: some View {
         Group {
-            if app.section == .claude {
-                ClaudeWorkspaceView()
-                    .surface(.panel)
-            } else if app.section == .jira {
-                JiraBoardView()
-                    .surface(.panel)
-            } else if app.section == .overview, app.forge == nil {
+            if app.section == .overview, app.forge == nil {
                 OverviewView()
             } else if app.forge != nil {
                 ForgeDetailColumn()
@@ -593,16 +631,10 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 list
                 footer
-                SidebarRailToggle(compact: compact)
             }
             .environment(\.sidebarGlass, true)
         } else {
-            list.safeAreaInset(edge: .bottom) {
-                VStack(spacing: 0) {
-                    footer
-                    SidebarRailToggle(compact: compact)
-                }
-            }
+            list.safeAreaInset(edge: .bottom) { footer }
         }
     }
 
@@ -1323,28 +1355,51 @@ extension IssueFilter {
 
 struct ContentColumn: View {
     @Environment(AppModel.self) private var app
+    /// The Agents sessions list is built once and kept mounted (hidden) while other lists are
+    /// shown, so coming back to Agents doesn't rebuild hundreds of session rows.
+    @State private var keptAgents = false
+    @State private var keptLists = false
+    /// The list shown by the kept-alive list layer: the current section, or the last non-Agents
+    /// one while Agents is on screen, so the hidden layer doesn't switch (and rebuild).
+    @State private var listSection: SidebarSection?
 
     var body: some View {
-        if app.forge != nil {
-            forgeContent
-        } else {
-            gitHubContent
+        let isAgents = app.section == .claude
+        ZStack {
+            if keptAgents || isAgents {
+                ClaudeProjectsColumn().keepAlive(section: .claude)
+            }
+            if keptLists || !isAgents {
+                Group {
+                    if app.forge != nil {
+                        forgeContent
+                    } else {
+                        gitHubContent
+                    }
+                }
+                .keepAlive(group: .rest)
+            }
+        }
+        .onChange(of: app.section, initial: true) {
+            if app.section == .claude { keptAgents = true } else { keptLists = true; listSection = app.section }
         }
     }
+
+    private var shown: SidebarSection? { listSection ?? app.section }
 
     @ViewBuilder
     private var forgeContent: some View {
         let account = app.account?.id ?? ""
-        switch app.section {
-        case .prs(let f) where app.forgeSupports(app.section):
+        switch shown {
+        case .prs(let f) where app.forgeSupports(shown):
             ForgeListView(kind: .pulls(f)).id("forge-pr-\(f.rawValue)-\(account)")
-        case .myPRsByRepo where app.forgeSupports(app.section):
+        case .myPRsByRepo where app.forgeSupports(shown):
             ForgeListView(kind: .pullsByProject).id("forge-pr-grouped-\(account)")
-        case .issues(let f) where app.forgeSupports(app.section):
+        case .issues(let f) where app.forgeSupports(shown):
             ForgeListView(kind: .issues(f)).id("forge-issue-\(f.rawValue)-\(account)")
-        case .notifications where app.forgeSupports(app.section):
+        case .notifications where app.forgeSupports(shown):
             ForgeInboxView().id("forge-inbox-\(account)")
-        case .repos where app.forgeSupports(app.section):
+        case .repos where app.forgeSupports(shown):
             ForgeReposView().id("forge-repos-\(account)")
         case .claude:
             ClaudeProjectsColumn()
@@ -1355,7 +1410,7 @@ struct ContentColumn: View {
 
     @ViewBuilder
     private var gitHubContent: some View {
-        switch app.section {
+        switch shown {
         case .notifications:
             NotificationsView()
         case .prs(let f):
@@ -1816,36 +1871,3 @@ private struct ListColumnHighlightOff: NSViewRepresentable {
     }
 }
 
-/// Small round button at the bottom of the sidebar: collapses it to the icon-only rail and back.
-/// The choice is remembered; narrow windows still force the rail on their own.
-struct SidebarRailToggle: View {
-    static let key = "shell.sidebarRail"
-    let compact: Bool
-    @AppStorage(SidebarRailToggle.key) private var rail = false
-    @State private var hover = false
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack {
-            if !compact { Spacer(minLength: 0) }
-            Button {
-                withAnimation(Motion.smooth) { rail.toggle() }
-            } label: {
-                Image(systemName: compact ? "chevron.right.2" : "chevron.left.2")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(hover ? Color.syText : Color.syDim)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(hover ? GlassChrome.hoverFill(dark: scheme == .dark) : Color.syText.opacity(0.04)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hover = $0 }
-            .help(compact ? "Expand the sidebar" : "Collapse the sidebar to icons")
-            .accessibilityLabel(compact ? "Expand the sidebar" : "Collapse the sidebar to icons")
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, compact ? 0 : 12)
-        .padding(.bottom, 8)
-        .padding(.top, 2)
-    }
-}

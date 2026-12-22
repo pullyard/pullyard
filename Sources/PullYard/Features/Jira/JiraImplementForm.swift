@@ -33,6 +33,9 @@ struct JiraImplementForm: View {
     /// The language the questions on screen are in, so a switch knows whether to translate them.
     @State private var questionsLanguage: JiraQuestionLanguage = .english
     @State private var translateRun: JiraPromptDraftRun?
+    /// New session (project, account, mode, worktree) or an existing one that keeps its own context.
+    @State private var destination: SessionDestination = .new
+    @State private var sessionChoice: AgentSessionChoice?
 
     private static let profileKey = "jira.implement.profile"
     private static let modeKey = "jira.implement.mode"
@@ -53,12 +56,22 @@ struct JiraImplementForm: View {
                 .padding(.bottom, 18)
             Divider()
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top, spacing: 12) {
-                    projectCard
-                    accountCard
+                AgentSessionDestinationPicker(selection: $destination)
+                if destination == .existing {
+                    AgentSessionList(
+                        choice: $sessionChoice,
+                        match: sessionMatch,
+                        historyTitle: "Recent in \(folder.map { ($0 as NSString).lastPathComponent } ?? "this project")",
+                        emptyText: "No open agent sessions and no past sessions for this project"
+                    )
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
+                        projectCard
+                        accountCard
+                    }
+                    modePicker
+                    worktreeToggle
                 }
-                modePicker
-                worktreeToggle
                 promptEditor
             }
             .padding(24)
@@ -512,8 +525,13 @@ struct JiraImplementForm: View {
 
     // MARK: Footer
 
+    /// Sessions of the chosen project folder come first; with no folder every open tab is listed.
+    private var sessionMatch: AgentSessionMatch { AgentSessionMatch(folder: folder, name: nil) }
+
     private var canStart: Bool {
-        folder != nil && !starting && !drafting && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasPrompt = !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if destination == .existing { return sessionChoice != nil && !drafting && hasPrompt }
+        return folder != nil && !starting && !drafting && hasPrompt
     }
 
     private var footer: some View {
@@ -526,6 +544,12 @@ struct JiraImplementForm: View {
             Spacer()
             if let startError {
                 Label(startError, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syRed).lineLimit(2)
+            } else if destination == .existing {
+                if sessionChoice == nil {
+                    Text("Choose a session to send to").font(.syCaption).foregroundStyle(Color.syMuted)
+                } else {
+                    Text("⌘↩").font(.syCaption.monospaced()).foregroundStyle(Color.syDim)
+                }
             } else if starting {
                 WakeLoader()
                 Text("Creating worktree\u{2026}").font(.syCaption).foregroundStyle(Color.syMuted)
@@ -534,13 +558,19 @@ struct JiraImplementForm: View {
             } else {
                 Text("⌘↩").font(.syCaption.monospaced()).foregroundStyle(Color.syDim)
             }
-            Button(action: start) {
-                Label("Start session", systemImage: "play.fill")
+            Button(action: destination == .existing ? sendToSession : start) {
+                if destination == .existing {
+                    Label("Send to session", systemImage: "paperplane.fill")
+                } else {
+                    Label("Start session", systemImage: "play.fill")
+                }
             }
             .buttonStyle(AgentGradientButtonStyle(enabled: canStart))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canStart)
-            .help(canStart ? "Start the session (⌘↩)" : "Choose a project first")
+            .help(destination == .existing
+                  ? (canStart ? "Send the prompt to the chosen session (⌘↩)" : "Choose a session first")
+                  : (canStart ? "Start the session (⌘↩)" : "Choose a project first"))
         }
     }
 
@@ -589,6 +619,21 @@ struct JiraImplementForm: View {
             onStarted()
             app.section = .claude
         }
+    }
+
+    /// Sends the prompt to the chosen session as is: it keeps its own folder, account, mode and checkout.
+    private func sendToSession() {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let tab = AgentSessionDestination.send(text, to: sessionChoice, match: sessionMatch, app: app) else {
+            startError = AgentSessionDestination.unavailableMessage
+            return
+        }
+        startError = nil
+        // Show the account the session runs under, so it is visible in its project's section.
+        let claude = app.claude
+        if claude.accountFilter != nil, let id = tab.profile?.id { claude.accountFilter = id }
+        onStarted()
+        app.section = .claude
     }
 
     static func defaultPrompt(_ issue: JiraIssue) -> String {
