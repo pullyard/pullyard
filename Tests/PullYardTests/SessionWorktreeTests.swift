@@ -93,6 +93,22 @@ final class SessionWorktreeTests: XCTestCase {
         XCTAssertTrue(SessionWorktree.isWorktree(path))
     }
 
+    func testFreshWorktreeStartsFromTheNewestDefaultBranch() async throws {
+        let origin = root.appendingPathComponent("origin.git").path, clone = root.appendingPathComponent("clone").path
+        try git(["clone", "--quiet", "--bare", repo, origin], in: root.path)
+        try git(["clone", "--quiet", origin, clone], in: root.path)
+        XCTAssertEqual(SessionWorktree.defaultBranch(in: clone), "develop")
+        try git(["checkout", "--quiet", "-b", "other"], in: clone)
+        try git(["commit", "--quiet", "--allow-empty", "-m", "other work"], in: clone)
+        try git(["commit", "--quiet", "--allow-empty", "-m", "newer"], in: repo)
+        try git(["push", "--quiet", origin, "develop"], in: repo)
+        let path = try await SessionWorktree.create(from: clone, title: "Fresh", fresh: true).get()
+        XCTAssertEqual(try git(["log", "-1", "--format=%s"], in: path), "newer")
+        XCTAssertFalse(Git.run(["rev-parse", "--abbrev-ref", "@{upstream}"], in: path).ok, "a push must not go to develop")
+        let plain = try await SessionWorktree.create(from: repo, title: "No remote", fresh: true).get()
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], in: plain), try git(["rev-parse", "HEAD"], in: repo))
+    }
+
     func testKeepsSubfolderOfTheProject() async throws {
         let path = try await create(from: repo + "/ios/App", title: "Watch app")
         XCTAssertTrue(path.hasSuffix("/ios/App"), path)

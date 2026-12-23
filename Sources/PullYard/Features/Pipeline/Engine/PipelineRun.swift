@@ -157,6 +157,8 @@ struct PipelineRun: Codable, Equatable, Identifiable {
     var auto: Bool?
     /// How often the run decided something by itself, see `PipelineMachine.alone`.
     var autoTries: [String: Int]?
+    /// The ordinary chat the user went on in, see `PipelineCenter.talk`.
+    var talkSession: String?
 
     init(id: UUID = UUID(), title: String, brief: String, ticket: String? = nil, kind: PipelineKind, project: String, worktree: String, branch: String? = nil, baseCommit: String? = nil, baseTree: String? = nil, profileID: String? = nil, models: [String: String] = [:], auto: Bool = false, now: Date = Date()) {
         self.id = id
@@ -208,6 +210,22 @@ struct PipelineRun: Codable, Equatable, Identifiable {
     }
 
     /// Everything the next agent needs besides its role: built by the app, not by the previous agent.
+    /// Unit scenarios the Builder proved, when `tree` is still the code it proved them on.
+    func provenByBuilder(tree: String?) -> [PipelineReport.Check] {
+        guard let tree, let build = stages.last(where: { $0.step == .build && $0.report != nil }), build.treeAfter == tree else { return [] }
+        let scenarios = lastReport(.plan)?.scenarios ?? []
+        return (build.report?.checks ?? []).filter { check in
+            // Without a plan there are no scenarios; with one, a unit test can't stand in for a look at the app.
+            check.passed && check.confirmed && check.claimed == .unit
+                && (scenarios.isEmpty || scenarios.contains { $0.id == check.scenario && $0.evidence == .unit })
+        }.map { check in
+            var check = check
+            check.keptFrom = build.round
+            check.detail = "Run by the Builder on this same code."
+            return check
+        }
+    }
+
     func handoff(for stage: PipelineStage) -> PipelineHandoff {
         let before = stages.prefix { $0.id != stage.id }
         let previous = before.last { $0.report != nil }

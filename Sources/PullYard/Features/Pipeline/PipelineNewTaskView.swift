@@ -19,19 +19,24 @@ struct PipelineChain: View {
     }
 
     var body: some View {
-        HStack(spacing: compact ? 5 : 7) {
-            ForEach(Array(kind.steps.enumerated()), id: \.element) { index, step in
-                if index > 0 { link(into: step) }
-                chip(step.title, icon: step.icon, color: step.color)
-                if step == .plan, !auto {
-                    arrow("arrow.right")
-                    approval
-                }
-            }
+        // Narrow places get a second line instead of cut-off ends.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: compact ? 5 : 7) { parts }.fixedSize()
+            FlowLayout(spacing: compact ? 5 : 7, lineSpacing: 7) { parts }
         }
-        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Steps: " + spoken)
+    }
+
+    private var parts: some View {
+        ForEach(Array(kind.steps.enumerated()), id: \.element) { index, step in
+            if index > 0 { link(into: step) }
+            chip(step.title, icon: step.icon, color: step.color)
+            if step == .plan, !auto {
+                arrow("arrow.right")
+                approval
+            }
+        }
     }
 
     private func link(into step: PipelineStep) -> some View {

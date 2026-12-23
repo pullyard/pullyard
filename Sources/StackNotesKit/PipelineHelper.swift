@@ -110,6 +110,22 @@ public enum PipelineHelper {
         private static let jira = StackNotesMCPServer.Server.tools.filter { ($0["name"] as? String)?.hasPrefix("jira_") == true }
         static let names = Set(jira.compactMap { $0["name"] as? String } + [reportTool])
 
+        private static func checks(_ description: String) -> [String: Any] {
+            ["type": "array", "description": description, "items": [
+                "type": "object",
+                "properties": [
+                    "scenario": ["type": "string", "description": "Id of the plan's scenario this checks, if there is one"],
+                    "title": ["type": "string"],
+                    "passed": ["type": "boolean"],
+                    "evidence": ["type": "string", "enum": evidence, "description": "How you checked it: unit for automated tests and commands, simulator or device when the app ran there"],
+                    "command": ["type": "string", "description": "The exact command you ran. PullYard looks it up in this session."],
+                    "device_id": ["type": "string", "description": "Id of the simulator, emulator or device. Required when evidence is simulator or device."],
+                    "detail": ["type": "string", "description": "For a failure: steps, expected and actual result"],
+                ],
+                "required": ["title", "passed", "evidence", "command"],
+            ]]
+        }
+
         public static func tools(role: String) -> [[String: Any]] {
             var props: [String: Any] = [
                 "verdict": ["type": "string", "enum": verdicts[role] ?? [], "description": "The result of this stage"],
@@ -118,7 +134,7 @@ public enum PipelineHelper {
                 "questions": ["type": "array", "items": ["type": "string"], "description": role == "build"
                     ? "What the user has to answer or do so you can go on. Required with BLOCKED."
                     : "Open questions for the user, if any"],
-                "follow_ups": ["type": "array", "items": ["type": "string"], "description": "Optional ideas that are not part of this task"],
+                "follow_ups": ["type": "array", "items": ["type": "string"], "description": "What was not checked or is left for a person, and ideas outside this task. The user sees this list at the end."],
             ]
             var required = ["verdict", "summary"]
             switch role {
@@ -129,26 +145,16 @@ public enum PipelineHelper {
                     "properties": [
                         "id": ["type": "string", "description": "Short and unique, e.g. S1"],
                         "title": ["type": "string"],
-                        "evidence": ["type": "string", "enum": evidence, "description": "The least evidence that is enough"],
+                        "evidence": ["type": "string", "enum": ["unit", "simulator"], "description": "The least evidence that is enough"],
                     ],
                     "required": ["id", "title", "evidence"],
                 ]]
                 required += ["plan_markdown", "scenarios"]
             case "test":
-                props["checks"] = ["type": "array", "description": "Every check you ran. Leave out a check you could not run and explain it in the summary; if you ran none, pass an empty list with NOT_TESTED.", "items": [
-                    "type": "object",
-                    "properties": [
-                        "scenario": ["type": "string", "description": "Id of the plan's scenario this checks, if there is one"],
-                        "title": ["type": "string"],
-                        "passed": ["type": "boolean"],
-                        "evidence": ["type": "string", "enum": evidence, "description": "How you checked it: unit for automated tests and commands, simulator or device when the app ran there"],
-                        "command": ["type": "string", "description": "The exact command you ran. PullYard looks it up in this session."],
-                        "device_id": ["type": "string", "description": "Id of the simulator, emulator or device. Required when evidence is simulator or device."],
-                        "detail": ["type": "string", "description": "For a failure: steps, expected and actual result"],
-                    ],
-                    "required": ["title", "passed", "evidence", "command"],
-                ]]
+                props["checks"] = checks("Every check you ran. Leave out a check you could not run and explain it in the summary; if you ran none, pass an empty list.")
                 required.append("checks")
+            case "build":
+                props["checks"] = checks("The unit scenarios of the plan you proved, on the final code. PullYard passes them on, so the Tester doesn't run them again.")
             case "review":
                 props["findings"] = ["type": "array", "description": "Problems that have to be fixed. Empty with GREEN.", "items": [
                     "type": "object",

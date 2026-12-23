@@ -144,9 +144,45 @@ final class PipelineEngineTests: XCTestCase {
         XCTAssertEqual(d.run.state, .ready)
     }
 
+    func testAnExplainedFindingGoesBackToReviewWithoutAnotherTest() throws {
+        var d = try start(.quick, auto: true)
+        try d.finish(.build, built, tree: "T1")
+        try d.finish(.test, pass)
+        try d.finish(.review, changes)
+        try d.finish(.build, built)
+        XCTAssertEqual(d.run.step, .review)
+        XCTAssertEqual(d.run.roundsUsed(.test), 1)
+    }
+
+    func testAutoRunDoesNotRepeatChecksThatPassed() throws {
+        for report: [String: Any] in [["verdict": "PASS", "checks": [check(true, scenario: "S1")]],
+                                      ["verdict": "NOT_TESTED", "checks": [check(true, scenario: "S1")]]] {
+            var d = try start(.full, auto: true)
+            try d.finish(.plan, planned.merging(["scenarios": [["id": "S1", "title": "Login", "evidence": "simulator"]]]) { a, _ in a })
+            try d.finish(.build, built, tree: "T1")
+            try d.finish(.test, report)
+            XCTAssertEqual(d.run.step, .review)
+            XCTAssertEqual(d.run.roundsUsed(.test), 1)
+            XCTAssertTrue(d.run.wentOn(without: .test), "the user still sees that it was not fully tested")
+        }
+    }
+
+    func testPlanKeepsSlowChecksFew() throws {
+        func plan(_ live: Int) throws -> PipelineReport {
+            let scenarios = (0..<live).map { ["id": "L\($0)", "title": "t", "evidence": "simulator"] }
+                + (0..<6).map { ["id": "U\($0)", "title": "t", "evidence": "unit"] }
+            return try PipelineReport.parse(step: .plan, json: planned.merging(["summary": "s", "scenarios": scenarios]) { a, _ in a })
+        }
+        XCTAssertEqual(try plan(2).scenarios.count, 8)
+        XCTAssertThrowsError(try PipelineReport.parse(step: .plan, json: planned.merging(["summary": "s", "scenarios": [["id": "S1", "title": "t", "evidence": "device"]]]) { a, _ in a })) {
+            XCTAssertTrue($0.localizedDescription.contains("only simulators"), "nobody could ever prove it")
+        }
+        XCTAssertThrowsError(try plan(3)) { XCTAssertTrue($0.localizedDescription.contains("at most 2")) }
+    }
+
     func testAutoRunStopsWhenItCannotGetFurther() throws {
         var blocked = try start(.quick, auto: true)
-        for _ in 0..<3 { try blocked.finish(.build, ["verdict": "BLOCKED", "questions": ["?"]]) }
+        for _ in 0..<2 { try blocked.finish(.build, ["verdict": "BLOCKED", "questions": ["?"]]) }
         XCTAssertEqual(blocked.run.gate?.kind, .blocked)
         XCTAssertEqual(blocked.effects, [.needsUser(blocked.run.gate!)])
 

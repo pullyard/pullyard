@@ -141,6 +141,80 @@ final class PipelinePolicyTests: XCTestCase {
         }
     }
 
+    func testOnlyTheTesterRunsTheAppAndNotForEver() throws {
+        let driving = ["cd \"$W/r2\"; export PATH=\"$HOME/.maestro/bin:$PATH\"; maestro --device A test a.yaml", "xcrun simctl boot A", "U=$(cat u); xcrun simctl install $U a.app", "flutter run -d A",
+                       "adb -s emulator-5554 shell input tap 1 2", "~/.maestro/bin/maestro hierarchy", "xcrun simctl io A screenshot a.png"]
+        for command in driving { XCTAssertTrue(PipelineAppDriving.drives(command), command) }
+        for command in ["xcrun simctl list devices", "xcrun simctl delete A", "xcrun simctl shutdown A", "flutter test test/a_test.dart", "flutter build ios --simulator", "grep -rn maestro .", "cat .maestro/a.yaml", "adb devices"] {
+            XCTAssertFalse(PipelineAppDriving.drives(command), command)
+        }
+        var place = place
+        func builder() -> Bool { PipelineRolePolicy.decide(.build, tool: "Bash", input: ["command": driving[0]], cwd: nil, place: place).isDenied }
+        XCTAssertFalse(builder(), "a prototype has no Tester")
+        place.testerFollows = true
+        XCTAssertTrue(builder())
+
+        let registry = PipelineAgentRegistry()
+        var time = Date()
+        registry.now = { time }
+        registry.register(token: "t", role: .test, place: place) { _ in nil }
+        func ask(_ command: String) throws -> String? {
+            registry.answer("pipeline_tool_check", stage: "t", args: try JSONSerialization.data(withJSONObject: ["tool_name": "Bash", "tool_input": ["command": command]]))?["decision"] as? String
+        }
+        XCTAssertEqual(try ask("xcrun simctl boot A"), "pass")
+        time += 20 * 60
+        XCTAssertEqual(try ask(driving[0]), "pass", "the build before it doesn't count")
+        time += 9 * 60
+        XCTAssertEqual(try ask(driving[0]), "pass")
+        time += 2 * 60
+        XCTAssertEqual(try ask(driving[0]), "deny")
+        XCTAssertEqual(try ask("xcrun simctl delete A"), "pass", "tidying up stays possible")
+        registry.register(token: "t", role: .test, place: place) { _ in nil }
+        for wait in [15, 9] {
+            XCTAssertEqual(try ask("tool/run_maestro.sh a.yaml"), "pass", "the first run may build")
+            time += TimeInterval(wait * 60)
+        }
+        time += 2 * 60
+        XCTAssertEqual(try ask("tool/run_maestro.sh a.yaml"), "deny")
+    }
+
+    func testFullCheckIsRefusedWhenCIRunsIt() throws {
+        let root = place.worktree
+        try FileManager.default.createDirectory(atPath: root + "/.github/workflows", withIntermediateDirectories: true)
+        func write(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: URL(fileURLWithPath: root + "/" + name)) }
+        try write("pubspec.yaml", """
+        name: app
+        melos:
+          scripts:
+            analyze:
+              run: pnpm --silent exec tsx scripts/verify.ts --only analyze
+            test:
+              description: Unit tests: all
+              run: pnpm --silent exec tsx scripts/verify.ts --only test
+            # The gate
+            verify:
+              description: Everything
+              run: pnpm --silent exec tsx scripts/verify.ts
+            verify:quick:
+              run: pnpm --silent exec tsx scripts/verify.ts --only analyze,format
+            build: dart run build_runner build
+        flutter:
+          uses-material-design: true
+        """)
+        XCTAssertFalse(bash("melos run verify"), "no CI known, so nobody else would run it")
+        try write(".github/workflows/verify.yml", "on:\n  pull_request:\njobs:\n  verify:\n")
+        for command in ["melos run verify", "export PATH=\"$HOME/.pub-cache/bin:$PATH\"; melos run verify > \"/a b/v.log\" 2>&1; echo \"exit $?\"",
+                        "cd \(root); pnpm --silent exec tsx scripts/verify.ts > \"$W/v.log\" 2>&1", "npx tsx ./scripts/verify.ts", "dart run melos run verify", "VERIFY_SLOTS=3 melos verify",
+                        "melos run test", "tsx scripts/verify.ts --only scripts,analyze,test", "bash -c 'melos run verify'", "flutter test", "fvm flutter test --reporter silent", "flutter test test"] {
+            XCTAssertTrue(bash(command), command)
+            XCTAssertTrue(bash(command, .test), command)
+        }
+        for command in ["melos run verify:quick", "melos run analyze", "tsx scripts/verify.ts --only analyze,format", "cat scripts/verify.ts", "grep -n verify pubspec.yaml", "sed -n 1,40p scripts/verify.ts",
+                        "flutter test test/a_test.dart", "flutter test test/features/stories", "flutter test --plain-name x", "cd packages/api && dart test", "melos run build", "flutter build ios", "echo melos run verify", "flutter test $FILES"] {
+            XCTAssertFalse(bash(command), command)
+        }
+    }
+
     // MARK: Launch
 
     private func repo() throws {

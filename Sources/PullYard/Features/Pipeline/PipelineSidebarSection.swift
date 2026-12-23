@@ -6,7 +6,6 @@ struct PipelineSidebarSection: View {
     let glass: Bool
 
     @AppStorage("agents.tasksCollapsed") private var collapsed = false
-    @State private var removing: PipelineRun?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,7 +21,7 @@ struct PipelineSidebarSection: View {
                 }
                 ForEach(collapsed ? [] : center.runs) { run in
                     let selected = !center.composing && center.selectedRunID == run.id
-                    PipelineRunRow(run: run, needsYou: center.needsYou(run), selected: selected, glass: glass)
+                    PipelineRunRow(run: run, archiving: center.archiving.contains(run.id), needsYou: center.needsYou(run), selected: selected, glass: glass)
                         .modifier(AgentRowChrome(glass: glass, glassRadius: 10, selected: selected, focused: false))
                         .onTapGesture { center.open(run.id) }
                         .accessibilityElement(children: .combine)
@@ -33,16 +32,7 @@ struct PipelineSidebarSection: View {
                 }
             }
         }
-        .confirmationDialog(
-            "Remove “\(removing?.title ?? "")” from the list?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            presenting: removing
-        ) { run in
-            Button("Remove", role: .destructive) { center.remove(run.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { run in
-            Text((run.canStop ? "The agent stops. " : "") + "The plan and the reports of this task are deleted. The code stays in \(run.worktree).")
-        }
+        .pipelineArchiveDialog(center, place: .list)
     }
 
     @ViewBuilder
@@ -54,17 +44,20 @@ struct PipelineSidebarSection: View {
         }
         Button("Show in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: run.worktree)]) }
         Divider()
-        Button("Remove from List…", systemImage: "trash", role: .destructive) { removing = run }
+        Button(run.canStop ? "Stop and Archive…" : "Archive…", systemImage: "archivebox", role: .destructive) { center.askArchive(run.id, from: .list) }
+            .disabled(center.archiving.contains(run.id))
     }
 }
 
 private struct PipelineRunRow: View {
     let run: PipelineRun
+    let archiving: Bool
     let needsYou: Bool
     let selected: Bool
     let glass: Bool
 
     private var status: String {
+        if archiving { return "Archiving" }
         if needsYou { return run.gate?.kind == .approvePlan ? "Approve plan" : "Needs you" }
         switch run.state {
         case .created: return "Starting"
@@ -81,7 +74,7 @@ private struct PipelineRunRow: View {
 
     var body: some View {
         HStack(spacing: glass ? 9 : 8) {
-            glyph.frame(width: 12, height: 14)
+            glyph.frame(width: 13, height: 14)
             Text(run.title)
                 .font(glass ? .sy(size: 13, weight: .semibold) : .syBody.weight(selected ? .semibold : .regular))
                 .foregroundStyle(Color.syText)
@@ -100,10 +93,12 @@ private struct PipelineRunRow: View {
 
     @ViewBuilder
     private var glyph: some View {
-        if needsYou {
+        if archiving {
+            PipelineSpinner(color: .syMuted, size: 12)
+        } else if needsYou {
             Circle().fill(Color.syAmber).frame(width: 7, height: 7)
         } else if run.isWorking || run.state == .created {
-            GlassSpinner(size: 11)
+            PipelineSpinner(color: run.step.color, size: 12)
         } else if run.state == .ready {
             Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.syGreen)
         } else {

@@ -51,6 +51,8 @@ enum PipelineAgentRole: String, CaseIterable {
 struct PipelineStagePlace: Equatable {
     let worktree: String
     let scratch: String
+    /// A Test step comes after this one, so the Builder has no reason to run the app itself.
+    var testerFollows = false
 }
 
 enum PipelineToolDecision: Equatable {
@@ -126,6 +128,8 @@ enum PipelineRolePolicy {
         case "Bash":
             guard let command = input["command"] as? String else { return .deny("Bash without a command.") }
             if let reason = PipelineShellRules.problem(in: command, role: role) { return .deny(reason) }
+            if role == .build, place.testerFollows, PipelineAppDriving.drives(command) { return .deny(PipelineAppDriving.builderReason) }
+            if let check = PipelineFullCheck.find(in: place.worktree), let reason = check.problem(in: command, cwd: cwd, root: place.worktree) { return .deny(reason) }
             return .pass
         case "Read", "Grep", "Glob":
             return PipelinePackageCaches.covers(tool: tool, input: input, cwd: cwd, place: place) ? .allow : .pass

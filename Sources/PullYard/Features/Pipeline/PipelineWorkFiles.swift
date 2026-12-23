@@ -18,6 +18,8 @@ enum PipelineWorkFiles {
         var plan: String?
         var patch: String?
         var changed: [String] = []
+        /// What changed since the last round of the same step; nil in the first one.
+        var since: [String]?
     }
 
     static func start(kind: PipelineKind, folder: String) throws -> Start {
@@ -62,6 +64,9 @@ enum PipelineWorkFiles {
             let copy = scratch.appendingPathComponent("changes.patch")
             try Data(PipelineSnapshot.patch(from: base, to: out.tree, in: run.worktree).utf8).write(to: copy, options: .atomic)
             out.patch = copy.path
+            if let last = run.stages.last(where: { $0.step == handoff.step && $0.report != nil })?.treeAfter {
+                out.since = try PipelineSnapshot.changes(from: last, to: out.tree, in: run.worktree).map(\.path)
+            }
         }
         return out
     }

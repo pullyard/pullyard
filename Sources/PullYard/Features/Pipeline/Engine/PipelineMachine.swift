@@ -259,7 +259,8 @@ struct PipelineMachine {
             guard after != run.baseTree else {
                 return ask(.missingOutput, step: .build, stage: stage.id, message: "The Builder reported DONE, but no file has changed.")
             }
-            next(after: .build)
+            // The Builder explained instead of changing anything: this exact code has already passed.
+            next(after: run.requires(.test) && run.passTree == after ? .test : .build)
         case .test:
             tested(stage, report, after)
         case .review:
@@ -379,7 +380,7 @@ struct PipelineMachine {
                 begin(gate.step, session: run.stages.last?.sessionID, message: PipelineRun.settledAlone)
             case .retry:
                 note("\(gate.step.title) started again without you")
-                begin(gate.step)
+                begin(gate.step, message: gate.kind == .missingOutput && gate.step == .build ? PipelineRun.nothingChanged : nil)
             case .accept:
                 note("Went on without a full \(gate.step.title)")
                 run.autoTries?["accept.\(gate.step.rawValue)"] = 1

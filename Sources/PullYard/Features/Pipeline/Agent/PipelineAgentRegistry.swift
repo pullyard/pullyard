@@ -17,8 +17,18 @@ final class PipelineAgentRegistry {
         let onReport: ReportHandler
         var onDenied: (@MainActor (_ tool: String, _ reason: String) -> Void)?
         var reported = false
+        /// When the Tester first touched the running app.
+        var drivingSince: Date?
+        var builtItself = false
+        var simulators: Set<String> = []
     }
 
+    var now: () -> Date = Date.init
+    /// The simulators on this Mac, read from their folders because this runs before every command.
+    var simulators: () -> Set<String> = {
+        let folder = NSHomeDirectory() + "/Library/Developer/CoreSimulator/Devices"
+        return Set(((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { UUID(uuidString: $0) != nil }.map { $0.lowercased() })
+    }
     private var stages: [String: Stage] = [:]
 
     /// `token` is the stage's own, made and saved by the engine. Registering it again (a resumed
@@ -26,6 +36,9 @@ final class PipelineAgentRegistry {
     func register(token: String, role: PipelineAgentRole, place: PipelineStagePlace, onDenied: (@MainActor (String, String) -> Void)? = nil, onReport: @escaping ReportHandler) {
         stages[token] = Stage(role: role, place: place, onReport: onReport, onDenied: onDenied)
     }
+
+    /// Simulators that existed while the stage worked. The Tester deletes its own before it reports.
+    func simulators(seenBy token: String) -> Set<String> { stages[token]?.simulators ?? [] }
 
     /// Ends the stage: from now on every tool call and report with this token is refused.
     func revoke(_ token: String) { stages[token] = nil }
@@ -39,9 +52,19 @@ final class PipelineAgentRegistry {
         switch tool {
         case PipelineHelper.hookTool:
             let name = args["tool_name"] as? String ?? ""
-            let decision: PipelineToolDecision = stage.reported && name != "mcp__\(StackNotesMCP.serverName)__\(PipelineHelper.reportTool)"
+            let input = args["tool_input"] as? [String: Any] ?? [:]
+            if stage.role == .test, name == "Bash" { stages[token]?.simulators.formUnion(simulators()) }
+            var late = false
+            if stage.role == .test, name == "Bash", let command = input["command"] as? String, PipelineAppDriving.drives(command) {
+                if let since = stage.drivingSince { late = now().timeIntervalSince(since) > PipelineAppDriving.testerTime } else if PipelineAppDriving.startsClock(command, builtBefore: stage.builtItself) {
+                    stages[token]?.drivingSince = now()
+                } else if PipelineAppDriving.buildsItself(command) {
+                    stages[token]?.builtItself = true
+                }
+            }
+            let decision: PipelineToolDecision = late && !stage.reported ? .deny(PipelineAppDriving.testerReason) : stage.reported && name != "mcp__\(StackNotesMCP.serverName)__\(PipelineHelper.reportTool)"
                 ? .deny("Your report was accepted and this stage is finished. Stop here.")
-                : PipelineRolePolicy.decide(stage.role, tool: name, input: args["tool_input"] as? [String: Any] ?? [:], cwd: args["cwd"] as? String, place: stage.place)
+                : PipelineRolePolicy.decide(stage.role, tool: name, input: input, cwd: args["cwd"] as? String, place: stage.place)
             switch decision {
             case .allow: return ["decision": "allow"]
             case .pass: return ["decision": "pass"]

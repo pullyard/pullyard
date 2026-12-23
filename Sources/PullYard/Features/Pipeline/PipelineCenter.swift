@@ -45,7 +45,12 @@ final class PipelineCenter {
     /// Steps the user is being asked about.
     var confirmRetry: PipelineStep?
     var confirmSkip: PipelineStep?
+    var archiveRequest: PipelineArchiveRequest?
+    /// Tasks whose leftovers are being deleted.
+    private(set) var archiving: Set<UUID> = []
     private var tabs: [UUID: ClaudeTab] = [:]
+    /// Ordinary chats that went on from a task.
+    private var talks: [UUID: ClaudeTab] = [:]
 
     @ObservationIgnored private weak var workspace: ClaudeWorkspace?
     @ObservationIgnored private let store: PipelineStore
@@ -163,6 +168,53 @@ final class PipelineCenter {
         if let tab = workspace?.selectedTab { Task { await tab.git.refresh() } }
     }
 
+    // MARK: Writing to a task
+
+    /// The step whose agent the user goes on with: it knows most about the code.
+    func talkSource(_ run: PipelineRun) -> PipelineStage? {
+        let known = run.stages.filter { $0.sessionID != nil }
+        return known.last { $0.step == .build } ?? known.last
+    }
+
+    /// While an agent of the task works, its own chat is the place to write.
+    func canTalk(_ run: PipelineRun) -> Bool { (run.state == .ready || run.isPaused) && talkSource(run) != nil }
+
+    /// Goes on with the task in an ordinary chat, without the limits of a step.
+    func talk(_ text: String, run id: UUID) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !archiving.contains(id), let run = runs.first(where: { $0.id == id }), canTalk(run), let ws = workspace else { return }
+        errors[id] = nil
+        let title = "Chat · \(run.title)"
+        let open = talks[id].flatMap { tab in ws.tabs.contains { $0 === tab } ? tab : nil }
+        if let tab = open ?? run.talkSession.flatMap({ ws.reopenChat($0, folder: run.worktree, title: title, configDir: configDir(run)) }) {
+            talks[id] = tab
+            ws.selectedTabID = tab.id
+            ws.send(text, to: tab)
+            return
+        }
+        guard let source = talkSource(run)?.sessionID, SessionRewind.sessionFile(id: source, configDir: configDir(run)) != nil else {
+            errors[id] = "The agent’s chat is no longer on this Mac. Start a new session in \(run.worktree)."
+            return
+        }
+        talks[id] = ws.forkChat(of: source, folder: run.worktree, title: title, configDir: configDir(run), prompt: PipelinePrompts.talk(text, run: run)) { [weak self] sid in
+            guard let self, let i = self.runs.firstIndex(where: { $0.id == id }) else { return }
+            self.runs[i].talkSession = sid
+            try? self.store.save(self.runs[i])
+        }
+    }
+
+    func openPullRequest(_ id: UUID) {
+        guard let run = runs.first(where: { $0.id == id }) else { return }
+        Task {
+            let folder = run.worktree
+            let (branch, target, remote) = await Task.detached(priority: .userInitiated) {
+                (Git.run(["branch", "--show-current"], in: folder, timeout: 10).out.trimmingCharacters(in: .whitespacesAndNewlines),
+                 SessionWorktree.defaultBranch(in: folder), Git.remote(folder))
+            }.value
+            talk(PipelinePrompts.pullRequest(run: run, branch: branch.isEmpty ? run.branch ?? "HEAD" : branch, target: target, remote: remote), run: id)
+        }
+    }
+
     // MARK: Acting
 
     func compose(_ draft: PipelineDraft) {
@@ -173,7 +225,17 @@ final class PipelineCenter {
     func clearError(_ run: UUID) { errors[run] = nil }
 
     func send(_ event: PipelineEvent, to run: UUID) {
+        guard !archiving.contains(run) else { return }
         errors[run] = nil
+        // Two agents must not change the same code: the chat the user went on in counts too.
+        switch event {
+        case .resume, .retry:
+            if let tab = talks[run], [.working, .waiting].contains(tab.state) {
+                errors[run] = "The chat “\(tab.title)” is still working on this code. Wait for it or stop it first."
+                return
+            }
+        default: break
+        }
         do { try apply(event, to: run) } catch { errors[run] = error.localizedDescription }
     }
 
@@ -188,19 +250,55 @@ final class PipelineCenter {
         tabs[stage.id]?.chat?.setUnattended(on)
     }
 
-    func remove(_ run: UUID) {
-        try? apply(.stop, to: run)
-        let before = work[run]
+    /// Looks at what the task left behind, then asks.
+    func askArchive(_ id: UUID, from place: PipelineArchiveRequest.Place) {
+        guard !archiving.contains(id), runs.contains(where: { $0.id == id }) else { return }
         Task {
+            guard let left = await leftovers(id), let run = runs.first(where: { $0.id == id }) else { return }
+            archiveRequest = PipelineArchiveRequest(run: run, left: left, place: place)
+        }
+    }
+
+    private func leftovers(_ id: UUID) async -> PipelineLeftovers? {
+        guard let run = runs.first(where: { $0.id == id }) else { return nil }
+        let own = Set(run.stages.compactMap { tabs[$0.id].map(ObjectIdentifier.init) } + [talks[id].map(ObjectIdentifier.init)].compactMap { $0 })
+        let others = runs.filter { $0.id != id }.map(\.worktree)
+            + (workspace?.tabs ?? []).filter { !own.contains(ObjectIdentifier($0)) && $0.pipeline == nil && (run.talkSession == nil || $0.sessionId != run.talkSession) }.map(\.folder)
+        let sessions = Set(run.stages.compactMap(\.sessionID) + [run.talkSession].compactMap { $0 }), config = configDir(run), files = store.folder(id)
+        return await Task.detached(priority: .userInitiated) {
+            PipelineCleanup.scan(run, files: files, chats: sessions.sorted().compactMap { SessionRewind.sessionFile(id: $0, configDir: config) }, others: others)
+        }.value
+    }
+
+    /// Stops the task and deletes everything it made. `keepCode` leaves its worktree.
+    func archive(_ id: UUID, keepCode: Bool) {
+        guard archiving.insert(id).inserted else { return }
+        archiveRequest = nil
+        errors[id] = nil
+        try? apply(.stop, to: id)
+        let before = work[id]
+        Task {
+            defer { archiving.remove(id) }
             await before?.value
-            await work[run]?.value
-            for tab in workspace?.tabs.filter({ $0.pipeline?.run == run }) ?? [] { workspace?.close(tab) }
-            do { try store.delete(run) } catch { errors[run] = error.localizedDescription; return }
-            for stage in runs.first(where: { $0.id == run })?.stages ?? [] { tabs[stage.id] = nil }
-            runs.removeAll { $0.id == run }
-            work[run] = nil
-            errors[run] = nil
-            if selectedRunID == run { selectedRunID = nil; selectedStageID = nil }
+            await work[id]?.value
+            let talk = runs.first { $0.id == id }?.talkSession
+            for tab in workspace?.tabs.filter({ $0.pipeline?.run == id || $0 === talks[id] || talk != nil && $0.sessionId == talk }) ?? [] {
+                guard await stop(tab) else { errors[id] = "The agent’s process could not be stopped, so nothing was deleted."; return }
+                workspace?.close(tab)
+            }
+            // The agent may have made more since the question.
+            guard let left = await leftovers(id) else { return }
+            if let problem = await Task.detached(priority: .userInitiated, operation: { PipelineCleanup.delete(left, keepCode: keepCode) }).value {
+                errors[id] = problem
+                return
+            }
+            for stage in runs.first(where: { $0.id == id })?.stages ?? [] { tabs[stage.id] = nil }
+            runs.removeAll { $0.id == id }
+            work[id] = nil
+            talks[id] = nil
+            errors[id] = nil
+            if selectedRunID == id { selectedRunID = nil; selectedStageID = nil }
+            await workspace?.reloadProjects()
         }
     }
 
@@ -208,7 +306,7 @@ final class PipelineCenter {
     func busy(_ folder: String) -> String? {
         let path = PipelineRolePolicy.real(folder)
         if let run = runs.first(where: { $0.state != .ready && $0.kind != .reviewOnly && PipelineRolePolicy.real($0.worktree) == path }) {
-            return "The task “\(run.title)” already works in this folder. Finish it or remove it from the list first."
+            return "The task “\(run.title)” already works in this folder. Finish or archive it first."
         }
         if let tab = workspace?.tabs.first(where: { $0.pipeline == nil && [.working, .waiting].contains($0.state) && PipelineRolePolicy.real($0.folder) == path }) {
             return "The session “\(tab.title)” is working in this folder. Wait for it or stop it first."
@@ -228,7 +326,7 @@ final class PipelineCenter {
                 if draft.kind != .reviewOnly, let problem = busy(chosen) { return problem }
                 folder = chosen
             } else if draft.kind == .reviewOnly { folder = draft.project } else {
-                folder = try await SessionWorktree.create(from: draft.project, title: title).get()
+                folder = try await SessionWorktree.create(from: draft.project, title: title, fresh: true).get()
             }
             let kind = draft.kind
             let start = try await Task.detached(priority: .userInitiated) { try PipelineWorkFiles.start(kind: kind, folder: folder) }.value
@@ -346,10 +444,10 @@ final class PipelineCenter {
             guard let tab = launchTab(for: stage, in: run, session: known), let chat = tab.chat else {
                 throw PipelineError(message: "The chat for this step could not be opened.")
             }
-            let place = PipelineStagePlace(worktree: ready.root, scratch: ready.scratch)
+            let place = PipelineStagePlace(worktree: ready.root, scratch: ready.scratch, testerFollows: run.kind.steps.contains(.test) && !run.skipped.contains(.test))
             var policy = try PipelineRolePolicy.launch(role: role, token: stage.token, place: place, guardFolder: folder.appendingPathComponent("guard", isDirectory: true), helper: helper, unattended: run.isAuto)
             if !role.runsCommands { policy.args += ["--add-dir", ready.scratch] }
-            policy.args += ["--append-system-prompt", PipelinePrompts.role(stage.step, auto: run.isAuto) + PipelinePrompts.files(ready, step: stage.step)]
+            policy.args += ["--append-system-prompt", PipelinePrompts.role(stage.step, auto: run.isAuto, full: PipelineFullCheck.find(in: ready.root), freeGB: PipelinePrompts.freeGB()) + PipelinePrompts.files(ready, step: stage.step)]
             PipelineAgentRegistry.shared.revoke(stage.token)
             PipelineAgentRegistry.shared.register(token: stage.token, role: role, place: place) { [weak self] json in
                 // Nil means accepted, so it must not fall through to a default text.
@@ -383,13 +481,28 @@ final class PipelineCenter {
     private func receive(_ json: [String: Any], stage: UUID, run: UUID) -> String? {
         guard let (r, s) = live(run, stage) else { return "This stage is over, so its report was not taken. Stop working." }
         do {
-            let report = try PipelineReport.parse(step: s.step, json: json)
-            if let problem = Self.uncovered(report, scenarios: r.handoff(for: s).scenarios) { return problem }
+            let scenarios = r.handoff(for: s).scenarios
+            let built = s.step == .test ? r.provenByBuilder(tree: s.treeBefore) : []
+            var report = try PipelineReport.parse(step: s.step, json: json, proven: !built.isEmpty || s.step == .test && r.lastReport(.test)?.checks.contains { $0.passed && $0.confirmed } == true)
+            report.add(built: built, scenarios: scenarios)
+            if s.step == .test, let last = r.stages.last(where: { $0.step == .test && $0.report != nil }) {
+                report.keep(from: last.report, round: last.round, scenarios: scenarios)
+            }
+            if let problem = Self.uncovered(report, scenarios: scenarios) { return problem }
             try apply(.report(stage: stage, report), to: run)
             return nil
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// A test the Builder ran before its last edit proves nothing about the final code.
+    static func afterLastEdit(_ items: [ChatItem]) -> [ChatItem] {
+        let edit = items.lastIndex { item in
+            if case .tool(let call) = item { return ["Edit", "MultiEdit", "Write", "NotebookEdit"].contains(call.name) }
+            return false
+        }
+        return edit.map { Array(items[($0 + 1)...]) } ?? items
     }
 
     /// PASS has to answer every scenario of the plan by its id. The agent can fix this itself.
@@ -434,20 +547,22 @@ final class PipelineCenter {
 
     /// Closes the agent, looks at what it left behind and tells the engine.
     private func end(_ stageID: UUID, run id: UUID, failure: String? = nil) async {
-        guard live(id, stageID) != nil else { return }
-        let ran = tabs[stageID]?.chat.map { PipelineEvidenceCheck.commands(in: $0.items) } ?? []
+        guard let (_, ending) = live(id, stageID) else { return }
+        let items = tabs[stageID]?.chat?.items ?? []
+        let ran = PipelineEvidenceCheck.commands(in: ending.step == .build ? Self.afterLastEdit(items) : items)
+        let simulators = PipelineAgentRegistry.shared.simulators(seenBy: ending.token)
         guard await close(stageID) else {
             try? apply(.ended(stage: stageID, .init(failure: "The agent’s process could not be stopped, so its work can’t be checked.")), to: id)
             return
         }
         guard let (run, stage) = live(id, stageID) else { return }
         let folder = run.worktree
-        let checks = stage.step == .test ? stage.report?.checks ?? [] : []
+        let checks = stage.report?.checks ?? []
         let seen = await Task.detached(priority: .userInitiated) {
-            (tree: try? PipelineSnapshot.tree(in: folder), git: try? PipelineSnapshot.gitState(in: folder), devices: PipelineEvidenceCheck.devices(for: checks, commands: ran))
+            (tree: try? PipelineSnapshot.tree(in: folder), git: try? PipelineSnapshot.gitState(in: folder), devices: PipelineEvidenceCheck.devices(for: checks, commands: ran, seen: simulators))
         }.value
         guard live(id, stageID) != nil, let r = runs.firstIndex(where: { $0.id == id }), let s = runs[r].stages.firstIndex(where: { $0.id == stageID }) else { return }
-        if stage.step == .test {
+        if stage.step == .test || stage.step == .build {
             runs[r].stages[s].report?.confirm { PipelineEvidenceCheck.confirms($0, commands: ran, devices: seen.devices) }
         }
         var out = PipelineEvent.Observation(tree: seen.tree, git: seen.git, failure: failure)

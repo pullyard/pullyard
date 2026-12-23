@@ -50,16 +50,21 @@ enum PipelineEvidenceCheck {
     }
 
     /// Devices this Mac knows, asked only when a check names one. Blocking.
-    static func devices(for checks: [PipelineReport.Check], commands: [Command]) -> Devices {
-        var out = Devices()
+    /// `seen` are simulators that existed during the stage and may be deleted by now.
+    static func devices(for checks: [PipelineReport.Check], commands: [Command], seen: Set<String> = []) -> Devices {
+        var out = Devices(simulators: seen)
         guard checks.contains(where: { $0.claimed == .simulator || $0.claimed == .device }) else { return out }
         struct Sims: Decodable { struct Device: Decodable { let udid: String }; let devices: [String: [Device]] }
         let sims = PipelineProcess.output("/usr/bin/xcrun", ["simctl", "list", "devices", "-j"], timeout: 20)
         if let list = try? JSONDecoder().decode(Sims.self, from: Data(sims.utf8)) {
-            out.simulators = Set(list.devices.values.flatMap { $0 }.map { $0.udid.lowercased() })
+            out.simulators.formUnion(list.devices.values.flatMap { $0 }.map { $0.udid.lowercased() })
         }
         // Asking adb starts its server, so only when Tester already used it.
         if commands.contains(where: { $0.text.contains("adb") || $0.text.contains("flutter") || $0.text.contains("gradlew") }) {
+            // An emulator the Tester has closed since is still in what adb printed then.
+            for command in commands where command.ok && command.text.contains("adb") {
+                for match in command.output.matches(of: #/(emulator-\d+)\s+device\b/#) { out.simulators.insert(String(match.1)) }
+            }
             let adb = NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb"
             for line in PipelineProcess.output(adb, ["devices"]).split(separator: "\n").dropFirst() {
                 let f = line.split(whereSeparator: \.isWhitespace)

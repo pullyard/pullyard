@@ -350,7 +350,7 @@ struct PipelineReportView: View {
                 if !report.scenarios.isEmpty { PipelineScenarioList(scenarios: report.scenarios) }
                 if !report.findings.isEmpty { PipelineFindingList(findings: report.findings) }
                 PipelineNoteList(title: "Questions", notes: report.questions)
-                PipelineNoteList(title: "For later", notes: report.followUps)
+                PipelineNoteList(title: "Not checked, or for later", notes: report.followUps)
                 if let plan = report.planMarkdown {
                     Divider()
                     MarkdownView(text: plan)
@@ -384,6 +384,7 @@ struct PipelineNoteList: View {
 struct PipelineReadyCard: View {
     let run: PipelineRun
     var onDiff: () -> Void
+    var onPullRequest: () -> Void
 
     private var findingsOnly: Bool { run.kind == .reviewOnly }
     private var tested: Bool { run.requires(.test) && run.passTree != nil }
@@ -395,7 +396,7 @@ struct PipelineReadyCard: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.syTitle3.weight(.semibold)).foregroundStyle(Color.syText).accessibilityAddTraits(.isHeader)
-                    Text(findingsOnly ? "The code was not changed." : "Nothing was committed or pushed. Look at the diff, then commit yourself.")
+                    Text(findingsOnly ? "The code was not changed." : "Nothing was committed or pushed. Look at the diff, then write below what to do next.")
                         .font(.syCallout).foregroundStyle(Color.syMuted)
                 }
                 warnings
@@ -408,9 +409,14 @@ struct PipelineReadyCard: View {
                 if !findings.isEmpty {
                     section(findingsOnly ? "Findings" : "Open findings") { PipelineFindingList(findings: findings) }
                 }
-                PipelineNoteList(title: "For later", notes: run.kind.steps.compactMap { run.lastReport($0) }.flatMap(\.followUps))
+                PipelineNoteList(title: "Not checked, or for later", notes: run.kind.steps.compactMap { run.lastReport($0) }.flatMap(\.followUps))
                 if !findingsOnly {
-                    Button("Review diff", action: onDiff).buttonStyle(AgentGradientButtonStyle())
+                    HStack(spacing: 10) {
+                        Button("Review diff", action: onDiff).buttonStyle(AgentGradientButtonStyle())
+                        Button(action: onPullRequest) { Label("Open pull request", systemImage: "arrow.triangle.pull") }
+                            .controlSize(.large)
+                            .help("An agent commits this task’s changes, pushes them and opens a pull request")
+                    }
                 }
             }
             .padding(18)

@@ -79,9 +79,18 @@ enum SessionWorktree {
         }.value
     }
 
+    /// The branch pull requests go to, as the clone knows it.
+    static func defaultBranch(in folder: String) -> String? {
+        let ref = Git.run(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], in: folder, timeout: 10)
+        let name = ref.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ref.ok && name.hasPrefix("origin/") ? String(name.dropFirst("origin/".count)) : nil
+    }
+
+    /// `fresh` starts from the newest default branch of origin instead of whatever is checked out,
+    /// so that commits of other work don't end up in the new branch. Offline, the last known state counts.
     /// Creates the worktree and returns the folder the session should run in
     /// (the same subfolder of the repo the session was opened on).
-    static func create(from folder: String, title: String) async -> Result<String, Error> {
+    static func create(from folder: String, title: String, fresh: Bool = false) async -> Result<String, Error> {
         await Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
             let top = Git.run(["rev-parse", "--show-toplevel"], in: folder, timeout: 10)
             let gitRoot = top.out.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,7 +107,12 @@ enum SessionWorktree {
             let name = slug(title) + "-" + String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(6))
             let path = URL(fileURLWithPath: root).appendingPathComponent(PRWorktrees.folder).appendingPathComponent(name).path
             PRWorktrees.excludeFolder(in: root)
-            let add = Git.run(["worktree", "add", "-b", "claude/" + name, path, "HEAD"], in: root, timeout: 120, mergeStderr: true)
+            var base = "HEAD"
+            if fresh, let branch = defaultBranch(in: root) {
+                _ = Git.run(["fetch", "--quiet", "origin", branch], in: root, timeout: 60)
+                if Git.run(["rev-parse", "--verify", "--quiet", "origin/\(branch)^{commit}"], in: root, timeout: 10).ok { base = "origin/" + branch }
+            }
+            let add = Git.run(["worktree", "add", "--no-track", "-b", "claude/" + name, path, base], in: root, timeout: 120, mergeStderr: true)
             guard add.ok else {
                 let message = add.out.trimmingCharacters(in: .whitespacesAndNewlines)
                 return .failure(GitError(message: message.isEmpty ? "git worktree add failed" : message))

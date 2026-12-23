@@ -286,6 +286,8 @@ struct ActivityTarget: Sendable {
 @MainActor
 enum SystemNotifications {
     static func deliver(identifier: String, content: UNMutableNotificationContent) {
+        // The notification centre crashes a process without an app bundle, such as the tests.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         UpdateNotifier.shared.install()
         if NSApp.isActive {
             switch NotificationRouter.decide(content.userInfo) {

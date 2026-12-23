@@ -925,6 +925,28 @@ final class ClaudeWorkspace {
         makeTab(folder: folder, kind: .chat, title: title, sessionId: sessionId, configDir: .some(configDir), pipeline: ref)
     }
 
+    /// An ordinary chat that knows everything a finished session knows. That session itself stays as it was.
+    func forkChat(of session: String, folder: String, title: String, configDir: String?, prompt: String, onSession: @escaping (String) -> Void) -> ClaudeTab {
+        let tab = makeTab(folder: folder, kind: .chat, title: title, sessionId: "", configDir: .some(configDir))
+        tab.pendingTitle = title
+        if let file = SessionRewind.sessionFile(id: session, configDir: configDir) { tab.chat?.loadHistory(from: file) }
+        let known = tab.chat?.onSessionId
+        tab.chat?.onSessionId = { sid in known?(sid); onSession(sid) }
+        startChat(tab, resume: session, fork: true, prompt: prompt, mode: nil)
+        return tab
+    }
+
+    /// Brings back an ordinary chat by its id. Nil when its history is gone.
+    func reopenChat(_ session: String, folder: String, title: String, configDir: String?) -> ClaudeTab? {
+        if let open = tab(forSession: session) { selectedTabID = open.id; return open }
+        guard let file = SessionRewind.sessionFile(id: session, configDir: configDir) else { return nil }
+        let tab = makeTab(folder: folder, kind: .chat, title: title, sessionId: session, configDir: .some(configDir))
+        tab.chat?.loadHistory(from: file)
+        tab.chat?.sessionId = session
+        tab.chat?.sleeping = true
+        return tab
+    }
+
     private func makeTab(folder: String, kind: ClaudeTabKind, title: String, sessionId: String, configDir: String?? = .none, environmentID: String? = nil, pipeline: PipelineTabRef? = nil) -> ClaudeTab {
         let tab = ClaudeTab(folder: folder, kind: kind, title: title, sessionId: sessionId, git: git(for: folder), configDir: configDir)
         tab.pipeline = pipeline

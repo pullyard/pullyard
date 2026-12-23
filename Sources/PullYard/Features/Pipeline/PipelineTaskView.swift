@@ -276,6 +276,12 @@ struct PipelineTaskView<Chat: View>: View {
                 .popover(isPresented: $showHelp, arrowEdge: .bottom) {
                     PipelineHelpView(kind: run.kind).frame(width: 560, height: 560)
                 }
+            if !run.isWorking, run.state != .created {
+                Button { center.askArchive(run.id, from: .task) } label: { Label(center.archiving.contains(run.id) ? "Archiving…" : "Archive", systemImage: "archivebox") }
+                    .disabled(center.archiving.contains(run.id))
+                    .help("Deletes the chats, worktree, simulators and files this task made. It asks first.")
+                    .pipelineArchiveDialog(center, place: .task)
+            }
             if run.isPaused {
                 Button("Resume") { center.send(.resume, to: run.id) }
                     .buttonStyle(AgentGradientButtonStyle())
@@ -369,6 +375,9 @@ struct PipelineTaskView<Chat: View>: View {
                     line
                 }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if center.canTalk(run) {
+                    PipelineTalkField(run: run, center: center).id(run.id)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -445,7 +454,7 @@ struct PipelineTaskView<Chat: View>: View {
     private var content: some View {
         if shownStep == .ready {
             if run.state == .ready {
-                PipelineReadyCard(run: run) { center.showDiff(run.id) }
+                PipelineReadyCard(run: run, onDiff: { center.showDiff(run.id) }, onPullRequest: { center.openPullRequest(run.id) })
             } else if run.state == .checking {
                 VStack(spacing: 12) {
                     GlassSpinner(size: 18)
@@ -465,6 +474,55 @@ struct PipelineTaskView<Chat: View>: View {
         } else {
             PipelineStepIntro(step: shownStep, note: run.skipped.contains(shownStep) ? "You skipped this step." : "This step has not started yet.")
         }
+    }
+}
+
+/// Writing to a task whose agents are done or stopped. The answer comes in an ordinary chat.
+private struct PipelineTalkField: View {
+    let run: PipelineRun
+    let center: PipelineCenter
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("Ask a question or say what to do, for example commit and push", text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.syBody)
+                .foregroundStyle(Color.syText)
+                .lineLimit(1...8)
+                .focused($focused)
+                .onSubmit(send)
+                .padding(.vertical, 5)
+                .accessibilityLabel("Message about this task")
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(empty ? Color.syMuted : Color.white)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(empty ? Color.syText.opacity(0.08) : Color.syAgentFill))
+            }
+            .buttonStyle(PYPress())
+            .disabled(empty)
+            .help("Send. Opens a chat that knows this task.")
+            .accessibilityLabel("Send")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.syText.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(focused ? Color.syAccent.opacity(0.6) : Color.syLine))
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private func send() {
+        guard !empty else { return }
+        let message = text
+        text = ""
+        center.talk(message, run: run.id)
     }
 }
 

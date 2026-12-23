@@ -54,6 +54,8 @@ struct PipelineReport: Codable, Equatable {
         var detail: String?
         /// Set by the app after it found the command in the session and the device on this Mac.
         var confirmed = false
+        /// The earlier round this result was kept from; the code was fixed elsewhere since.
+        var keptFrom: Int?
 
         var evidence: PipelineEvidence { confirmed ? claimed : .unconfirmed }
     }
@@ -64,6 +66,9 @@ struct PipelineReport: Codable, Equatable {
         let line: Int?
         let detail: String?
     }
+
+    /// Scenarios in a running app take minutes each, and every Test round repeats them.
+    static let liveScenarioLimit = 2
 
     let step: PipelineStep
     let verdict: Verdict
@@ -78,10 +83,33 @@ struct PipelineReport: Codable, Equatable {
 
     /// Marks each check the app could verify itself.
     mutating func confirm(_ verify: (Check) -> Bool) {
-        for i in checks.indices { checks[i].confirmed = verify(checks[i]) }
+        for i in checks.indices where checks[i].keptFrom == nil { checks[i].confirmed = verify(checks[i]) }
     }
 
-    static func parse(step: PipelineStep, json: [String: Any]) throws -> PipelineReport {
+    /// Fills scenarios a later round left out with what passed in the round before, and says so.
+    mutating func keep(from last: PipelineReport?, round: Int, scenarios: [Scenario]) {
+        guard step == .test, let last else { return }
+        for s in scenarios where !checks.contains(where: { $0.scenario == s.id }) {
+            let old = last.checks.filter { $0.scenario == s.id }
+            guard !old.isEmpty, old.allSatisfy({ $0.passed && $0.confirmed && $0.evidence.rank >= s.evidence.rank }) else { continue }
+            checks += old.map { check in
+                var check = check
+                check.keptFrom = check.keptFrom ?? round
+                check.detail = "Checked in round \(check.keptFrom ?? round), before the last fix."
+                return check
+            }
+        }
+    }
+
+    /// Takes over what the Builder proved on exactly this code.
+    mutating func add(built: [Check], scenarios: [Scenario]) {
+        guard step == .test else { return }
+        if scenarios.isEmpty { checks += built.filter { b in !checks.contains { $0.command == b.command } } }
+        for s in scenarios where !checks.contains(where: { $0.scenario == s.id }) { checks += built.filter { $0.scenario == s.id } }
+    }
+
+    /// `proven`: earlier results count, so a PASS needs no check of its own.
+    static func parse(step: PipelineStep, json: [String: Any], proven: Bool = false) throws -> PipelineReport {
         let allowed = Verdict.allowed(step)
         guard !allowed.isEmpty else { throw PipelineError(message: "This stage does not take a report.") }
         let choices = allowed.map(\.rawValue).joined(separator: ", ")
@@ -102,7 +130,15 @@ struct PipelineReport: Codable, Equatable {
             guard plan.utf8.count <= 400_000 else { throw PipelineError(message: "plan_markdown is too long. Keep it under 400 KB.") }
             report.planMarkdown = plan
             report.scenarios = try scenarios(json["scenarios"])
+            if let real = report.scenarios.first(where: { $0.evidence == .device }) {
+                throw PipelineError(message: "Scenario \(real.id) asks for a real device, but the Tester has only simulators. Use simulator if it can show this. If it can't, remove the scenario and put it into follow_ups as \"Check on a real device: …\".")
+            }
+            let live = report.scenarios.filter { $0.evidence != .unit }.count
+            guard live <= liveScenarioLimit else {
+                throw PipelineError(message: "scenarios has \(live) for a simulator or device; at most \(liveScenarioLimit) are allowed because each takes minutes. Keep the most important ones, prove the rest with unit, or leave them to the user in the plan.")
+            }
         case .build:
+            report.checks = try checks(json["checks"])
             if verdict == .blocked, report.questions.isEmpty {
                 throw PipelineError(message: "BLOCKED needs questions: list what the user has to answer or do so you can go on.")
             }
@@ -110,7 +146,7 @@ struct PipelineReport: Codable, Equatable {
             report.checks = try checks(json["checks"])
             let failed = report.checks.filter { !$0.passed }
             if verdict == .pass {
-                guard !report.checks.isEmpty else { throw PipelineError(message: "PASS needs checks: list every check you ran. If you ran none, use NOT_TESTED.") }
+                guard proven || !report.checks.isEmpty else { throw PipelineError(message: "PASS needs checks: list every check you ran. If you ran none, use NOT_TESTED.") }
                 if let bad = failed.first { throw PipelineError(message: "PASS is not possible while the check \"\(bad.title)\" has passed: false. Use FAIL.") }
             }
             if verdict == .fail, failed.isEmpty {
