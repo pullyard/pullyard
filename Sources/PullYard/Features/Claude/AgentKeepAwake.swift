@@ -14,7 +14,7 @@ final class AgentKeepAwake {
 
     func update(busy: Int) {
         busyCount = busy
-        let want = AgentDefaults.shared.keepAwake && busy > 0
+        let want = busy > 0 && (AgentDefaults.shared.keepAwake || PipelineCenter.shared.runsAlone)
         guard want != holding else { return }
         want ? acquire() : release()
     }

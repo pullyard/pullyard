@@ -36,6 +36,9 @@ struct JiraImplementForm: View {
     /// New session (project, account, mode, worktree) or an existing one that keeps its own context.
     @State private var destination: SessionDestination = .new
     @State private var sessionChoice: AgentSessionChoice?
+    @AppStorage("jira.implement.pipeline") private var pipeline: PipelineKind = .full
+    @State private var pipelineFolder: String?
+    @AppStorage(PipelineAutoToggle.key) private var auto = true
 
     private static let profileKey = "jira.implement.profile"
     private static let modeKey = "jira.implement.mode"
@@ -55,8 +58,12 @@ struct JiraImplementForm: View {
                 .padding(.top, 22)
                 .padding(.bottom, 18)
             Divider()
+            // Header and footer stay in place; what doesn't fit between them scrolls.
+            GeometryReader { space in
+            ScrollView {
+            FillOrGrowLayout(height: space.size.height) {
             VStack(alignment: .leading, spacing: 18) {
-                AgentSessionDestinationPicker(selection: $destination)
+                AgentSessionDestinationPicker(selection: $destination, offersPipeline: true)
                 if destination == .existing {
                     AgentSessionList(
                         choice: $sessionChoice,
@@ -69,12 +76,21 @@ struct JiraImplementForm: View {
                         projectCard
                         accountCard
                     }
-                    modePicker
-                    worktreeToggle
+                    if destination == .pipeline {
+                        PipelineKindPicker(selection: $pipeline, auto: auto)
+                        PipelinePlaceCard(project: folder, kind: pipeline, worktree: $pipelineFolder)
+                        if pipeline != .reviewOnly { PipelineAutoToggle(auto: $auto) }
+                    } else {
+                        modePicker
+                        worktreeToggle
+                    }
                 }
                 promptEditor
             }
             .padding(24)
+            }
+            }
+            }
             Divider()
             footer
                 .padding(.horizontal, 24)
@@ -552,17 +568,17 @@ struct JiraImplementForm: View {
                 }
             } else if starting {
                 WakeLoader()
-                Text("Creating worktree\u{2026}").font(.syCaption).foregroundStyle(Color.syMuted)
+                Text(destination == .pipeline ? "Starting the pipeline\u{2026}" : "Creating worktree\u{2026}").font(.syCaption).foregroundStyle(Color.syMuted)
             } else if folder == nil {
                 Text("Choose a project to start").font(.syCaption).foregroundStyle(Color.syMuted)
             } else {
                 Text("⌘↩").font(.syCaption.monospaced()).foregroundStyle(Color.syDim)
             }
-            Button(action: destination == .existing ? sendToSession : start) {
-                if destination == .existing {
-                    Label("Send to session", systemImage: "paperplane.fill")
-                } else {
-                    Label("Start session", systemImage: "play.fill")
+            Button(action: submit) {
+                switch destination {
+                case .new: Label("Start session", systemImage: "play.fill")
+                case .pipeline: Label("Start pipeline", systemImage: "play.fill")
+                case .existing: Label("Send to session", systemImage: "paperplane.fill")
                 }
             }
             .buttonStyle(AgentGradientButtonStyle(enabled: canStart))
@@ -570,7 +586,7 @@ struct JiraImplementForm: View {
             .disabled(!canStart)
             .help(destination == .existing
                   ? (canStart ? "Send the prompt to the chosen session (⌘↩)" : "Choose a session first")
-                  : (canStart ? "Start the session (⌘↩)" : "Choose a project first"))
+                  : (canStart ? (destination == .pipeline ? "Start the pipeline (⌘↩)" : "Start the session (⌘↩)") : "Choose a project first"))
         }
     }
 
@@ -583,6 +599,34 @@ struct JiraImplementForm: View {
         panel.message = "Choose the project folder for \(issue.key)"
         if let folder { panel.directoryURL = URL(fileURLWithPath: folder) }
         if panel.runModal() == .OK, let url = panel.url { folder = url.path }
+    }
+
+    private func submit() {
+        switch destination {
+        case .new: start()
+        case .pipeline: startPipeline()
+        case .existing: sendToSession()
+        }
+    }
+
+    /// Starts a pipeline for this ticket and shows it in Agents.
+    private func startPipeline() {
+        guard let folder, !starting else { return }
+        // In a task the app decides on steps and branches, so the default text's instructions for a lone agent go.
+        let text = prompt == Self.defaultPrompt(issue)
+            ? prompt.components(separatedBy: "\n\n").dropFirst().dropLast().joined(separator: "\n\n")
+            : prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(profileID, forKey: Self.profileKey)
+        let draft = PipelineDraft(text: "\(issue.key): \(issue.summary)\n\n" + text, project: folder, kind: pipeline, profileID: profileID, ticket: issue.key, worktree: pipelineFolder, auto: auto)
+        starting = true
+        startError = nil
+        Task {
+            let failure = await PipelineCenter.shared.create(draft)
+            starting = false
+            if let failure { startError = failure; return }
+            onStarted()
+            app.section = .claude
+        }
     }
 
     private func start() {
@@ -664,7 +708,7 @@ struct JiraImplementForm: View {
 }
 
 /// A tappable summary tile for a choice in the implement form (project, account).
-private struct ImplementOptionCard<Icon: View>: View {
+struct ImplementOptionCard<Icon: View>: View {
     let caption: String
     let title: String
     let subtitle: String
@@ -724,7 +768,7 @@ private extension String {
 }
 
 /// A popover list of choices for the implement form.
-private struct ImplementChoiceList<Rows: View, Footer: View>: View {
+struct ImplementChoiceList<Rows: View, Footer: View>: View {
     let title: String
     @ViewBuilder let rows: Rows
     @ViewBuilder let footer: Footer
@@ -753,7 +797,7 @@ private struct ImplementChoiceList<Rows: View, Footer: View>: View {
     }
 }
 
-private struct ImplementChoiceRow<Icon: View>: View {
+struct ImplementChoiceRow<Icon: View>: View {
     let selected: Bool
     let title: String
     var subtitle = ""
@@ -863,5 +907,20 @@ private struct JiraQuestionCard: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.syText.opacity(0.03)))
+    }
+}
+
+/// As tall as the visible space, so the prompt can fill it, but never shorter than the content needs.
+private struct FillOrGrowLayout: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let least = view.sizeThatFits(ProposedViewSize(width: proposal.width, height: 0))
+        return CGSize(width: proposal.width ?? least.width, height: max(height, least.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

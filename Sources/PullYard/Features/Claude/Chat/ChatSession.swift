@@ -394,6 +394,15 @@ final class ChatSession {
 
     @ObservationIgnored var extraEnv: [String: String] = [:]
     @ObservationIgnored var extraDirs: [String] = []
+    /// Limits a pipeline puts on this chat. They apply to every process the chat starts, also after
+    /// it slept, and can't be loosened from the chat. Nil for ordinary chats.
+    @ObservationIgnored var launchPolicy: ChatLaunchPolicy?
+    /// Read-only: the pipeline step this chat belongs to is over, so nothing can be sent to it.
+    var locked = false
+    /// The process is gone, whatever the reason.
+    @ObservationIgnored var onExit: (() -> Void)?
+    /// Takes over the Stop button: in a pipeline it stops the task, not just this turn.
+    @ObservationIgnored var onInterrupt: (() -> Void)?
 
     init(folder: String, configDir: String?) {
         self.folder = folder
@@ -432,7 +441,7 @@ final class ChatSession {
     }
 
     func wake() {
-        guard !running, let sid = sessionId, !sid.isEmpty else { return }
+        guard !running, !locked, let sid = sessionId, !sid.isEmpty else { return }
         let defaults = AgentDefaults.shared
         start(
             resume: sid,
@@ -453,13 +462,20 @@ final class ChatSession {
                     "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"]
         if let model, !model.isEmpty { args += ["--model", model]; modelValue = model }
         if let effort, !effort.isEmpty { args += ["--effort", effort]; self.effort = effort }
-        if let mode, !mode.isEmpty, mode != "default" { args += ["--permission-mode", mode]; permissionMode = mode }
+        if let launchPolicy {
+            args += ["--permission-mode", launchPolicy.permissionMode]
+            permissionMode = launchPolicy.permissionMode
+        } else if let mode, !mode.isEmpty, mode != "default" { args += ["--permission-mode", mode]; permissionMode = mode }
         if let resume {
             args += ["--resume", resume]
             if fork { args.append("--fork-session") } else { sessionId = resume }
         }
-        args += StackNotesMCP.args
-        for dir in extraDirs { args += ["--add-dir", dir] }
+        if let launchPolicy {
+            args += launchPolicy.args
+        } else {
+            args += StackNotesMCP.args
+            for dir in extraDirs { args += ["--add-dir", dir] }
+        }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
@@ -520,6 +536,7 @@ final class ChatSession {
         env["PATH"] = [(bin as NSString).deletingLastPathComponent, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         if let browser = LinkBrowser.helperScript() { env["BROWSER"] = browser }
         env.merge(extraEnv) { _, new in new }
+        if let launchPolicy { env.merge(launchPolicy.env) { _, new in new } }
         return env
     }
 
@@ -536,6 +553,7 @@ final class ChatSession {
 
     private func terminated(code: Int32) {
         flush()
+        defer { onExit?() }
         let wasIntentional = intentionalStop
         intentionalStop = false
         running = false
@@ -589,7 +607,7 @@ final class ChatSession {
 
     func send(_ text: String, images: [ChatImage] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty else { return }
+        guard !locked, !trimmed.isEmpty || !images.isEmpty else { return }
         if items.isEmpty, !firstPromptSeen {
             if worktreeAvailable, useWorktree, let move = onWorktreeSend {
                 move(trimmed, images)
@@ -648,7 +666,8 @@ final class ChatSession {
     /// working agent carries on undisturbed; anything the agent has to act on comes back as a
     /// hand-off and goes to the agent. Returns false when a fork can't be started.
     private func askFork(_ prompt: (id: String, text: String, images: [ChatImage])) -> Bool {
-        guard transport == nil, let sid = sessionId, !sid.isEmpty, let bin = ClaudeLauncher.claudeBinary else { return false }
+        // A fork would be a second agent holding the same stage; under a policy the message goes to the agent itself.
+        guard launchPolicy == nil, transport == nil, let sid = sessionId, !sid.isEmpty, let bin = ClaudeLauncher.claudeBinary else { return false }
         let answer = ChatText(id: "side:" + UUID().uuidString, text: "")
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--resume", sid, "--fork-session", "--no-session-persistence",
@@ -740,6 +759,7 @@ final class ChatSession {
     }
 
     func interrupt() {
+        if let onInterrupt { onInterrupt(); return }
         control("interrupt", [:])
         if busy { items.append(.notice(id: UUID().uuidString, text: "Interrupted", isError: false)) }
     }
@@ -761,6 +781,7 @@ final class ChatSession {
     }
 
     func setPermissionMode(_ mode: String) {
+        guard launchPolicy == nil else { return }
         let previous = permissionMode
         permissionMode = mode
         guard running else { return }
@@ -782,13 +803,20 @@ final class ChatSession {
         var response: [String: Any]
         if allow {
             response = ["behavior": "allow", "updatedInput": updatedInput ?? req.input]
-            if let always { response["updatedPermissions"] = [always.raw] }
+            if let always, launchPolicy == nil { response["updatedPermissions"] = [always.raw] }
         } else {
             response = ["behavior": "deny", "message": message?.isEmpty == false ? message! : "The user declined this action"]
         }
         write(["type": "control_response", "response": ["subtype": "success", "request_id": req.id, "response": response]])
         pendingPermissions.removeAll { $0.resolved }
         if !allow, let id = req.toolUseId, let tool = tools[id] { tool.status = .denied }
+    }
+
+    /// The user leaves or comes back while the agent works. What it asked so far is refused, so that it goes on.
+    func setUnattended(_ on: Bool) {
+        launchPolicy?.unattended = on
+        guard on, launchPolicy != nil else { return }
+        for p in pendingPermissions where !p.resolved { respond(p, allow: false, message: ChatLaunchPolicy.refusal(p.toolName)) }
     }
 
     private static let flushInterval: TimeInterval = 0.05
@@ -1149,7 +1177,8 @@ final class ChatSession {
             input: req["input"] as? [String: Any] ?? [:],
             description: req["description"] as? String,
             blockedPath: req["blocked_path"] as? String,
-            suggestions: suggestions,
+            // A pipeline keeps no rules, so "Always allow" would only allow once.
+            suggestions: launchPolicy == nil ? suggestions : [],
             toolUseId: req["tool_use_id"] as? String
         )
         if let tid = p.toolUseId, let tool = tools[tid] {
@@ -1162,6 +1191,7 @@ final class ChatSession {
             tools[call.id] = call
             items.append(.tool(call))
         }
+        if launchPolicy?.unattended == true { return respond(p, allow: false, message: ChatLaunchPolicy.refusal(p.toolName)) }
         pendingPermissions.append(p)
         onNeedsInput?(p)
     }

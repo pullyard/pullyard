@@ -133,6 +133,9 @@ final class ClaudeTab: Identifiable {
     /// tabs until the session is woken (a message, or "Wake up"). Picking another past session replaces it.
     var peek = false
 
+    /// Set when this chat is a step of a pipeline task.
+    var pipeline: PipelineTabRef?
+
     var profile: ClaudeProfile? { ClaudeProfiles.shared.profile(configDir: configDir) }
 
     /// True when the agent works in a worktree other than the folder the session started in.
@@ -265,6 +268,7 @@ final class ClaudeWorkspace {
             guard let tab = selectedTab else { return }
             tab.unread = false
             SessionSeen.shared.mark(tab.sessionId)
+            PipelineCenter.shared.selectionChanged(to: tab)
         }
     }
     var projects: [ClaudeProject] = []
@@ -343,7 +347,7 @@ final class ClaudeWorkspace {
         let limit = idleMinutes
         guard limit > 0 else { return }
         let threshold = TimeInterval(limit * 60)
-        for tab in tabs {
+        for tab in tabs where tab.pipeline == nil {
             if let chat = tab.chat {
                 if chat.canSleep, Date().timeIntervalSince(chat.lastActivity) > threshold { chat.sleep() }
             } else if tab.terminalRunning, Date().timeIntervalSince(tab.terminal.lastOutput) > threshold {
@@ -539,6 +543,7 @@ final class ClaudeWorkspace {
             selectedTabID = open.id
             return open
         }
+        if !fork, let step = PipelineCenter.shared.openStage(session: s.id) { return step }
         let kind = kind ?? preferredKind
         if asleep, !fork {
             for old in tabs where old.peek && !old.running { close(old) }
@@ -564,6 +569,8 @@ final class ClaudeWorkspace {
     }
 
     func rewind(_ tab: ClaudeTab, to text: String, occurrenceFromEnd: Int, replacement: String, images: [ChatImage] = [], filesChanged: Bool = false, keepOriginal: Bool = false) {
+        // A rewound copy would run without the step's limits.
+        guard tab.pipeline == nil else { return }
         guard let chat = tab.chat, let sid = chat.sessionId, !sid.isEmpty else {
             if !keepOriginal { tab.chat?.draftRequest = replacement }
             return
@@ -617,7 +624,7 @@ final class ClaudeWorkspace {
     }
 
     func openInTerminal(_ tab: ClaudeTab) {
-        guard !tab.sessionId.isEmpty else { return }
+        guard !tab.sessionId.isEmpty, tab.pipeline == nil else { return }
         tab.chat?.stop()
         let t = makeTab(folder: tab.folder, kind: .terminal, title: tab.title, sessionId: tab.sessionId, configDir: .some(tab.configDir), environmentID: tab.environmentID)
         launchTerminal(t, extra: ["--resume", tab.sessionId])
@@ -651,7 +658,7 @@ final class ClaudeWorkspace {
     }
 
     func restart(_ tab: ClaudeTab) {
-        guard !tab.running else { return }
+        guard !tab.running, tab.pipeline == nil else { return }
         if tab.kind == .chat {
             if let chat = tab.chat, chat.sessionId?.isEmpty == false {
                 chat.wake()
@@ -858,10 +865,17 @@ final class ClaudeWorkspace {
 
     var orderedTabs: [ClaudeTab] {
         let prefs = AgentSessionPrefs.shared
+        let tabs = tabs.filter { $0.pipeline == nil }
         return tabs.filter { prefs.isPinned($0.sessionId) } + tabs.filter { !prefs.isPinned($0.sessionId) }
     }
 
     func requestClose(_ tab: ClaudeTab) {
+        if tab.pipeline != nil {
+            // Leaves the task's screen; the task itself goes on until it is stopped.
+            PipelineCenter.shared.selectedRunID = nil
+            selectedTabID = nil
+            return
+        }
         if tab.state == .working || tab.state == .waiting {
             pendingClose = tab
         } else {
@@ -874,7 +888,7 @@ final class ClaudeWorkspace {
         tab.chat?.stop()
         if tab.terminalRunning { tab.terminal.terminate() }
         tabs.removeAll { $0.id == tab.id }
-        if selectedTabID == tab.id { selectedTabID = tabs.last?.id }
+        if selectedTabID == tab.id { selectedTabID = tabs.last { $0.pipeline == nil }?.id }
         releaseUnusedGits()
         saveOpenTabs()
     }
@@ -906,8 +920,14 @@ final class ClaudeWorkspace {
         makeTab(folder: folder, kind: .chat, title: title, sessionId: "")
     }
 
-    private func makeTab(folder: String, kind: ClaudeTabKind, title: String, sessionId: String, configDir: String?? = .none, environmentID: String? = nil) -> ClaudeTab {
+    /// A chat for one step of a pipeline task. Opening it never takes the user away from what they look at.
+    func pipelineTab(_ ref: PipelineTabRef, folder: String, title: String, sessionId: String, configDir: String?) -> ClaudeTab {
+        makeTab(folder: folder, kind: .chat, title: title, sessionId: sessionId, configDir: .some(configDir), pipeline: ref)
+    }
+
+    private func makeTab(folder: String, kind: ClaudeTabKind, title: String, sessionId: String, configDir: String?? = .none, environmentID: String? = nil, pipeline: PipelineTabRef? = nil) -> ClaudeTab {
         let tab = ClaudeTab(folder: folder, kind: kind, title: title, sessionId: sessionId, git: git(for: folder), configDir: configDir)
+        tab.pipeline = pipeline
         tab.applyEnvironment(environmentID)
         ClaudeTrust.mirror(folder: folder, configDir: tab.configDir)
         // A tab that opens asleep (restored or peeked) wakes with whatever mode the chat holds,
@@ -923,7 +943,7 @@ final class ClaudeWorkspace {
         }
         wire(tab)
         tabs.append(tab)
-        selectedTabID = tab.id
+        if pipeline == nil { selectedTabID = tab.id }
         startMonitoring()
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -956,14 +976,14 @@ final class ClaudeWorkspace {
             self?.saveOpenTabs()
         }
         chat.onFirstPrompt = { [weak self, weak tab] text in
-            guard let self, let tab else { return }
+            guard let self, let tab, tab.pipeline == nil else { return }
             self.autoTitle(tab, from: text)
         }
         chat.onWorktreeSend = { [weak self, weak tab] text, images in
             guard let self, let tab else { return }
             self.startInWorktree(from: tab, text: text, images: images)
         }
-        if tab.sessionId.isEmpty, !SessionWorktree.isWorktree(tab.folder) {
+        if tab.pipeline == nil, tab.sessionId.isEmpty, !SessionWorktree.isWorktree(tab.folder) {
             let folder = tab.folder
             Task { [weak chat] in
                 let ok = await SessionWorktree.canCreate(in: folder)
@@ -1038,7 +1058,7 @@ final class ClaudeWorkspace {
 
     func saveOpenTabs() {
         guard Demo.folder == nil, restoredTabs || !tabs.isEmpty else { return }
-        let saved = tabs.filter { !$0.sessionId.isEmpty && !$0.peek }.map {
+        let saved = tabs.filter { !$0.sessionId.isEmpty && !$0.peek && $0.pipeline == nil }.map {
             SavedTab(sessionId: $0.sessionId, folder: $0.folder, kind: $0.kind.rawValue, title: $0.title, selected: $0.id == selectedTabID, profileID: $0.profile?.id, environmentID: $0.environmentID)
         }
         let payload = SavedTabs(profile: ClaudeProfiles.shared.activeID, tabs: saved)

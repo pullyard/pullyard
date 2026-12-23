@@ -186,6 +186,9 @@ struct ClaudeProjectsColumn: View {
                 .padding(.top, 6)
                 .padding(.bottom, 2)
             VStack(alignment: .leading, spacing: 0) {
+                if ready, ClaudeAccountStore.shared.isLoggedIn || ClaudeProfiles.shared.hasSeveral {
+                    PipelineSidebarSection(center: .shared, glass: glass)
+                }
                 openSection
                 projectsHeader
             }
@@ -781,7 +784,7 @@ struct AgentTabMenu: View {
         Divider()
         Button("Close") { ws.requestClose(tab) }
         Button("Close Other Tabs") {
-            for other in ws.tabs where other.id != tab.id && !AgentSessionPrefs.shared.isPinned(other.sessionId) { ws.requestClose(other) }
+            for other in ws.tabs where other.id != tab.id && other.pipeline == nil && !AgentSessionPrefs.shared.isPinned(other.sessionId) { ws.requestClose(other) }
         }
         .disabled(ws.tabs.count < 2)
     }
@@ -1677,6 +1680,8 @@ struct CompactLabelStyle: LabelStyle {
 struct ClaudeWorkspaceView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(InspectorTab.pipelineKey) private var pipelineTab: InspectorTab = .pipeline
+    @AppStorage("agents.inspectorHidden") private var hiddenPanels = ""
     @AppStorage("agents.inspectorWidth") private var inspectorWidth: Double = 380
     @AppStorage("agents.inspectorExpanded") private var inspectorExpanded = false
     /// Height of the floating glass tab/control panel; only changes when its layout does
@@ -1702,6 +1707,8 @@ struct ClaudeWorkspaceView: View {
                 ClaudeAuthView().claudeContentLayer(glass: glass)
             } else if case .notInstalled = account.status, !FixTour.shared.active {
                 ClaudeAuthView().claudeContentLayer(glass: glass)
+            } else if PipelineCenter.shared.composing {
+                PipelineComposeView().claudeContentLayer(glass: glass)
             } else if let tab = ws.selectedTab {
                 GeometryReader { geo in
                     let maxWidth = max(Self.inspectorMin, min(Double(geo.size.width) * 0.6, Double(geo.size.width) - 421))
@@ -1752,6 +1759,8 @@ struct ClaudeWorkspaceView: View {
                             .environment(\.locale, .app)
                     }
                 }
+            } else if let run = PipelineCenter.shared.selectedRun {
+                PipelineTaskView(run: run, center: .shared) { _ in EmptyView() }.claudeContentLayer(glass: glass)
             } else {
                 ClaudeEmptyState()
             }
@@ -1773,6 +1782,19 @@ struct ClaudeWorkspaceView: View {
     /// still starts below it. The panel keeps its identity across chat and terminal tabs.
     @ViewBuilder
     private func mainColumn(tab: ClaudeTab, ws: ClaudeWorkspace, glass: Bool) -> some View {
+        if tab.pipeline != nil, let run = PipelineCenter.shared.selectedRun {
+            PipelineTaskView(run: run, center: .shared, stepsInPanel: ws.showInspector && pipelineTab == .pipeline && !hiddenPanels.contains("pipeline")) { tab in
+                if let chat = tab.chat {
+                    ChatView(tab: tab, chat: chat).id(tab.id).environment(\.glassOverScroll, true)
+                }
+            }
+        } else {
+            sessionColumn(tab: tab, ws: ws, glass: glass)
+        }
+    }
+
+    @ViewBuilder
+    private func sessionColumn(tab: ClaudeTab, ws: ClaudeWorkspace, glass: Bool) -> some View {
         let floats = glass && tab.chat != nil
         // Mockup `.floattop`: inset 10 from the chat column's left, right and top.
         let gutter: CGFloat = GlassChrome.topPanelInset
@@ -2223,7 +2245,12 @@ struct ControlMenu<Content: View>: View {
 }
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case changes, tasks, files, pr
+    /// `pipeline` exists only for a session that belongs to a pipeline task.
+    case pipeline, changes, tasks, files, pr
+
+    /// Where pipeline sessions keep their chosen tab, apart from ordinary sessions.
+    static let pipelineKey = "agents.inspectorTab.pipeline"
+
     var id: String { rawValue }
 
     var title: String {
@@ -2232,12 +2259,13 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .tasks: return "Tasks"
         case .files: return "Files"
         case .pr: return "PR"
+        case .pipeline: return "Pipeline"
         }
     }
 
-    /// Every tab in the user's saved order; tabs the saved order doesn't know go last.
+    /// Every tab in the user's saved order; tabs the saved order doesn't know go last, Pipeline first.
     static func ordered(_ raw: String) -> [InspectorTab] {
-        var out: [InspectorTab] = []
+        var out: [InspectorTab] = raw.split(separator: ",").contains("pipeline") ? [] : [.pipeline]
         for tab in raw.split(separator: ",").compactMap({ InspectorTab(rawValue: String($0)) }) + allCases where !out.contains(tab) { out.append(tab) }
         return out
     }
@@ -2258,7 +2286,8 @@ struct ClaudeInspector: View {
     var onToggleExpand: (() -> Void)?
     /// Docked beside the chat: under Liquid Glass it draws itself as a floating glass panel.
     var floating = false
-    @AppStorage("agents.inspectorTab") private var selection: InspectorTab = .changes
+    @AppStorage("agents.inspectorTab") private var plainSelection: InspectorTab = .changes
+    @AppStorage(InspectorTab.pipelineKey) private var pipelineSelection: InspectorTab = .pipeline
     @AppStorage("agents.inspectorHidden") private var hiddenRaw = ""
     @AppStorage("agents.inspectorOrder") private var orderRaw = ""
 
@@ -2267,13 +2296,23 @@ struct ClaudeInspector: View {
     }
 
     private var available: [InspectorTab] {
-        InspectorTab.ordered(orderRaw).filter { $0 != .tasks || tab.chat != nil }
+        InspectorTab.ordered(orderRaw).filter { ($0 != .tasks || tab.chat != nil) && ($0 != .pipeline || run != nil) }
+    }
+
+    private var run: PipelineRun? {
+        tab.pipeline.flatMap { ref in PipelineCenter.shared.runs.first { $0.id == ref.run } }
+    }
+
+    private var selection: InspectorTab {
+        get { run == nil ? plainSelection : pipelineSelection }
+        nonmutating set { if run == nil { plainSelection = newValue } else { pipelineSelection = newValue } }
     }
 
     private var visible: [InspectorTab] {
         let shown = available.filter { !hidden.contains($0) }
         return shown.isEmpty ? Array(available.prefix(1)) : shown
     }
+
 
     private var current: InspectorTab {
         visible.contains(selection) ? selection : (visible.first ?? .changes)
@@ -2291,6 +2330,8 @@ struct ClaudeInspector: View {
                 return TabItem(id: item, title: item.title, icon: "folder")
             case .pr:
                 return TabItem(id: item, title: item.title, icon: "arrow.triangle.pull")
+            case .pipeline:
+                return TabItem(id: item, title: item.title, icon: "checklist")
             }
         }
     }
@@ -2365,6 +2406,8 @@ struct ClaudeInspector: View {
                 if let chat = tab.chat { ChatTasksPanel(chat: chat) } else { ChangesPanel(tab: tab) }
             case .files: LocalFilesPanel(root: tab.folder)
             case .pr: BranchPRPanel(tab: tab)
+            case .pipeline:
+                if let run { PipelinePanel(run: run, center: .shared) }
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

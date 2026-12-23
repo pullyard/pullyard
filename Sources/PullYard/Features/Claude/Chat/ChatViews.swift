@@ -32,7 +32,7 @@ struct ChatView: View {
     private var floatingChrome: Bool { webTranscript && GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var insetTop: CGFloat { chromeInsets.top }
-    private var insetBottom: CGFloat { floatingChrome ? composerHeight : 0 }
+    private var insetBottom: CGFloat { floatingChrome && !chat.locked ? composerHeight : 0 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -43,7 +43,7 @@ struct ChatView: View {
             } else {
                 swiftUITranscriptView
             }
-            if !floatingChrome {
+            if !floatingChrome, !chat.locked {
                 if chat.sleeping && !chat.running {
                     sleepingStrip
                         .padding(.horizontal, 14)
@@ -75,7 +75,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var floatingComposer: some View {
-        if floatingChrome {
+        if floatingChrome, !chat.locked {
             // One continuous glass capsule: the sleeping / permission / to-do strips are its
             // top sections (see ChatComposer.layout). The measured height below covers the
             // whole stack, so the transcript's bottom inset clears all of it.

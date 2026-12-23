@@ -3,7 +3,10 @@ import SwiftUI
 /// Where a prompt goes: a new agent session (the caller's own folder/account/mode controls) or a
 /// session that already exists (an open agent tab, or a past session of the matching folder).
 enum SessionDestination: Hashable {
-    case new, existing
+    case new
+    /// A pipeline: separate agents plan, build, test and review. Only where the form offers it.
+    case pipeline
+    case existing
 }
 
 enum AgentSessionChoice: Hashable {
@@ -33,7 +36,7 @@ struct AgentSessionMatch: Equatable {
 enum AgentSessionDestination {
     /// Open agent tabs, matching ones first (then most recently started).
     static func openTabs(_ ws: ClaudeWorkspace, match: AgentSessionMatch) -> [ClaudeTab] {
-        ws.tabs.sorted { a, b in
+        ws.tabs.filter { $0.pipeline == nil }.sorted { a, b in
             let ra = match.contains(a.folder), rb = match.contains(b.folder)
             if ra != rb { return ra }
             return a.startedAt > b.startedAt
@@ -95,14 +98,16 @@ enum AgentSessionDestination {
 /// "New session" / "Existing session": GlassSegmented under glass, native segmented otherwise.
 struct AgentSessionDestinationPicker: View {
     @Binding var selection: SessionDestination
+    var offersPipeline = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         if PRGlass.isOn(reduceTransparency) {
-            GlassSegmented(selection: $selection, options: [(SessionDestination.new, "New session"), (SessionDestination.existing, "Existing session")])
+            GlassSegmented(selection: $selection, options: [(SessionDestination.new, "New session")] + (offersPipeline ? [(.pipeline, "Pipeline")] : []) + [(.existing, "Existing session")])
         } else {
             Picker("", selection: $selection) {
                 Text("New session").tag(SessionDestination.new)
+                if offersPipeline { Text("Pipeline").tag(SessionDestination.pipeline) }
                 Text("Existing session").tag(SessionDestination.existing)
             }
             .pickerStyle(.segmented)

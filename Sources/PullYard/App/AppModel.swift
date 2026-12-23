@@ -433,6 +433,7 @@ final class AppModel {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { _ = StackNotes.shared }
         JiraAgentBridge.start()
+        PipelineCenter.shared.attach(claude)
         Task { await restore() }
     }
 

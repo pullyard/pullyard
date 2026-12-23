@@ -5,8 +5,12 @@ import Foundation
 /// PullYard app for live data (Jira) without ever seeing a token. One JSON line in, one JSON
 /// line out, one connection per call. The socket is mode 0600, so only this macOS user reaches it.
 public enum AgentSocket {
+    /// Lets a development build run next to the installed app without taking over its socket.
+    public static let pathOverrideKey = "PULLYARD_AGENT_SOCKET"
+
     public static var path: String {
-        StackNotesFile.defaultFile.deletingLastPathComponent().appendingPathComponent("agent.sock").path
+        if let custom = ProcessInfo.processInfo.environment[pathOverrideKey], custom.hasPrefix("/") { return custom }
+        return StackNotesFile.defaultFile.deletingLastPathComponent().appendingPathComponent("agent.sock").path
     }
 
     static let maxMessage = 4 << 20

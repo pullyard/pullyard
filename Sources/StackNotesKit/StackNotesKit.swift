@@ -103,11 +103,21 @@ public enum StackNotesMCPServer {
             return arguments[i + 1]
         }
         if let remote = value("--remote") { RemoteMCPProxy.run(account: remote) }
+        let socket = value("--socket") ?? AgentSocket.path
+        if let token = value(PipelineHelper.hookFlag) { PipelineHelper.runHook(token: token, socket: socket) }
+        if let token = value(PipelineHelper.stageFlag) {
+            let stage = PipelineHelper.StageServer(token: token, role: value("--role") ?? "") { AgentSocket.call($0, path: socket) }
+            serve(stage.handle)
+        }
         let server = Server(account: value("--account"), host: value("--host") ?? "github.com")
+        serve(server.handle)
+    }
+
+    private static func serve(_ handle: ([String: Any]) -> [String: Any]?) -> Never {
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty, let data = line.data(using: .utf8),
                   let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            if let reply = server.handle(message), let out = try? JSONSerialization.data(withJSONObject: reply) {
+            if let reply = handle(message), let out = try? JSONSerialization.data(withJSONObject: reply) {
                 try? FileHandle.standardOutput.write(contentsOf: out + Data("\n".utf8))
             }
         }

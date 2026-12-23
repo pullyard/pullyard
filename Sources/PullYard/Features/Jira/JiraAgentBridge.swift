@@ -41,7 +41,16 @@ enum JiraAgentBridge {
                 guard let tool = message["tool"] as? String else { close(client); return }
                 let args = message["args"] as? [String: Any] ?? [:]
                 let argsData = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
+                let stage = message["stage"] as? String
                 Task { @MainActor in
+                    if let stage, let answer = PipelineAgentRegistry.shared.answer(tool, stage: stage, args: argsData) {
+                        let out = ((try? JSONSerialization.data(withJSONObject: answer)) ?? Data()) + Data("\n".utf8)
+                        DispatchQueue.global().async {
+                            _ = AgentSocket.writeAll(client, out)
+                            close(client)
+                        }
+                        return
+                    }
                     let args = (try? JSONSerialization.jsonObject(with: argsData)) as? [String: Any] ?? [:]
                     let reply: [String: Any]
                     do {

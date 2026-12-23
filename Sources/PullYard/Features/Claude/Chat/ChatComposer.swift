@@ -419,17 +419,29 @@ struct ChatComposer: View {
     /// (mockup `.crow .o`); docked: the system label.
     private func leftControls(compact: Bool) -> some View {
         HStack(spacing: floating ? 11 : 8) {
-            Menu {
-                ForEach(ClaudeMode.allCases) { m in
-                    Button { pickMode(m.rawValue) } label: { checked(m.title, chat.permissionMode == m.rawValue) }
+            if let policy = chat.launchPolicy {
+                // A pipeline step runs with fixed limits, so there is no mode to pick.
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                    if !compact { Text(policy.rights).lineLimit(1) }
                 }
-                defaultsFooter(isDefault: defaults.mode.rawValue == chat.permissionMode) { defaults.adopt(mode: chat.permissionMode) }
-                permissionRuleItems
-            } label: {
-                barLabel(compact: compact, modeTitle, icon: modeIcon, tint: .syAccent)
+                .foregroundStyle(Color.syAccent)
+                .help("\(policy.rights). The pipeline sets what this step may do, so its mode can’t be changed")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(policy.rights), set by the pipeline")
+            } else {
+                Menu {
+                    ForEach(ClaudeMode.allCases) { m in
+                        Button { pickMode(m.rawValue) } label: { checked(m.title, chat.permissionMode == m.rawValue) }
+                    }
+                    defaultsFooter(isDefault: defaults.mode.rawValue == chat.permissionMode) { defaults.adopt(mode: chat.permissionMode) }
+                    permissionRuleItems
+                } label: {
+                    barLabel(compact: compact, modeTitle, icon: modeIcon, tint: .syAccent)
+                }
+                .modifier(ComposerMenuStyle(floating: floating))
+                .help("Permission mode (⇧⇥ to cycle)")
             }
-            .modifier(ComposerMenuStyle(floating: floating))
-            .help("Permission mode (⇧⇥ to cycle)")
             Menu {
                 ForEach(chat.models) { m in
                     Button { pickModel(m.value) } label: { checked(m.description.isEmpty ? m.displayName : "\(m.displayName) — \(m.description)", chat.modelValue == m.value) }
@@ -666,6 +678,7 @@ struct ChatComposer: View {
     private var defaults: AgentDefaults { AgentDefaults.shared }
 
     private func pickMode(_ value: String) {
+        guard chat.launchPolicy == nil else { return }
         chat.setPermissionMode(value)
         defaults.composerChanged(mode: value)
     }
