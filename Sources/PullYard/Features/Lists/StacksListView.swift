@@ -140,11 +140,11 @@ struct StacksListView: View {
     @State private var loaded = false
 
     var body: some View {
-        List(selection: Binding(get: { app.detailRoot }, set: select)) {
+        ColumnList(selection: Binding(get: { app.detailRoot }, set: select), items: visible, value: { Route.pr($0.ref) }) {
             ForEach(visible) { entry in
                 StackRow(entry: entry)
                     .tag(Route.pr(entry.ref))
-                    .glassListRow(selected: app.detailRoot == Route.pr(entry.ref))
+                    .glassListRow(selected: app.detailRoot == Route.pr(entry.ref)) { select(.pr(entry.ref)) }
             }
         }
         .overlay {

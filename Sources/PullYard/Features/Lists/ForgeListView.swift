@@ -174,7 +174,7 @@ struct ForgeListView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
             FocusBanner()
-            List(selection: Binding(get: { app.forgeSelection?.id }, set: { id in app.forgeSelection = model.items.first { $0.id == id } })) {
+            ColumnList(selection: Binding(get: { app.forgeSelection?.id }, set: { id in app.forgeSelection = model.items.first { $0.id == id } }), items: kind.grouped ? groups(items).flatMap { !collapsed.contains($0.id) || !text.isEmpty ? $0.items : [] } : items, value: \.id) {
                 if kind.grouped {
                     ForEach(groups(items)) { group in
                         let open = !collapsed.contains(group.id) || !text.isEmpty
@@ -223,7 +223,7 @@ struct ForgeListView: View {
         ItemRow(item: item, showRepo: showRepo, numberPrefix: item.isPR ? app.provider.numberPrefix : "#")
             .rowAppear(item.id, model.rows)
             .tag(item.id)
-            .glassListRow(selected: app.forgeSelection?.id == item.id)
+            .glassListRow(selected: app.forgeSelection?.id == item.id) { app.forgeSelection = item }
             .contextMenu { ForgeItemContextMenu(item: item) }
     }
 

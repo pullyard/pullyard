@@ -1,10 +1,11 @@
 import AppKit
+import Observation
 import SwiftUI
 import XCTest
 @testable import PullYard
 
 /// Answers each GitHub request with the next queued body.
-private final class QueueProtocol: URLProtocol {
+final class QueueProtocol: URLProtocol {
     nonisolated(unsafe) static var bodies: [String] = []
     nonisolated(unsafe) static var served = 0
 
@@ -100,31 +101,62 @@ final class SearchListTests: XCTestCase {
         XCTAssertEqual(SearchListModel.cachedItems.map(\.number), [1])
     }
 
+    private struct Row: Identifiable { let id: Int }
+    @Observable @MainActor final class Selection { var id: Int? }
+
     private struct Rows: View {
+        @Bindable var selection: Selection
         var body: some View {
-            List(selection: .constant(Optional(1))) {
-                ForEach(0..<3, id: \.self) { Text("\($0)").tag($0).glassListRow(selected: $0 == 1) }
+            ColumnList(selection: $selection.id, items: (0..<3).map(Row.init), value: \.id) {
+                ForEach((0..<3).map(Row.init)) { row in
+                    Color.black.frame(height: 40).tag(row.id)
+                        .glassListRow(selected: selection.id == row.id) { selection.id = row.id }
+                }
             }
         }
     }
 
-    private func table(in view: NSView) -> NSTableView? {
-        (view as? NSTableView) ?? view.subviews.lazy.compactMap { self.table(in: $0) }.first
+    private func hasTable(_ view: NSView) -> Bool {
+        view is NSTableView || view.subviews.contains { hasTable($0) }
     }
 
-    func testNativeHighlightStaysOffInAGlassList() async throws {
+    /// A click in a window that isn't key only activates it, so the test window says it is.
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+    }
+
+    func testGlassListIsDrawnWithoutATableAndSelectsOnClick() async throws {
         Theme.glass = .regular
         try XCTSkipUnless(GlassChrome.isActive(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: Rows())
+        let selection = Selection()
+        let host = NSHostingView(rootView: Rows(selection: selection))
         window.contentView = host
-        host.layoutSubtreeIfNeeded()
+        window.orderFront(nil)
+        window.becomeKey()
         try await Task.sleep(nanoseconds: 300_000_000)
-        let list = try XCTUnwrap(table(in: host))
-        XCTAssertEqual(list.selectionHighlightStyle, .none)
-        list.selectionHighlightStyle = .regular
-        XCTAssertEqual(list.selectionHighlightStyle, .none)
+        XCTAssertFalse(hasTable(host))
+        // Second row: 6 pt above the list, rows are 56 pt high.
+        let point = NSPoint(x: 150, y: 300 - (6 + 56 + 28))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            window.sendEvent(try XCTUnwrap(event))
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(selection.id, 1)
+        XCTAssertFalse(hasTable(host))
         window.close()
+    }
+
+    func testArrowKeysStayInsideTheList() {
+        typealias L = ColumnList<Row, Int, EmptyView>
+        XCTAssertEqual(L.next([5, 6, 7], from: 5, 1), 1)
+        XCTAssertEqual(L.next([5, 6, 7], from: 7, 1), 2)
+        XCTAssertEqual(L.next([5, 6, 7], from: 5, -1), 0)
+        XCTAssertEqual(L.next([5, 6, 7], from: nil, 1), 0)
+        XCTAssertNil(L.next([], from: nil, 1))
     }
 }

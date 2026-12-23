@@ -545,7 +545,7 @@ struct SearchListView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
             if !ignoresFocus { FocusBanner() }
-            List(selection: Binding(get: { app.detailRoot }, set: { app.select($0) })) {
+            ColumnList(selection: Binding(get: { app.detailRoot }, set: { app.select($0) }), items: listedItems, value: \.route) {
                 if grouped {
                     ForEach(model.groups) { group in
                         let open = !collapsed.contains(group.id) || !text.isEmpty
@@ -563,13 +563,23 @@ struct SearchListView: View {
                     let multi = multiRepo
                     ForEach(active) { row($0, showRepo: multi) }
                     if !sleeping.isEmpty {
-                        Section(isExpanded: $showSnoozed) {
-                            ForEach(sleeping) { row($0, showRepo: multi).opacity(0.7) }
-                        } header: {
-                            Label("Snoozed · \(sleeping.count)", systemImage: "moon.zzz")
-                                .font(.syCaption.weight(.semibold))
-                                .foregroundStyle(Color.syMuted)
+                        Button { withAnimation(Motion.quick) { showSnoozed.toggle() } } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.right").rotationEffect(.degrees(showSnoozed ? 90 : 0))
+                                Label("Snoozed · \(sleeping.count)", systemImage: "moon.zzz")
+                                Spacer(minLength: 0)
+                            }
+                            .font(.syCaption.weight(.semibold))
+                            .foregroundStyle(Color.syMuted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(showSnoozed ? "Expanded" : "Collapsed")
+                        .listRowSeparator(.hidden)
+                        .selectionDisabled()
+                        if showSnoozed { ForEach(sleeping) { row($0, showRepo: multi).opacity(0.7) } }
                     }
                 }
                 if let e = model.loadMoreError {
@@ -662,11 +672,19 @@ struct SearchListView: View {
         ItemRow(item: item, showRepo: showRepo, toFix: app.unresolvedCount(item))
             .rowAppear(item.id, model.rows)
             .tag(item.route)
-            .glassListRow(selected: app.detailRoot == item.route, rail: Theme.isSignals ? item.signal(toFix: app.unresolvedCount(item)) : nil)
+            .glassListRow(selected: app.detailRoot == item.route, rail: Theme.isSignals ? item.signal(toFix: app.unresolvedCount(item)) : nil) { app.select(item.route) }
             .onAppear {
                 if !grouped, item.id == model.items.last?.id { Task { await model.loadMore(api: app.api) } }
             }
             .contextMenu { ItemContextMenu(item: item) }
+    }
+
+    /// The rows on screen, top to bottom.
+    private var listedItems: [SearchItem] {
+        guard !grouped else { return visibleItems }
+        let queue = QueueStore.shared
+        let active = model.items.filter { queue.snoozedUntil($0.ref) == nil }
+        return showSnoozed ? active + model.items.filter { queue.snoozedUntil($0.ref) != nil } : active
     }
 
     private var visibleItems: [SearchItem] {
@@ -675,7 +693,7 @@ struct SearchListView: View {
     }
 
     private func step(_ delta: Int) {
-        let items = visibleItems
+        let items = listedItems
         guard !items.isEmpty else { return }
         let index = items.firstIndex { $0.route == app.detailRoot }
         let next = index.map { min(items.count - 1, max(0, $0 + delta)) } ?? (delta > 0 ? 0 : items.count - 1)
@@ -774,8 +792,10 @@ struct RepoGroupHeader: View {
     let group: RepoGroup
     let expanded: Bool
     let onToggle: () -> Void
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let drawn = GlassChrome.isActive(reduceTransparency: reduceTransparency)
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
                 .font(.syCaption2.weight(.semibold))
@@ -798,6 +818,7 @@ struct RepoGroupHeader: View {
                 .font(.syCaption.monospacedDigit().weight(.semibold))
                 .foregroundStyle(Color.syMuted)
         }
+        .padding(drawn ? EdgeInsets(top: 14, leading: 12, bottom: 6, trailing: 12) : EdgeInsets())
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
         .textCase(nil)

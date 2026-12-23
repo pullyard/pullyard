@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 // Glass styling for the list column (every PR section, Stacks, Notifications), modelled on the
@@ -6,12 +5,61 @@ import SwiftUI
 // Everything here only changes the look when glass is on; with glass off each helper falls back
 // to the exact view it replaces.
 
+/// The list of a list column. Under glass it is drawn by hand like the Agents sessions list: a
+/// lazy stack in a scroll view, with no `NSTableView`, so AppKit has no selection highlight of its
+/// own to paint over `GlassSelection`. With glass off it is the native `List`.
+///
+/// Rows use `.tag(value)` for the native list and `.glassListRow(selected:select:)` for the drawn
+/// one. `items` are the selectable rows in display order, for the arrow keys.
+struct ColumnList<Item: Identifiable, Value: Hashable, Content: View>: View {
+    @Binding var selection: Value?
+    let items: [Item]
+    let value: (Item) -> Value
+    @ViewBuilder let content: Content
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) { content }
+                        .padding(.horizontal, 2)
+                        .padding(.vertical, 6)
+                }
+                .focusable()
+                .focused($focused)
+                .focusEffectDisabled()
+                .simultaneousGesture(TapGesture().onEnded { focused = true })
+                .onKeyPress(.downArrow) { move(1, proxy) }
+                .onKeyPress(.upArrow) { move(-1, proxy) }
+            }
+        } else {
+            List(selection: $selection) { content }
+        }
+    }
+
+    private func move(_ delta: Int, _ proxy: ScrollViewProxy) -> KeyPress.Result {
+        guard let next = Self.next(items.map(value), from: selection, delta) else { return .ignored }
+        selection = value(items[next])
+        proxy.scrollTo(items[next].id)
+        return .handled
+    }
+
+    static func next(_ values: [Value], from current: Value?, _ delta: Int) -> Int? {
+        guard !values.isEmpty else { return nil }
+        guard let index = values.firstIndex(where: { $0 == current }) else { return delta > 0 ? 0 : values.count - 1 }
+        return min(max(index + delta, 0), values.count - 1)
+    }
+}
+
 /// A list row: no opaque fill, no separators, hover = `GlassChrome.hoverFill`, selection =
 /// `GlassSelection()` (radius 10). Static fills only, so scrolling stays cheap.
 private struct GlassListRow: ViewModifier {
     let selected: Bool
     var trailing: CGFloat
     var rail: Color?
+    let select: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var hover = false
 
@@ -19,11 +67,14 @@ private struct GlassListRow: ViewModifier {
         if GlassChrome.isActive(reduceTransparency: reduceTransparency) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(GlassListRowBackground(selected: selected, hover: hover, rail: rail))
                 .contentShape(Rectangle())
                 .onScrollSafeHover { hover = $0 }
-                .listRowInsets(EdgeInsets(top: 7, leading: 6, bottom: 7, trailing: 6))
-                .listRowBackground(GlassListRowBackground(selected: selected, hover: hover, rail: rail))
-                .listRowSeparator(.hidden)
+                .onTapGesture(perform: select)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction(.default, select)
         } else {
             content.pyListRow(selected: selected, trailing: trailing, rail: rail)
         }
@@ -40,7 +91,7 @@ struct GlassListRowBackground: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         ZStack(alignment: .leading) {
             if selected {
-                GlassSelection().background(NativeHighlightOff())
+                GlassSelection()
             } else if hover {
                 shape.fill(GlassChrome.hoverFill(dark: scheme == .dark))
             }
@@ -52,58 +103,10 @@ struct GlassListRowBackground: View {
     }
 }
 
-/// Keeps AppKit's blue selection highlight off for one table while glass is on. SwiftUI sets the
-/// style again when it updates a `List`, so setting it once is not enough.
-@MainActor
-final class NativeHighlightGuard {
-    private static var key: UInt8 = 0
-    private var observation: NSKeyValueObservation?
-
-    static func attach(to table: NSTableView) {
-        silence(table)
-        guard objc_getAssociatedObject(table, &key) == nil else { return }
-        let guardian = NativeHighlightGuard()
-        guardian.observation = table.observe(\.selectionHighlightStyle) { table, _ in
-            MainActor.assumeIsolated { silence(table) }
-        }
-        objc_setAssociatedObject(table, &key, guardian, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-
-    private static func silence(_ table: NSTableView) {
-        let glass = GlassChrome.isActive(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
-        guard glass, table.selectionHighlightStyle != .none else { return }
-        table.selectionHighlightStyle = .none
-    }
-}
-
-/// Sits behind the selected row only (no cost for the other rows) and guards the table it is in,
-/// however late that table was created.
-struct NativeHighlightOff: NSViewRepresentable {
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ nsView: Probe, context: Context) { nsView.guardTable() }
-
-    final class Probe: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guardTable()
-        }
-
-        func guardTable() {
-            var view = superview
-            while let v = view {
-                if let table = v as? NSTableView { return NativeHighlightGuard.attach(to: table) }
-                view = v.superview
-            }
-        }
-    }
-}
-
 extension View {
     /// `pyListRow` that switches to the glass sessions-list look when glass is on.
-    func glassListRow(selected: Bool, trailing: CGFloat = 22, rail: Color? = nil) -> some View {
-        modifier(GlassListRow(selected: selected, trailing: trailing, rail: rail))
+    func glassListRow(selected: Bool, trailing: CGFloat = 22, rail: Color? = nil, select: @escaping () -> Void) -> some View {
+        modifier(GlassListRow(selected: selected, trailing: trailing, rail: rail, select: select))
     }
 
     /// The design's raised capsule pill (sort / filter / help buttons): black@.22 (dark) or

@@ -24,13 +24,13 @@ struct NotificationsView: View {
             .padding(.horizontal, Theme.usesGlass ? 2 : 10)
             .padding(.vertical, 8)
             if !Theme.usesGlass { Rectangle().fill(Color.syLine).frame(height: 1) }
-            List(selection: $selection) {
+            ColumnList(selection: $selection, items: items, value: \.id) {
                 if let error, !items.isEmpty { ListErrorNote(message: error) { await load() } }
                 ForEach(items) { n in
                     NotificationRow(item: n, onDone: { requestDone(n) })
                         .rowAppear(n.id, rows)
                         .tag(n.id)
-                        .glassListRow(selected: selection == n.id, trailing: 12)
+                        .glassListRow(selected: selection == n.id, trailing: 12) { selection = n.id }
                         .simultaneousGesture(TapGesture(count: 2).onEnded { open(n) })
                         .contextMenu {
                             if n.unread { Button("Mark as Read") { Task { await markRead(n) } } }

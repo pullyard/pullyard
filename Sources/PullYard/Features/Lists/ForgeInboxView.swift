@@ -10,7 +10,7 @@ struct ForgeInboxView: View {
     @State private var selection: String?
 
     var body: some View {
-        List(selection: $selection) {
+        ColumnList(selection: $selection, items: items, value: \.id) {
             ForEach(items) { n in
                 ForgeNotificationRow(notification: n) {
                     Task { await markDone(n) }
@@ -23,7 +23,7 @@ struct ForgeInboxView: View {
                     Button("Copy Link") { copyToPasteboard(n.url) }
                     Button("Mark as Done") { Task { await markDone(n) } }
                 }
-                .glassListRow(selected: selection == n.id)
+                .glassListRow(selected: selection == n.id) { selection = n.id }
             }
         }
         .overlay {
@@ -136,7 +136,7 @@ struct ForgeReposView: View {
     }
 
     var body: some View {
-        List(selection: $selection) {
+        ColumnList(selection: $selection, items: visible, value: \.id) {
             ForEach(visible) { repo in
                 ForgeRepoRow(repo: repo)
                     .contentShape(Rectangle())
@@ -147,7 +147,7 @@ struct ForgeReposView: View {
                         Button("Copy Link") { copyToPasteboard(repo.url) }
                         Button("Copy Name") { copyToPasteboard(repo.fullName) }
                     }
-                    .glassListRow(selected: selection == repo.id)
+                    .glassListRow(selected: selection == repo.id) { selection = repo.id }
             }
         }
         .overlay {

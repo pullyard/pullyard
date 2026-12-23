@@ -25,7 +25,7 @@ struct ReposView: View {
     var body: some View {
         VStack(spacing: 0) {
         if !Theme.usesGlass { FocusBanner() }
-        List(selection: Binding(get: { app.detailRoot }, set: { app.select($0) })) {
+        ColumnList(selection: Binding(get: { app.detailRoot }, set: { app.select($0) }), items: visible, value: { Route.repo($0.ref ?? RepoRef(owner: "", name: "")) }) {
             if Theme.usesGlass, RepoFocus.shared.isActive(app.cacheAccount) {
                 // Under glass the banner is the list's first row: it gets the same top inset as
                 // the other columns and sits ~8pt above the first repository, not ~24pt.
@@ -41,7 +41,7 @@ struct ReposView: View {
                 RepoRow(repo: r)
                     .rowAppear(r.id, rows)
                     .tag(Route.repo(r.ref ?? RepoRef(owner: "", name: "")))
-                    .pyListRow(selected: r.ref.map { app.detailRoot == Route.repo($0) } ?? false)
+                    .glassListRow(selected: r.ref.map { app.detailRoot == Route.repo($0) } ?? false) { if let ref = r.ref { app.select(.repo(ref)) } }
                     .contextMenu {
                         Button("Open in Browser") { openInBrowser(r.url) }
                         Button("Copy Link") { copyToPasteboard(r.url) }

@@ -183,7 +183,7 @@ struct PYListRowBackground: View {
     private var glass: some View {
         ZStack(alignment: .leading) {
             if selected {
-                GlassSelection().background(NativeHighlightOff())
+                GlassSelection()
             } else if hover {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GlassChrome.hoverFill(dark: scheme == .dark))
             }

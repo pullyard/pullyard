@@ -10,7 +10,7 @@ struct ProjectsListView: View {
     @State private var rows = RowAppearTracker.shared("projects")
 
     var body: some View {
-        List(selection: Binding(get: { app.detailRoot }, set: { app.select($0) })) {
+        ColumnList(selection: Binding(get: { app.detailRoot }, set: { app.select($0) }), items: projects.filter { showClosed || !$0.closed }, value: { Route.project($0.ref) }) {
             if !app.hasProjectScope || (error?.contains("scope") ?? false) {
                 ScopeHint()
             } else if let error, !projects.isEmpty {
@@ -39,7 +39,7 @@ struct ProjectsListView: View {
                 .padding(.vertical, 4)
                 .rowAppear(p.id, rows)
                 .tag(Route.project(p.ref))
-                .pyListRow(selected: app.detailRoot == Route.project(p.ref))
+                .glassListRow(selected: app.detailRoot == Route.project(p.ref)) { app.select(.project(p.ref)) }
                 .contextMenu { Button("Open in Browser") { openInBrowser(p.url) } }
             }
         }
