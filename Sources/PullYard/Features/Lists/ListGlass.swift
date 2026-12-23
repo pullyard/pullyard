@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // Glass styling for the list column (every PR section, Stacks, Notifications), modelled on the
@@ -39,7 +40,7 @@ struct GlassListRowBackground: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         ZStack(alignment: .leading) {
             if selected {
-                GlassSelection()
+                GlassSelection().background(NativeHighlightOff())
             } else if hover {
                 shape.fill(GlassChrome.hoverFill(dark: scheme == .dark))
             }
@@ -48,6 +49,54 @@ struct GlassListRowBackground: View {
             }
         }
         .padding(.vertical, 1)
+    }
+}
+
+/// Keeps AppKit's blue selection highlight off for one table while glass is on. SwiftUI sets the
+/// style again when it updates a `List`, so setting it once is not enough.
+@MainActor
+final class NativeHighlightGuard {
+    private static var key: UInt8 = 0
+    private var observation: NSKeyValueObservation?
+
+    static func attach(to table: NSTableView) {
+        silence(table)
+        guard objc_getAssociatedObject(table, &key) == nil else { return }
+        let guardian = NativeHighlightGuard()
+        guardian.observation = table.observe(\.selectionHighlightStyle) { table, _ in
+            MainActor.assumeIsolated { silence(table) }
+        }
+        objc_setAssociatedObject(table, &key, guardian, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private static func silence(_ table: NSTableView) {
+        let glass = GlassChrome.isActive(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+        guard glass, table.selectionHighlightStyle != .none else { return }
+        table.selectionHighlightStyle = .none
+    }
+}
+
+/// Sits behind the selected row only (no cost for the other rows) and guards the table it is in,
+/// however late that table was created.
+struct NativeHighlightOff: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ nsView: Probe, context: Context) { nsView.guardTable() }
+
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guardTable()
+        }
+
+        func guardTable() {
+            var view = superview
+            while let v = view {
+                if let table = v as? NSTableView { return NativeHighlightGuard.attach(to: table) }
+                view = v.superview
+            }
+        }
     }
 }
 

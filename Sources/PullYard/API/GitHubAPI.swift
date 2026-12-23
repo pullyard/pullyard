@@ -106,12 +106,13 @@ final class GitHubAPI {
     static let retryStatuses: Set<Int> = [502, 503, 504]
     static let retryErrors: Set<URLError.Code> = [.timedOut, .networkConnectionLost]
 
-    init(token: String, host: String = "github.com") {
+    init(token: String, host: String = "github.com", protocolClasses: [AnyClass] = []) {
         self.token = token
         self.host = host
         let config = URLSessionConfiguration.default
         config.urlCache = nil
         config.timeoutIntervalForRequest = 40
+        if !protocolClasses.isEmpty { config.protocolClasses = protocolClasses }
         session = URLSession(configuration: config)
         gqlDecoder = JSONDecoder()
         gqlDecoder.dateDecodingStrategy = .custom { try GitHubAPI.decodeDate($0) }

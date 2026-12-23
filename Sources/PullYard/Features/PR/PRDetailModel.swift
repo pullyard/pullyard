@@ -390,6 +390,10 @@ final class PRDetailModel {
             commitRows.seed(pr.allCommits.nodes.map(\.commit.oid))
             checkRows.seed(pr.checks.map(\.id))
             self.pr = pr
+            if !pr.isOpen {
+                SearchListModel.forgetOpen(pr.url)
+                NotificationCenter.default.post(name: .pullRequestLeftOpen, object: pr.url)
+            }
             updateConflicts(pr)
             renderHTML()
             viewedPaths = pr.files?.viewedPaths ?? []

@@ -172,6 +172,7 @@ struct SearchItem: Codable, Identifiable {
     var repo: RepoRef { RepoRef(full: repository.nameWithOwner) ?? RepoRef(owner: "?", name: "?") }
     var ref: ItemRef { ItemRef(repo: repo, number: number) }
     var route: Route { isPR ? .pr(ref) : .issue(ref) }
+    var isOpen: Bool { (isPR ? prState : issueState) ?? "OPEN" == "OPEN" }
     var ciState: String? { commits?.nodes.first?.commit.statusCheckRollup?.state }
     var stackedOn: String? {
         guard isPR, let base = baseRefName, let main = repository.defaultBranchRef?.name, base != main else { return nil }

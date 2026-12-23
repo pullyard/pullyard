@@ -119,6 +119,11 @@ struct EmptyCopy {
     }
 }
 
+extension Notification.Name {
+    /// A pull request turned out to be merged or closed; the object is its URL (`SearchItem.id`).
+    static let pullRequestLeftOpen = Notification.Name("PullYard.pullRequestLeftOpen")
+}
+
 @Observable
 @MainActor
 final class SearchListModel {
@@ -153,6 +158,8 @@ final class SearchListModel {
     private(set) var loadingMore = false
     private(set) var loadMoreError: String?
     private var currentQuery = ""
+    /// The server's own count at the last refresh, before items it wrongly calls open are dropped.
+    private var serverTotal = 0
     private var currentKey = ""
     private var generation = 0
     let rows: RowAppearTracker
@@ -180,6 +187,7 @@ final class SearchListModel {
                 items = []
                 total = 0
                 lastUpdated = nil
+                serverTotal = 0
             }
         }
         showingCached = cached
@@ -202,19 +210,37 @@ final class SearchListModel {
         do {
             let r = try await fetched
             guard gen == generation else { return }
-            var merged = r.nodes
+            let firstPage = Self.live(r.nodes, query: query)
+            var merged = firstPage
             var nextCursor = r.pageInfo?.endCursor
             var more = r.pageInfo?.hasNextPage ?? false
-            if !switched, items.count > r.nodes.count {
-                let fresh = Set(r.nodes.map(\.id))
-                merged += items.dropFirst(r.nodes.count).filter { !fresh.contains($0.id) }
-                nextCursor = cursor
-                more = hasMore
+            // Later pages were loaded by scrolling. When the server has no next page any more,
+            // the first page is the whole list and whatever else we hold has left it.
+            if !switched, more, items.count > r.nodes.count {
+                if r.issueCount < serverTotal {
+                    // Something left the list, maybe from a later page: load those pages again.
+                    let wanted = items.count
+                    while more, merged.count < wanted, let after = nextCursor {
+                        let page = try await api.search(query, after: after)
+                        guard gen == generation else { return }
+                        let known = Set(merged.map(\.id))
+                        merged += Self.live(page.nodes, query: query).filter { !known.contains($0.id) }
+                        nextCursor = page.pageInfo?.endCursor
+                        more = page.pageInfo?.hasNextPage ?? false
+                    }
+                } else {
+                    let fresh = Set(r.nodes.map(\.id))
+                    merged += items.dropFirst(r.nodes.count).filter { !fresh.contains($0.id) }
+                    nextCursor = cursor
+                    more = hasMore
+                }
             }
-            let snap = Snapshot(items: merged, total: r.issueCount, cursor: nextCursor, hasMore: more, updated: Date())
+            serverTotal = r.issueCount
+            let total = max(0, r.issueCount - (r.nodes.count - firstPage.count))
+            let snap = Snapshot(items: merged, total: total, cursor: nextCursor, hasMore: more, updated: Date())
             Self.cache[key] = snap
             if persist {
-                let first = Snapshot(items: r.nodes, total: r.issueCount, cursor: r.pageInfo?.endCursor, hasMore: r.pageInfo?.hasNextPage ?? false, updated: snap.updated)
+                let first = Snapshot(items: firstPage, total: total, cursor: r.pageInfo?.endCursor, hasMore: r.pageInfo?.hasNextPage ?? false, updated: snap.updated)
                 ListCache.save(first, account: account, key: diskKey)
             }
             apply(snap, mode: typing ? .silent : (switched && !cached ? .cascade : .refresh))
@@ -230,6 +256,31 @@ final class SearchListModel {
             if isCancellation(error) { return }
             self.error = error.localizedDescription
         }
+    }
+
+    /// GitHub's search index lags a few minutes behind a merge or close, so an `is:open` search
+    /// still returns the item, but with its real state. Drop those.
+    static func live(_ nodes: [SearchItem], query: String) -> [SearchItem] {
+        guard isOpenOnly(query) else { return nodes }
+        return nodes.filter(\.isOpen)
+    }
+
+    private static func isOpenOnly(_ query: String) -> Bool {
+        query.split(separator: " ").contains("is:open")
+    }
+
+    /// Removes a pull request that was just merged or closed from every cached open list.
+    static func forgetOpen(_ id: String) {
+        for (key, snap) in cache where isOpenOnly(key) && snap.items.contains(where: { $0.id == id }) {
+            cache[key] = Snapshot(items: snap.items.filter { $0.id != id }, total: max(0, snap.total - 1), cursor: snap.cursor, hasMore: snap.hasMore, updated: snap.updated)
+        }
+    }
+
+    /// The same for the list on screen, without waiting for the next refresh.
+    func dropClosed(_ id: String) {
+        guard Self.isOpenOnly(currentQuery), items.contains(where: { $0.id == id }) else { return }
+        items.removeAll { $0.id == id }
+        total = max(0, total - 1)
     }
 
     private func apply(_ snap: Snapshot, mode: RowAppearMode) {
@@ -261,7 +312,7 @@ final class SearchListModel {
         if key == currentKey {
             let r = fetched
             let known = Set(items.map(\.id))
-            let added = r.nodes.filter { !known.contains($0.id) }
+            let added = Self.live(r.nodes, query: query).filter { !known.contains($0.id) }
             rows.ingest(added.map(\.id), mode: .append)
             items += added
             self.cursor = r.pageInfo?.endCursor
@@ -570,6 +621,10 @@ struct SearchListView: View {
         .onChange(of: app.refreshTick) { Task { await reload(silent: !model.items.isEmpty) } }
         .onChange(of: text) { _, value in ListFilterMemory.text[memoryKey] = value.isEmpty ? nil : value }
         .onLiveTick { await reload(silent: true) }
+        .onReceive(NotificationCenter.default.publisher(for: .pullRequestLeftOpen)) { note in
+            guard let id = note.object as? String else { return }
+            withAnimation(Motion.quick) { model.dropClosed(id) }
+        }
     }
 
     private var multiRepo: Bool {

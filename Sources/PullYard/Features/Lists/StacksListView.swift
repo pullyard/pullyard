@@ -81,7 +81,7 @@ final class StacksModel {
         }
         do {
             let query = [PRFilter.mine.query, "is:pr", "is:open", "archived:false", RepoFocus.shared.query(account), "sort:updated-desc"].filter { !$0.isEmpty }.joined(separator: " ")
-            let items = try await api.search(query).nodes.filter(\.isPR)
+            let items = try await api.search(query).nodes.filter { $0.isPR && $0.isOpen }
             var repos: [(repo: RepoRef, stacked: Bool, numbers: [Int])] = []
             for item in items {
                 if let i = repos.firstIndex(where: { $0.repo == item.repo }) {

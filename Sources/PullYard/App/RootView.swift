@@ -1852,12 +1852,12 @@ private struct ListColumnHighlightOff: NSViewRepresentable {
         private func apply() {
             guard let root = window?.contentView else { return }
             let mine = convert(bounds, to: nil)
-            for table in Self.tables(in: root) where table.selectionHighlightStyle != .none {
+            for table in Self.tables(in: root) {
                 guard let scroll = table.enclosingScrollView else { continue }
                 let frame = scroll.convert(scroll.bounds, to: nil)
                 let overlap = frame.intersection(mine)
                 if !overlap.isNull, overlap.width >= frame.width * 0.8 {
-                    table.selectionHighlightStyle = .none
+                    NativeHighlightGuard.attach(to: table)
                 }
             }
         }
