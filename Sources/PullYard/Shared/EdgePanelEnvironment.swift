@@ -71,7 +71,7 @@ private struct ToolbarSearch: ViewModifier {
     @Binding var text: String
     let prompt: String
 
-    private var gate = SectionGate()
+    var gate = SectionGate()
 
     func body(content: Content) -> some View {
         if inEdgePanel {
@@ -97,7 +97,7 @@ private struct ToolbarSearch: ViewModifier {
 /// toolbar only: the view's own content gets its inherited font and the default toggle style back.
 private struct PanelToolbar<Items: ToolbarContent>: ViewModifier {
     @Environment(\.inEdgePanel) private var inEdgePanel
-    private var gate = SectionGate()
+    var gate = SectionGate()
     @Environment(\.glassShellToolbar) private var glassShell
     @Environment(\.font) private var inheritedFont
     let items: Items
@@ -126,7 +126,7 @@ private struct PanelToolbar<Items: ToolbarContent>: ViewModifier {
 
 private struct CustomizablePanelToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     @Environment(\.inEdgePanel) private var inEdgePanel
-    private var gate = SectionGate()
+    var gate = SectionGate()
     @Environment(\.glassShellToolbar) private var glassShell
     @Environment(\.font) private var inheritedFont
     let id: String

@@ -15,7 +15,7 @@ private struct ColumnTitle: ViewModifier {
     let title: String
     let subtitle: String
 
-    private var gate = SectionGate()
+    var gate = SectionGate()
 
     func body(content: Content) -> some View {
         let front = app.frontTitle
@@ -33,7 +33,7 @@ private struct DetailTitleModifier: ViewModifier {
     @Environment(AppModel.self) private var app
     @Environment(\.detailKey) private var key
     @Environment(\.inEdgePanel) private var inEdgePanel
-    private var gate = SectionGate()
+    var gate = SectionGate()
     let title: String
     let subtitle: String
 

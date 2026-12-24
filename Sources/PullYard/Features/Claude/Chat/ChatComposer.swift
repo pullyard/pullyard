@@ -169,7 +169,7 @@ struct CompletionItem: Identifiable, Hashable {
 }
 
 struct ChatComposer: View {
-    private var gate = SectionGate()
+    var gate = SectionGate()
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var colorScheme
     @State private var historyIndex: Int?

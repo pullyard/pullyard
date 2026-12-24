@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 struct ChatView: View {
     /// Shortcuts stay off while the Agents section is hidden (kept alive behind another one).
-    private var gate = SectionGate()
+    var gate = SectionGate()
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency

@@ -3800,7 +3800,7 @@ enum AgentHeaderAction: String, CaseIterable, Identifiable {
 struct SectionWindowTitle: ViewModifier {
     let title: String
     let subtitle: String
-    private var gate = SectionGate()
+    var gate = SectionGate()
 
     func body(content: Content) -> some View {
         content.background {

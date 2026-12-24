@@ -145,6 +145,10 @@ enum PipelinePrompts {
     static let reminder = "Your last turn ended without a report. If your work is finished, call \(report) now. If something is missing, finish it first, then report."
     static let goOn = "The task was paused and now continues. Files may have changed in the meantime, so check where things stand, finish your step and report."
 
+    private static func indented(_ detail: String?) -> String {
+        detail.map { "\n  \($0)" } ?? ""
+    }
+
     static func handoff(_ h: PipelineHandoff, run: PipelineRun, files: PipelineWorkFiles.Ready) -> String {
         var parts: [String] = []
         if h.round > 1 || !h.failedChecks.isEmpty || !h.findings.isEmpty {
@@ -180,19 +184,27 @@ enum PipelinePrompts {
         }
         if let since = files.since { parts.append("Changed since your last round: " + (since.isEmpty ? "nothing" : since.prefix(50).joined(separator: ", "))) }
         if !h.failedChecks.isEmpty {
-            parts.append("These checks failed. Fix the cause:\n" + h.failedChecks.map { "- \($0.title)\n  Command: \($0.command)" + ($0.detail.map { "\n  \($0)" } ?? "") }.joined(separator: "\n"))
+            let failed: [String] = h.failedChecks.map { "- \($0.title)\n  Command: \($0.command)\(indented($0.detail))" }
+            parts.append("These checks failed. Fix the cause:\n" + failed.joined(separator: "\n"))
         }
         if !h.findings.isEmpty {
-            parts.append("Review found these problems. Fix them:\n" + h.findings.map { f in
-                "- " + (f.file.map { $0 + (f.line.map { ":\($0)" } ?? "") + ": " } ?? "") + f.title + (f.detail.map { "\n  \($0)" } ?? "")
-            }.joined(separator: "\n"))
+            let problems: [String] = h.findings.map { f -> String in
+                let line: String = f.line.map { ":\($0)" } ?? ""
+                let place: String = f.file.map { "\($0)\(line): " } ?? ""
+                return "- \(place)\(f.title)\(indented(f.detail))"
+            }
+            parts.append("Review found these problems. Fix them:\n" + problems.joined(separator: "\n"))
         }
         if files.patch != nil {
             let shown = files.changed.prefix(150)
             parts.append("Changed files:\n" + shown.joined(separator: "\n") + (files.changed.count > shown.count ? "\nand \(files.changed.count - shown.count) more" : ""))
         }
         if h.step == .review, run.kind != .reviewOnly {
-            let checks = h.checks.map { "- \($0.passed ? "passed" : "failed"), \($0.evidence.title.lowercased()): \($0.title)" + ($0.passed ? "" : $0.detail.map { "\n  \($0)" } ?? "") }
+            let checks: [String] = h.checks.map { c -> String in
+                let result: String = c.passed ? "passed" : "failed"
+                let detail: String = c.passed ? "" : indented(c.detail)
+                return "- \(result), \(c.evidence.title.lowercased()): \(c.title)\(detail)"
+            }
             let open = h.scenarios.filter { s in !h.checks.contains { $0.scenario == s.id && $0.passed } }.map(\.title)
             var tested = run.lastReport(.test).map { "The Tester said \($0.verdict.rawValue):\n\($0.summary)" } ?? "The changes were not tested."
             if !checks.isEmpty { tested += "\nChecks:\n" + checks.joined(separator: "\n") }
