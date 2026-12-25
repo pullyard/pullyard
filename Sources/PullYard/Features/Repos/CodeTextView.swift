@@ -23,6 +23,10 @@ final class LineNumberRuler: NSRulerView, NSViewToolTipOwner {
     private var hoverArea: NSTrackingArea?
     private var dateLabels: [String: String] = [:]
     var onOpenCommit: ((BlameCommit) -> Void)?
+    /// Gutter fill; matches the text view's background (sunken grey, or the glass card colour).
+    var background: NSColor = .sySunken {
+        didSet { if background != oldValue { needsDisplay = true } }
+    }
 
     init(textView: NSTextView, scrollView: NSScrollView) {
         self.textView = textView
@@ -131,7 +135,7 @@ final class LineNumberRuler: NSRulerView, NSViewToolTipOwner {
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        NSColor.sySunken.setFill()
+        background.setFill()
         bounds.fill()
         NSColor.syLine.setFill()
         NSRect(x: bounds.maxX - 1, y: bounds.minY, width: 1, height: bounds.height).fill()
@@ -272,10 +276,12 @@ struct CodeTextView: NSViewRepresentable {
         tv.usesFindBar = true
         tv.isIncrementalSearchingEnabled = true
         tv.textContainerInset = NSSize(width: 6, height: 8)
-        tv.backgroundColor = .sySunken
+        let bg = WorkGlass.codeBackground(glass: GlassChrome.isActive(reduceTransparency: context.environment.accessibilityReduceTransparency),
+                                          dark: context.environment.colorScheme == .dark)
+        tv.backgroundColor = bg
         tv.insertionPointColor = .syAccent
         tv.selectedTextAttributes = [.backgroundColor: NSColor.syAccent.withAlphaComponent(0.25)]
-        scroll.backgroundColor = .sySunken
+        scroll.backgroundColor = bg
         scroll.drawsBackground = true
         scroll.hasHorizontalScroller = true
         let ruler = LineNumberRuler(textView: tv, scrollView: scroll)
@@ -283,6 +289,7 @@ struct CodeTextView: NSViewRepresentable {
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
         ruler.setScale(zoom)
+        ruler.background = bg
         apply(scroll, tv)
         context.coordinator.wrap = wrap
         context.coordinator.zoom = zoom
@@ -294,6 +301,13 @@ struct CodeTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let tv = scroll.documentView as? NSTextView else { return }
+        let bg = WorkGlass.codeBackground(glass: GlassChrome.isActive(reduceTransparency: context.environment.accessibilityReduceTransparency),
+                                          dark: context.environment.colorScheme == .dark)
+        if tv.backgroundColor != bg {
+            tv.backgroundColor = bg
+            scroll.backgroundColor = bg
+            (scroll.verticalRulerView as? LineNumberRuler)?.background = bg
+        }
         if tv.string != text || context.coordinator.wrap != wrap {
             apply(scroll, tv)
             context.coordinator.wrap = wrap

@@ -21,33 +21,17 @@ protocol LockStore {
 struct KeychainLockStore: LockStore {
     private static let service = "dev.vaache.shipyard.lock"
 
-    private func base(_ id: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: Self.service,
-         kSecAttrAccount as String: id]
-    }
-
     func load(_ id: String) -> LockRecord? {
-        var query = base(id)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(LockRecord.self, from: data)
+        Keychain.loadData(account: id, service: Self.service).flatMap { try? JSONDecoder().decode(LockRecord.self, from: $0) }
     }
 
     func save(_ record: LockRecord, _ id: String) {
         guard let data = try? JSONEncoder().encode(record) else { return }
-        let update = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as [String: Any]
-        if SecItemUpdate(base(id) as CFDictionary, update as CFDictionary) == errSecItemNotFound {
-            var query = base(id)
-            query.merge(update) { $1 }
-            SecItemAdd(query as CFDictionary, nil)
-        }
+        try? Keychain.saveData(data, account: id, service: Self.service)
     }
 
     func delete(_ id: String) {
-        SecItemDelete(base(id) as CFDictionary)
+        Keychain.deleteData(account: id, service: Self.service)
     }
 }
 

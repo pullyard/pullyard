@@ -9,7 +9,7 @@ enum ChatDropItem {
 
 @MainActor
 struct ChatDropDelegate: DropDelegate {
-    static let types: [UTType] = [.fileURL, .image]
+    static let types: [UTType] = [.fileURL, .image, .movie]
     let chat: ChatSession
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: Self.types) }
@@ -34,6 +34,12 @@ struct ChatDropDelegate: DropDelegate {
                     guard let url else { return }
                     Task { @MainActor in chat.droppedItems.append(.file(url)) }
                 }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+                // Videos from Photos and other apps arrive as a file representation, not a URL.
+                _ = p.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
+                    guard let url, let copy = Self.keep(url) else { return }
+                    Task { @MainActor in chat.droppedItems.append(.file(copy)) }
+                }
             } else {
                 _ = p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     guard let data, let png = Self.png(from: data) else { return }
@@ -42,6 +48,15 @@ struct ChatDropDelegate: DropDelegate {
             }
         }
         return true
+    }
+
+    /// Copies a temporary file handed over by a drag (deleted when the load callback returns)
+    /// into the app's temp folder, so it can be attached.
+    nonisolated static func keep(_ url: URL) -> URL? {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PullYardDrops", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+        do { try FileManager.default.copyItem(at: url, to: dest); return dest } catch { return nil }
     }
 
     nonisolated static func png(from data: Data) -> Data? {
@@ -56,16 +71,16 @@ struct ChatDropOverlay: View {
     var body: some View {
         ZStack {
             if active {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 12)
                     .fill(Color.syAccent.opacity(0.07))
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(LinearGradient(colors: [BrandMark.violet, BrandMark.sky], startPoint: .leading, endPoint: .trailing), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-                Label("Drop images to attach, files to mention", systemImage: "arrow.down.doc")
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.syAccent, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                Label("Drop images or files to attach", systemImage: "arrow.down.doc")
                     .font(.syBody.weight(.medium))
                     .foregroundStyle(Color.syText)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
-                    .background(Capsule().fill(.regularMaterial))
+                    .pyGlassCapsule(outline: false)
             }
         }
         .padding(8)

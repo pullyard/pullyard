@@ -133,7 +133,7 @@ struct StickyNote: View {
                     Circle().fill(n.kind.color).frame(width: 6, height: 6)
                     Text(n.kind.title).font(.syCaption2.weight(.semibold)).foregroundStyle(n.kind.color)
                     if n.source != nil {
-                        Image(systemName: "terminal").font(.syCaption2).foregroundStyle(Color.syMuted).help("Added by Claude").accessibilityLabel("Added by Claude")
+                        Image(systemName: "terminal").font(.syCaption2).foregroundStyle(Color.syMuted).help("Added by the agent").accessibilityLabel("Added by the agent")
                     }
                     Text(n.text.replacingOccurrences(of: "\n", with: " "))
                         .font(.syCaption)
@@ -151,7 +151,7 @@ struct StickyNote: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 5).fill(Color.syAmber.opacity(hovered ? 0.22 : 0.16)))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.syAmber.opacity(hovered ? 0.8 : 0.45), lineWidth: hovered ? 1.5 : 1))
-        .onHover { h in withAnimation(Motion.fade) { hovered = h } }
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hovered = h } }
         .help("Click to read and edit all notes")
     }
 }
@@ -171,7 +171,7 @@ struct StackNotesEditor: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "note.text").foregroundStyle(Color.syAmber)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Notes on #\(number)").font(.syHeadline)
+                    Text(verbatim: "Notes on #\(number)").font(.syHeadline)
                     Text(title).font(.syCaption).foregroundStyle(Color.syMuted).lineLimit(1)
                 }
                 Spacer()
@@ -208,9 +208,7 @@ struct StackNotesEditor: View {
         }
         .padding(14)
         .frame(width: 340)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.syLineStrong))
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .modifier(NotesCardChrome())
         .onAppear {
             drafts = store.notes(key)
             if drafts.isEmpty { drafts = [StackNote()] }
@@ -255,12 +253,17 @@ private struct NoteEditorRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Picker("", selection: $note.kind) {
-                    ForEach(StackNote.Kind.allCases) { Text($0.title).tag($0) }
+                if PRGlass.active {
+                    GlassSegmented(selection: $note.kind, options: StackNote.Kind.allCases.map { ($0, $0.title) }, height: 24)
+                        .fixedSize()
+                } else {
+                    Picker("", selection: $note.kind) {
+                        ForEach(StackNote.Kind.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
                 Spacer()
                 Button(role: .destructive, action: onDelete) {
                     Image(systemName: "trash")
@@ -276,6 +279,20 @@ private struct NoteEditorRow: View {
                 .frame(height: 64)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.syAmber.opacity(0.10)))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.syLineStrong))
+        }
+    }
+}
+
+/// The floating notes card: raised card with shadow (glass off) or floating glass (glass on).
+private struct NotesCardChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        if PRGlass.active {
+            content.pyGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            content
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.syLineStrong))
+                .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         }
     }
 }

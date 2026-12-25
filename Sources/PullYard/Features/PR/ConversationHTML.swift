@@ -1,4 +1,13 @@
+import AppKit
 import Foundation
+
+enum ConversationOrder {
+    static let key = "conversation.newestFirst"
+
+    static var newestFirst: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
 
 enum ConversationHTML {
     static func esc(_ s: String) -> String {
@@ -31,17 +40,28 @@ enum ConversationHTML {
 
     private static func body(_ html: String?) -> String {
         let h = (html ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return h.isEmpty ? "<div class=\"md\"><p class=\"empty\">\("No description provided.")</p></div>" : "<div class=\"md\">\(h)</div>"
+        return h.isEmpty ? "<div class=\"md\"><p class=\"empty\">\("No description provided")</p></div>" : "<div class=\"md\">\(h)</div>"
     }
 
-    private static func commentBox(author: Actor?, date: Date?, html: String?, note: String, highlight: Bool, link: String? = nil) -> String {
+    private static func commentBox(author: Actor?, date: Date?, html: String?, note: String, highlight: Bool, link: String? = nil, collapsible: Bool = true) -> String {
         let login = esc(author?.login ?? "ghost")
         let linkHTML = link.map { " · <a href=\"\(esc($0))\">\("link")</a>" } ?? ""
         return """
-        <div class="item">\(avatar(author?.avatarUrl))<div class="box\(highlight ? " mine" : "")">
+        <div class="item"\(collapsible ? botAttr(author) : "")>\(avatar(author?.avatarUrl))<div class="box\(highlight ? " mine" : "")">
         <div class="head"><b>\(login)</b><span>\(note)</span><span>·</span>\(time(date))\(linkHTML)</div>
         \(body(html))</div></div>
         """
+    }
+
+    static func botBar(_ count: Int, hidden: Bool) -> String {
+        guard count > 0 else { return "" }
+        let label = hidden ? "Show bots (\(count))" : "Hide bots (\(count))"
+        let note = hidden ? "Comments from bots are collapsed to one line" : "Collapse comments from CodeRabbit, Copilot, CI and other bots"
+        return "<div class=\"botbar\"><button class=\"ghost\" data-n=\"\(nonce)\" data-act=\"toggleBots\" data-id=\"\" title=\"\(note)\">\(label)</button></div>"
+    }
+
+    private static func botAttr(_ author: Actor?) -> String {
+        ConversationBots.isBot(author) ? " data-bot" : ""
     }
 
     private static func event(_ icon: String, _ cls: String, actor: Actor?, text: String, date: Date?) -> String {
@@ -87,35 +107,41 @@ enum ConversationHTML {
         """
     }
 
-    static func render(pr: PullRequestDetail, conflicts: ConflictState? = nil, repo: RepoRef? = nil) -> String {
+    static func render(pr: PullRequestDetail, conflicts: ConflictState? = nil, repo: RepoRef? = nil, newestFirst: Bool = ConversationOrder.newestFirst, hideBots: Bool = ConversationBots.hidden) -> String {
         let authorLogin = pr.author?.login
-        var out = commentBox(author: pr.author, date: pr.createdAt, html: pr.bodyHTML, note: "description", highlight: true)
+        var out = commentBox(author: pr.author, date: pr.createdAt, html: pr.bodyHTML, note: "description", highlight: true, collapsible: false)
+        out += botBar(ConversationBots.count(pr), hidden: hideBots)
         var byReview: [String: [ReviewThread]] = [:]
         for t in pr.reviewThreads.nodes {
             if let rid = t.comments.nodes.first?.pullRequestReview?.id { byReview[rid, default: []].append(t) }
         }
         var rendered = Set<String>()
+        var truncated = ""
         if (pr.timelineItems.totalCount ?? 0) > pr.timelineItems.nodes.count {
-            out += "<div class=\"event\"><span class=\"ic\">…</span><span>\("Showing the latest \(pr.timelineItems.nodes.count) of \(pr.timelineItems.totalCount ?? 0) events") — <a href=\"\(esc(pr.url))\">\("full history")</a></span></div>"
+            truncated = "<div class=\"event\"><span class=\"ic\">…</span><span>\("Showing the latest \(pr.timelineItems.nodes.count) of \(pr.timelineItems.totalCount ?? 0) events") — <a href=\"\(esc(pr.url))\">\("full history")</a></span></div>"
         }
+        var items: [String] = []
         for item in pr.timelineItems.nodes {
             if item.typename == "PullRequestReview" {
                 let threads = byReview[item.id ?? ""] ?? []
                 threads.forEach { rendered.insert($0.id) }
-                out += review(item, threads: threads, highlight: item.author?.login == authorLogin)
+                items.append(review(item, threads: threads, highlight: item.author?.login == authorLogin))
             } else {
-                out += common(item, authorLogin: authorLogin, base: pr.baseRefName)
+                items.append(common(item, authorLogin: authorLogin, base: pr.baseRefName))
             }
         }
         let rest = pr.reviewThreads.nodes.filter { !rendered.contains($0.id) }
-        if !rest.isEmpty {
-            out += "<h3 class=\"sec\">\("Review threads")</h3>" + rest.map(thread).joined()
+        let restHTML = rest.isEmpty ? "" : "<h3 class=\"sec\">\("Review threads")</h3>" + rest.map(thread).joined()
+        let conflictHTML = conflicts.map { conflictBox($0, pr: pr, repo: repo) } ?? ""
+        if newestFirst {
+            out += latestAnchor + conflictHTML + items.reversed().joined() + restHTML + truncated
+        } else {
+            out += truncated + items.joined() + restHTML + conflictHTML
         }
-        if let conflicts {
-            out += conflictBox(conflicts, pr: pr, repo: repo)
-        }
-        return page(out)
+        return page(out, hideBots: hideBots)
     }
+
+    private static let latestAnchor = "<div id=\"py-latest\"></div>"
 
     private static func conflictBox(_ state: ConflictState, pr: PullRequestDetail, repo: RepoRef?) -> String {
         let base = "<code>\(esc(pr.baseRefName))</code>"
@@ -144,12 +170,11 @@ enum ConversationHTML {
         """
     }
 
-    static func render(issue: IssueDetail) -> String {
-        var out = commentBox(author: issue.author, date: issue.createdAt, html: issue.bodyHTML, note: "description", highlight: true)
-        for item in issue.timelineItems.nodes {
-            out += common(item, authorLogin: issue.author?.login, base: "")
-        }
-        return page(out)
+    static func render(issue: IssueDetail, newestFirst: Bool = ConversationOrder.newestFirst, hideBots: Bool = ConversationBots.hidden) -> String {
+        var out = commentBox(author: issue.author, date: issue.createdAt, html: issue.bodyHTML, note: "description", highlight: true, collapsible: false)
+        let items = issue.timelineItems.nodes.map { common($0, authorLogin: issue.author?.login, base: "") }
+        out += newestFirst ? latestAnchor + items.reversed().joined() : items.joined()
+        return page(out, hideBots: hideBots)
     }
 
     private static func review(_ item: TimelineItem, threads: [ReviewThread], highlight: Bool) -> String {
@@ -171,7 +196,7 @@ enum ConversationHTML {
         let login = esc(item.author?.login ?? "ghost")
         let bodyHTML = hasBody ? "<div class=\"md\">\(item.bodyHTML ?? "")</div>" : ""
         return """
-        <div class="item">\(avatar(item.author?.avatarUrl))<div class="box\(highlight ? " mine" : "")">
+        <div class="item"\(botAttr(item.author))>\(avatar(item.author?.avatarUrl))<div class="box\(highlight ? " mine" : "")">
         <div class="head"><b>\(login)</b><span class="rv \(cls)">\(icon) \(text)</span><span>·</span>\(time(item.createdAt))</div>
         \(bodyHTML)\(threads.map(thread).joined())</div></div>
         """
@@ -235,11 +260,11 @@ enum ConversationHTML {
         return event(icon, cls, actor: item.actor, text: MarkdownHTML.inline(text), date: item.createdAt)
     }
 
-    private static func page(_ content: String) -> String {
+    private static func page(_ content: String, hideBots: Bool = false) -> String {
         """
         <!doctype html><html><head><meta charset="utf-8">\(csp(scripts: true))<style>\(css)</style>
         <script nonce="\(nonce)">document.addEventListener("click",function(e){var el=e.target.closest("[data-act]");if(!el||el.getAttribute("data-n")!=="\(nonce)")return;e.preventDefault();window.webkit.messageHandlers.app.postMessage({type:el.dataset.act,id:el.dataset.id||""})});</script>
-        </head><body><div class="tl">\(content)</div><script nonce="\(nonce)">\(timeScript)</script></body></html>
+        </head><body\(hideBots ? " class=\"hide-bots\"" : "")><div class="tl">\(content)</div><script nonce="\(nonce)">\(timeScript)</script></body></html>
         """
     }
 
@@ -254,7 +279,47 @@ enum ConversationHTML {
         return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: data:; media-src https:; font-src https: data:; style-src 'unsafe-inline'; script-src \(script); form-action 'none'; base-uri https://github.com/\">"
     }
 
-    static var css: String { Theme.isBrand ? brandVars + baseCSS + brandOverrides : systemVars + baseCSS }
+    static var css: String {
+        let base = Theme.isBrand ? brandVars + baseCSS + brandOverrides : systemVars + baseCSS
+        return usesGlass ? base + glassOverrides : base
+    }
+
+    /// Glass on (and Reduce Transparency off): the page sits on the shell's content layer, so
+    /// comments become the design's translucent cards instead of opaque slabs.
+    static var usesGlass: Bool {
+        Theme.usesGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+
+    /// Cards black @ .20 (dark) / text @ .04 (light), radius 13, 0.5pt ring white @ .08 /
+    /// black @ .08; buttons are capsule pills. Flat fills only — no blur or shadows per item, so
+    /// long conversations scroll smoothly.
+    private static let glassOverrides = """
+    :root{--card:rgba(20,23,31,.04);--border:rgba(0,0,0,.08);--sub:rgba(20,23,31,.035);--code:rgba(20,23,31,.04);--mine:rgba(31,111,235,.06);--pill:rgba(20,23,31,.06);--pillring:rgba(20,23,31,.08)}
+    @media (prefers-color-scheme: dark){:root{--card:rgba(0,0,0,.20);--border:rgba(255,255,255,.08);--sub:rgba(255,255,255,.03);--code:rgba(0,0,0,.18);--mine:rgba(120,170,255,.07);--pill:rgba(0,0,0,.22);--pillring:rgba(255,255,255,.06)}}
+    body{background:transparent;padding:16px 20px 32px}
+    .box{border:.5px solid var(--border);border-radius:13px;background:var(--card)}
+    .head{background:transparent;border-bottom:.5px solid var(--border);padding:8px 14px}
+    .box.mine .head{background:var(--mine)}
+    .md{padding:12px 16px}
+    .md pre{background:var(--code);border:.5px solid var(--border);border-radius:10px}
+    .thread{border:.5px solid var(--border);border-radius:11px;background:var(--sub)}
+    .hunk{background:var(--code);border-top:.5px solid var(--border);border-bottom:.5px solid var(--border)}
+    .tc{border-bottom:.5px solid var(--border)}
+    .event .ic{background:var(--pill);border:.5px solid var(--pillring)}
+    .event .ic.ok,.event .ic.bad,.event .ic.merged{border-color:transparent}
+    .pill{background:var(--pill);border:.5px solid var(--pillring)}
+    button{border-radius:999px;border:.5px solid var(--pillring);background:var(--pill);padding:3px 11px}
+    button:hover{background:var(--pill);border-color:var(--muted)}
+    button.ghost{background:transparent;border-color:transparent}
+    button.claude{border-radius:8px;border-color:transparent}
+    .cfiles{border:.5px solid var(--border);border-radius:10px}
+    .cfiles li{border-top:.5px solid var(--border)}
+    .cfiles li:first-child{border-top:0}
+    .conflict .box{border-color:var(--red)}
+    body.hide-bots .item[data-bot] .box{border-color:transparent;background:transparent}
+    body.hide-bots .item[data-bot] .head{background:transparent;border-bottom:0}
+
+    """
 
     private static let systemVars = """
     :root{--coral:#ff2d55;--fg:#1f2328;--muted:#59636e;--border:#d1d9e0;--sub:#f6f8fa;--card:transparent;--link:#0969da;--green:#1a7f37;--red:#d1242f;--purple:#8250df;--add:#dafbe1;--del:#ffebe9;--mine:#ddf4ff;--code:#fff;color-scheme:light dark}
@@ -263,8 +328,8 @@ enum ConversationHTML {
     """
 
     private static let brandVars = """
-    :root{--coral:#d8513f;--fg:#1a2333;--muted:#5f6b7e;--border:rgba(26,35,51,.09);--sub:#f3f1ec;--card:#ffffff;--link:#1f7fb8;--green:#2e8a57;--red:#c2412f;--purple:#6b55d6;--add:rgba(46,138,87,.10);--del:rgba(194,65,47,.09);--mine:rgba(31,127,184,.07);--code:#f7f5f0;color-scheme:light dark}
-    @media (prefers-color-scheme: dark){:root{--fg:#e6ebf2;--muted:#8693a8;--border:rgba(160,174,196,.10);--sub:#111a2c;--card:#152036;--link:#5bb8ec;--green:#5dbe8a;--red:#e8746a;--purple:#9d8cf0;--add:rgba(93,190,138,.10);--del:rgba(232,116,106,.10);--mine:rgba(91,184,236,.07);--code:#0a101c;--coral:#ee6f5f}}
+    :root{--coral:#d8513f;--fg:#14171f;--muted:#4e5563;--border:rgba(20,23,31,.09);--sub:#f0f2f5;--card:#ffffff;--link:#1f6fa3;--green:#2e8a57;--red:#c2412f;--purple:#6a57c8;--add:rgba(46,138,87,.10);--del:rgba(194,65,47,.09);--mine:rgba(31,127,184,.05);--code:#f5f6f8;color-scheme:light dark}
+    @media (prefers-color-scheme: dark){:root{--fg:#eceef2;--muted:#a3a8b4;--border:rgba(232,234,240,.08);--sub:#15171c;--card:#191c22;--link:#5bb8ec;--green:#5dbe8a;--red:#e8746a;--purple:#9c8fe0;--add:rgba(93,190,138,.10);--del:rgba(232,116,106,.10);--mine:rgba(91,184,236,.05);--code:#0e1014;--coral:#ee6f5f}}
 
     """
 
@@ -285,6 +350,9 @@ enum ConversationHTML {
     .item{display:flex;gap:12px;margin:0 0 16px;align-items:flex-start}
     .avatar{border-radius:50%;flex:none}.avatar.ph{width:32px;height:32px;background:var(--border)}
     .box{flex:1;min-width:0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--card)}
+    .box{position:relative}
+    .box.arrived::before{content:"";position:absolute;inset:0;border-left:3px solid #38bdf8;background:rgba(56,189,248,.10);pointer-events:none;opacity:0;animation:py-arrive 2.4s ease-out}
+    @keyframes py-arrive{0%,50%{opacity:1}100%{opacity:0}}
     .head{padding:7px 12px;background:var(--sub);border-bottom:1px solid var(--border);color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
     .box.mine .head{background:var(--mine)}
     .head b{color:var(--fg)}
@@ -344,7 +412,20 @@ enum ConversationHTML {
     .cfiles li:first-child{border-top:0}
     .cfiles li:hover{background:var(--sub);color:var(--link)}
     .cfiles .fi{color:var(--red);font-size:11px}
+    .botbar{margin:-6px 0 14px 44px}
+    body.hide-bots .item[data-bot]{margin-bottom:8px;align-items:center}
+    body.hide-bots .item[data-bot] .md,body.hide-bots .item[data-bot] .thread{display:none}
+    body.hide-bots .item[data-bot] .avatar{width:20px;height:20px;margin:0 6px}
+    body.hide-bots .item[data-bot] .box{border-color:transparent;background:transparent}
+    body.hide-bots .item[data-bot] .head{background:transparent;border-bottom:0;padding:2px 0;font-size:12px}
     button.claude{background:var(--coral);border-color:transparent;color:#fff;font-weight:600;padding:4px 12px}
     button.claude:hover{filter:brightness(1.08);background:var(--coral)}
+    .md .markdown-alert{--alert:var(--link);margin:0 0 10px;padding:8px 14px;border-left:.25em solid var(--alert);border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--alert) 9%,transparent);color:inherit}
+    .md .markdown-alert>:last-child{margin-bottom:0}
+    .md .markdown-alert-title{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-weight:600;color:var(--alert)}
+    .md .markdown-alert-title svg{fill:currentColor;flex:none;margin:0}
+    .md .markdown-alert-tip{--alert:var(--green)}.md .markdown-alert-important{--alert:var(--purple)}.md .markdown-alert-caution{--alert:var(--red)}
+    .md .markdown-alert-warning{--alert:#9a6700}
+    @media (prefers-color-scheme: dark){.md .markdown-alert-warning{--alert:#d29922}}
     """
 }

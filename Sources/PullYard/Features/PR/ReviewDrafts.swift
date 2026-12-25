@@ -136,6 +136,9 @@ enum ReviewDrafts {
             throw APIError(message: trimmed.isEmpty ? "The agent returned nothing" : String(trimmed.prefix(300)))
         }
         let result = obj["result"] as? String ?? ""
+        if obj["subtype"] as? String == "error_max_turns", result.isEmpty {
+            throw APIError(message: "the agent ran out of steps before answering")
+        }
         if obj["is_error"] as? Bool == true {
             throw APIError(message: result.isEmpty ? "The agent failed" : String(result.prefix(300)))
         }
@@ -242,20 +245,19 @@ struct ReviewDraftsSheet: View {
                 switch phase {
                 case .idle, .failed:
                     Button("Draft comments") { start() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.syAgentAccent)
+                        .glassSheetPrimary(tint: .syCoralFill, plainTint: .syAgentAccent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(ClaudeLauncher.claudeBinary == nil)
                 case .ready:
                     Button("Add \(chosen.count) to review") { accept() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.syAgentAccent)
+                        .glassSheetPrimary(tint: .syCoralFill, plainTint: .syAgentAccent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(chosen.isEmpty)
                 default:
                     EmptyView()
                 }
             }
+            .glassSheetPills()
         }
         .frame(width: 720)
         .onDisappear { run.cancel() }
@@ -265,12 +267,12 @@ struct ReviewDraftsSheet: View {
         switch phase {
         case .idle:
             if ClaudeLauncher.claudeBinary == nil {
-                Text("Install and sign in to the agent CLI first.").font(.syCallout).foregroundStyle(Color.syAmber)
+                Text("Install Claude Code and sign in first.").font(.syCallout).foregroundStyle(Color.syAmber)
             }
         case .loadingFiles:
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading the diff…").foregroundStyle(Color.syMuted) }
+            HStack(spacing: 8) { PYLoader(size: 12); Text("Loading the diff…").foregroundStyle(Color.syMuted) }
         case .running:
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("The agent is reading the diff. This can take a minute.").foregroundStyle(Color.syMuted) }
+            HStack(spacing: 8) { WakeLoader(); Text("The agent is reading the diff. This can take a minute.").foregroundStyle(Color.syMuted) }
         case .failed(let message):
             Text(message).font(.syCallout).foregroundStyle(Color.syRed).fixedSize(horizontal: false, vertical: true)
         case .ready:
@@ -278,7 +280,7 @@ struct ReviewDraftsSheet: View {
                 if let summary { Text(summary).font(.syCallout).foregroundStyle(Color.syText).fixedSize(horizontal: false, vertical: true) }
                 if let note { Text(note).font(.syCaption).foregroundStyle(Color.syMuted) }
                 if drafts.isEmpty {
-                    Text("No comments suggested.").font(.syCallout).foregroundStyle(Color.syDim)
+                    Text("No comments suggested").font(.syCallout).foregroundStyle(Color.syDim)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
@@ -307,7 +309,12 @@ struct ReviewDraftsSheet: View {
             }
             .toggleStyle(.checkbox)
             TextField("Comment", text: d.body, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
+                .glassSwitch { base in
+                    base.textFieldStyle(.plain)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .glassCardStyle(radius: 10)
+                } plain: { $0.textFieldStyle(.roundedBorder) }
                 .font(.syCallout)
                 .lineLimit(2...8)
                 .padding(.leading, 20)

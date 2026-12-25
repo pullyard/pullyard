@@ -298,13 +298,13 @@ final class GitLabReviewTests: XCTestCase {
             try await b.merge(ref, pr: pr, method: "MERGE", title: nil, body: nil, deleteBranch: false)
             XCTFail("expected error")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "GitLab 405: 405 Method Not Allowed")
+            XCTAssertEqual(error.localizedDescription, "GitLab won’t allow this right now.")
         }
         do {
             try await b.setResolved(ref, thread: "d4", resolved: true)
             XCTFail("expected error")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "GitLab 400: Discussion is not resolvable")
+            XCTAssertEqual(error.localizedDescription, "GitLab: Discussion is not resolvable")
         }
     }
 

@@ -8,6 +8,7 @@ struct AgentQuickOpen: View {
     @FocusState private var focused: Bool
     @State private var matches: [String: String] = [:]
     @State private var searching = false
+    @State private var scrollProxy = PYScrollProxy()
 
     enum Entry: Identifiable {
         case tab(ClaudeTab)
@@ -70,26 +71,25 @@ struct AgentQuickOpen: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             Rectangle().fill(Color.syLine).frame(height: 1)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(list.enumerated()), id: \.element.id) { index, entry in
-                            row(entry, selected: index == selection)
-                                .id(index)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    selection = index
-                                    open(list)
-                                }
-                        }
-                        if list.isEmpty {
-                            Text("Nothing matches “\(query)”").foregroundStyle(Color.syMuted).padding(16)
-                        }
+            PYScrollView(proxy: scrollProxy) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { index, entry in
+                        row(entry, selected: index == selection)
+                            .id(index)
+                            .pyScrollID(index)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selection = index
+                                open(list)
+                            }
                     }
-                    .padding(6)
+                    if list.isEmpty {
+                        Text("Nothing matches “\(query)”").foregroundStyle(Color.syMuted).padding(16)
+                    }
                 }
-                .onChange(of: selection) { _, i in withAnimation(Motion.quick) { proxy.scrollTo(i, anchor: .center) } }
+                .padding(6)
             }
+            .onChange(of: selection) { _, i in scrollProxy.scrollTo(i, anchor: .center) }
             .frame(height: 340)
             Rectangle().fill(Color.syLine).frame(height: 1)
             HStack(spacing: 14) {
@@ -102,7 +102,7 @@ struct AgentQuickOpen: View {
             .padding(.vertical, 8)
         }
         .frame(width: 560)
-        .background(Color.syPanel)
+        .glassSwitch { $0.glassSheetBackground() } plain: { $0.background(Color.syPanel) }
         .onAppear { focused = true }
         .onChange(of: query) { selection = 0 }
         .task(id: query) { await searchContent() }
@@ -150,7 +150,11 @@ struct AgentQuickOpen: View {
         .font(.syBody)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.syAgentAccent.opacity(0.16) : .clear))
+        .glassSwitch { base in
+            base.background { if selected { GlassSelection() } }
+        } plain: { base in
+            base.background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.syAgentAccent.opacity(0.16) : .clear))
+        }
     }
 
     private func searchContent() async {

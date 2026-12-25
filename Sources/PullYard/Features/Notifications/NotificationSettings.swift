@@ -6,6 +6,7 @@ struct NotificationSettingsSection: View {
     @State private var status: UNAuthorizationStatus = .notDetermined
     @AppStorage(DockBadge.enabledKey) private var dockBadge = true
     @AppStorage(DockBadge.agentsKey) private var dockAgents = true
+    @AppStorage(HarborBell.key) private var bell = false
 
     var body: some View {
         Section {
@@ -35,9 +36,12 @@ struct NotificationSettingsSection: View {
                     if on { Task { await requestAccess() } }
                 }))
             }
-            Text("Pull request alerts compare each refresh with the previous one, so nothing fires for what was already waiting when PullYard opened or switched accounts. Agent alerts only appear when you aren't looking at that session.")
+            Text("Pull request notifications compare each refresh with the previous one, so nothing fires for what was already waiting when PullYard opened or switched accounts. Agent notifications only appear when you aren’t looking at that session. While PullYard is in front, quieter ones show inside the window instead.")
                 .font(.syCaption)
                 .foregroundStyle(Color.syMuted)
+            MorningDigestSettings()
+            Toggle("Play a bell when a pull request sails or an agent’s fix lands", isOn: $bell)
+                .onChange(of: bell) { if bell { HarborBell.play() } }
             Toggle("Show badge on Dock icon", isOn: $dockBadge)
                 .onChange(of: dockBadge) { DockBadge.apply() }
             Toggle("Count agents waiting for you", isOn: $dockAgents)

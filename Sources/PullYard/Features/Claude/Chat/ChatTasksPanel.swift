@@ -33,6 +33,14 @@ enum ChatTaskState {
 extension ChatSession {
     static let taskTools: Set<String> = ["Bash", "Agent", "Task"]
 
+    /// A command or sub-agent is still running in the background after the turn ended.
+    var hasRunningTasks: Bool {
+        items.contains { item in
+            guard case .tool(let call) = item, Self.taskTools.contains(call.name) else { return false }
+            return ChatTaskState(call).isActive
+        }
+    }
+
     var taskCalls: [ChatToolCall] {
         items.compactMap { item in
             guard case .tool(let call) = item, Self.taskTools.contains(call.name) else { return nil }
@@ -43,8 +51,13 @@ extension ChatSession {
 
 struct ChatTasksPanel: View {
     let chat: ChatSession
-    @State private var showFinished = true
+    @AppStorage("agents.tasks.showFinished") private var showFinished = true
     @State private var expanded: Set<String> = []
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// Glass inspector (mockup `.tsec` / `.task`): headers 12pt semibold at 16pt from the
+    /// panel edge, rows 8pt in with padding 7 8, 12.5pt titles, 11.5pt dim trailing text.
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     var body: some View {
         let calls = chat.taskCalls.reversed()
@@ -52,16 +65,10 @@ struct ChatTasksPanel: View {
         let finished = calls.filter { !ChatTaskState($0).isActive }
         Group {
             if calls.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "terminal").font(.syLargeTitle).foregroundStyle(Color.syDim)
-                    Text("Commands and agents Claude runs will show up here")
-                        .font(.syCallout).foregroundStyle(Color.syMuted).multilineTextAlignment(.center)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                InspectorEmptyState(icon: "terminal", title: "No tasks yet", message: "Commands and sub-agents the agent runs will show up here, live.")
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: glass ? 0 : 2) {
                         if !running.isEmpty {
                             sectionHeader("Running \(running.count)", collapsible: false)
                             ForEach(running) { row($0) }
@@ -74,7 +81,8 @@ struct ChatTasksPanel: View {
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
+                    .padding(.top, glass ? 0 : 8)
+                    .padding(.bottom, 8)
                 }
             }
         }
@@ -86,26 +94,28 @@ struct ChatTasksPanel: View {
             withAnimation(Motion.fade) { showFinished.toggle() }
         } label: {
             HStack(spacing: 4) {
-                Text(title).font(.syCaption.weight(.semibold)).foregroundStyle(Color.syMuted)
+                Text(title)
+                    .font(.sy(size: glass ? 12 : 10, weight: .semibold))
+                    .foregroundStyle(glass && collapsible ? Color.syDim : Color.syMuted)
                 if collapsible {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                    Image(systemName: glass ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: glass ? .regular : .semibold))
                         .foregroundStyle(Color.syDim)
-                        .rotationEffect(.degrees(showFinished ? 0 : -90))
+                        .rotationEffect(.degrees(glass ? (showFinished ? 90 : 0) : (showFinished ? 0 : -90)))
                 }
                 Spacer()
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 8)
+            .padding(.horizontal, glass ? 8 : 6)
+            .padding(.top, glass ? 12 : 8)
             .padding(.bottom, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PYPress())
         .accessibilityValue(collapsible ? (showFinished ? "Expanded" : "Collapsed") : "")
     }
 
     private func row(_ call: ChatToolCall) -> some View {
-        ChatTaskRow(call: call, chat: chat, open: expanded.contains(call.id)) {
+        ChatTaskRow(call: call, chat: chat, open: expanded.contains(call.id), glass: glass) {
             withAnimation(Motion.fade) {
                 if expanded.contains(call.id) { expanded.remove(call.id) } else { expanded.insert(call.id) }
             }
@@ -117,6 +127,7 @@ private struct ChatTaskRow: View {
     let call: ChatToolCall
     let chat: ChatSession
     let open: Bool
+    var glass = false
     let toggle: () -> Void
     @State private var hover = false
 
@@ -143,6 +154,19 @@ private struct ChatTaskRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// Full name and command for the hover tooltip; the row truncates both.
+    private var tooltip: String {
+        var lines = [title]
+        if isAgent {
+            if let type = call.string("subagent_type") { lines.append(type) }
+        } else if !command.isEmpty, command != title {
+            let shown = command.count > 600 ? String(command.prefix(600)) + "…" : command
+            lines.append(shown)
+        }
+        if call.backgrounded { lines.append("Runs in the background") }
+        return lines.joined(separator: "\n\n")
+    }
+
     private var output: String? {
         if let s = call.structured {
             let out = [s["stdout"] as? String, s["stderr"] as? String].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -157,14 +181,14 @@ private struct ChatTaskRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Button(action: toggle) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: glass ? 9 : 8) {
                         Image(systemName: isAgent ? "person.2" : "terminal")
                             .font(.syCaption)
                             .foregroundStyle(Color.syDim)
                             .frame(width: 14)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title)
-                                .font(.syCallout)
+                                .font(glass ? .sy(size: 12.5) : .syCallout)
                                 .foregroundStyle(Color.syText)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -179,11 +203,12 @@ private struct ChatTaskRow: View {
                             .foregroundStyle(Color.syDim)
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, glass ? 8 : 6)
+                    .padding(.vertical, glass ? 7 : 6)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
+                .hoverTip(tooltip, delay: 0.3)
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 if ToolStopButton.shows(call) {
                     ToolStopButton(call: call, chat: chat)
@@ -194,8 +219,8 @@ private struct ChatTaskRow: View {
             .animation(Motion.fade, value: ToolStopButton.shows(call))
             if open { details }
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.syText.opacity(hover || open ? 0.05 : 0)))
-        .onHover { hover = $0 }
+        .background(RoundedRectangle(cornerRadius: glass ? 9 : 8, style: glass ? .continuous : .circular).fill(Color.syText.opacity(hover || open ? (glass ? 0.06 : 0.05) : 0)))
+        .onScrollSafeHover { hover = $0 }
         .contextMenu {
             if !command.isEmpty {
                 Button("Copy Command") { copy(command) }
@@ -206,6 +231,9 @@ private struct ChatTaskRow: View {
         }
     }
 
+    private var trailingFont: Font { glass ? .sy(size: 11.5) : .syCaption }
+    private var trailingColor: Color { glass ? .syDim : .syMuted }
+
     @ViewBuilder
     private var trailing: some View {
         switch state {
@@ -214,26 +242,26 @@ private struct ChatTaskRow: View {
                 if let start = call.startedAt {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(Self.duration(context.date.timeIntervalSince(start)))
-                            .font(.syCaption.monospacedDigit())
-                            .foregroundStyle(Color.syMuted)
+                            .font(trailingFont.monospacedDigit())
+                            .foregroundStyle(trailingColor)
                     }
                 }
-                ProgressView().controlSize(.mini)
+                PYLoader(size: 12)
             }
         case .stopping:
             HStack(spacing: 6) {
-                Text("Stopping…").font(.syCaption).foregroundStyle(Color.syMuted)
-                ProgressView().controlSize(.mini)
+                Text("Stopping…").font(trailingFont).foregroundStyle(trailingColor)
+                PYLoader(size: 12)
             }
         case .failed:
-            Text("Failed").font(.syCaption.weight(.medium)).foregroundStyle(Color.syRed)
+            Text("Failed").font(trailingFont.weight(.medium)).foregroundStyle(Color.syRed)
         case .stopped:
-            Text("Stopped").font(.syCaption).foregroundStyle(Color.syMuted)
+            Text("Stopped").font(trailingFont).foregroundStyle(trailingColor)
         case .done:
             if let start = call.startedAt, let end = call.finishedAt {
                 Text(Self.duration(end.timeIntervalSince(start)))
-                    .font(.syCaption.monospacedDigit())
-                    .foregroundStyle(Color.syMuted)
+                    .font(trailingFont.monospacedDigit())
+                    .foregroundStyle(trailingColor)
             }
         }
     }
@@ -282,15 +310,15 @@ struct ToolStopButton: View {
     var body: some View {
         Button { chat.stop(call) } label: {
             Image(systemName: "stop.fill")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(hover ? Color.white : Color.syRed)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(Color.syRed.opacity(hover ? 0.9 : 0.14)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .onHover { h in withAnimation(Motion.fade) { hover = h } }
-        .help(call.taskId == nil ? "Stop — interrupts Claude's current turn" : "Stop this task")
+        .buttonStyle(PYPress())
+        .onScrollSafeHover { h in withAnimation(Motion.fade) { hover = h } }
+        .help(call.taskId == nil ? "Stop — interrupts Claude’s current turn" : "Stop this task")
         .accessibilityLabel("Stop")
     }
 }

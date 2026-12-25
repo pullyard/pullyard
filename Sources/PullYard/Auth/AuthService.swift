@@ -32,8 +32,8 @@ enum GHCLI {
     static var binary: String? { CLITool.find("gh") }
 
     static func token(host: String = "github.com") async throws -> String {
-        guard let bin = binary else { throw APIError(message: "GitHub CLI (gh) not found") }
-        return try await CLITool.output(bin, ["auth", "token", "--hostname", host], emptyMessage: "gh returned no token. Run gh auth login --hostname \(host)")
+        guard let bin = binary else { throw APIError(message: "GitHub CLI (gh) isn’t installed. Install it, or sign in with the browser instead.") }
+        return try await CLITool.output(bin, ["auth", "token", "--hostname", host], emptyMessage: "GitHub CLI isn’t signed in. Run gh auth login --hostname \(host) in Terminal, then try again.")
     }
 }
 
@@ -41,8 +41,8 @@ enum GLabCLI {
     static var binary: String? { CLITool.find("glab") }
 
     static func token(host: String = "gitlab.com") async throws -> String {
-        guard let bin = binary else { throw APIError(message: "GitLab CLI (glab) not found") }
-        return try await CLITool.output(bin, ["config", "get", "token", "--host", host], emptyMessage: "glab returned no token. Run glab auth login --hostname \(host)")
+        guard let bin = binary else { throw APIError(message: "GitLab CLI (glab) isn’t installed. Install it, or sign in with a token instead.") }
+        return try await CLITool.output(bin, ["config", "get", "token", "--host", host], emptyMessage: "GitLab CLI isn’t signed in. Run glab auth login --hostname \(host) in Terminal, then try again.")
     }
 }
 
@@ -93,7 +93,7 @@ enum DeviceFlow {
         req.httpBody = c.percentEncodedQuery?.data(using: .utf8)
         let (data, _) = try await URLSession.shared.data(for: req)
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw APIError(message: "Invalid response from \(service)")
+            throw APIError(message: "\(service) sent an answer PullYard couldn’t read. Try again in a minute.")
         }
         return obj
     }
@@ -102,8 +102,8 @@ enum DeviceFlow {
         switch code {
         case "access_denied": return "Sign-in was cancelled in the browser."
         case "expired_token": return "The sign-in code expired. Request a new code and try again."
-        case "incorrect_client_credentials", "invalid_client", "unauthorized_client": return "The client ID was not accepted. Check it in Settings → Advanced."
-        case "device_flow_disabled": return "Device sign-in is turned off for this OAuth app. Enable it in the app's settings or sign in with a token."
+        case "incorrect_client_credentials", "invalid_client", "unauthorized_client": return "The client ID wasn’t accepted. Check it in Settings → Advanced."
+        case "device_flow_disabled": return "Device sign-in is turned off for this OAuth app. Enable it in the app’s settings or sign in with a token."
         case "incorrect_device_code", "invalid_grant": return "The sign-in code is no longer valid. Request a new code and try again."
         default: return description ?? code.replacingOccurrences(of: "_", with: " ").capitalized
         }
@@ -114,7 +114,7 @@ enum DeviceFlow {
         if let e = obj["error"] as? String { throw APIError(message: friendly(e, description: obj["error_description"] as? String)) }
         if let e = obj["error_description"] as? String { throw APIError(message: e) }
         guard let dc = obj["device_code"] as? String, let uc = obj["user_code"] as? String, let uri = obj["verification_uri"] as? String else {
-            throw APIError(message: "Device flow is not available for this Client ID")
+            throw APIError(message: "Browser sign-in isn’t available for this client ID. Check it in Settings → Advanced, or sign in with a token.")
         }
         return DeviceCode(deviceCode: dc, userCode: uc, verificationUri: uri, expiresIn: obj["expires_in"] as? Int ?? 900, interval: obj["interval"] as? Int ?? 5)
     }
@@ -136,7 +136,7 @@ enum DeviceFlow {
             case "authorization_pending": continue
             case "slow_down": interval += 5
             case let e?: throw APIError(message: DeviceFlow.friendly(e, description: obj["error_description"] as? String))
-            default: throw APIError(message: "Unexpected response from \(endpoint.service)")
+            default: throw APIError(message: "\(endpoint.service) sent an answer PullYard couldn’t read. Try again in a minute.")
             }
         }
         throw APIError(message: "The sign-in code expired before it was confirmed. Request a new code and try again.")
