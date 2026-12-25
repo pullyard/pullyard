@@ -454,6 +454,7 @@ final class ClaudeWorkspace {
         guard scopeKey == ClaudeProfiles.shared.visible.map(\.id).filter({ id in roots.contains { $0.id == id } }).joined(separator: ",") else { return }
         let next = Demo.folder.map { f in loaded.filter { $0.path.hasPrefix(f) } } ?? loaded
         projectsUpdated = Date()
+        SessionWorktrees.shared.update(next)
         guard next != projects else { return }
         sessionRows.ingest(next.flatMap { $0.sessions.map(\.id) }, mode: .refresh)
         projects = next

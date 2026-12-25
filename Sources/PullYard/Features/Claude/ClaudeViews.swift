@@ -151,7 +151,7 @@ struct ClaudeProjectsColumn: View {
         case "u": toggleUnread(s)
         case "r": rename(s)
         case "f": ws.resume(s, fork: true)
-        case "a": withAnimation(Motion.smooth) { prefs.setArchived(s.id, !prefs.isArchived(s)) }
+        case "a": PipelineCenter.shared.askArchive(s)
         case "d": ws.trash(s)
         default: return false
         }
@@ -234,6 +234,7 @@ struct ClaudeProjectsColumn: View {
                     .help("New session in a project…")
             }
         }
+        .pipelineArchiveDialog(.shared, place: .sessions)
         .sheet(item: $pickerFor) { AgentProjectPicker(profile: $0).environment(app) }
         .sheet(item: $envDraft) { d in AgentEnvironmentSheet(editing: d.editing, draftName: d.name, draftFolders: d.folders) }
         .onAppear {
@@ -629,7 +630,7 @@ struct ClaudeProjectsColumn: View {
         Button("Copy Path") { copyToPasteboard(project.path) }
         Divider()
         let live = project.sessions.filter { !prefs.isArchived($0) }
-        Button("Archive All (\(live.count))") {
+        Button("Hide All from List (\(live.count))") {
             withAnimation(Motion.smooth) { for s in live { prefs.setArchived(s.id, true) } }
         }
         .disabled(live.isEmpty)
@@ -641,6 +642,7 @@ struct ClaudeProjectsColumn: View {
             session: prefs.titles[s.id] == nil ? s : s.retitled(prefs.title(s)),
             open: ws.tab(forSession: s.id) != nil,
             indicator: ws.indicator(for: s),
+            checkout: ws.tab(forSession: s.id)?.git.path,
             childCount: children,
             collapsed: collapsedParents.contains(s.id),
             depth: depth,
@@ -723,7 +725,8 @@ struct ClaudeProjectsColumn: View {
         Button("Reveal Transcript in Finder") { NSWorkspace.shared.activateFileViewerSelecting([s.file]) }
         if let pr = s.prURL { Button("Open Pull Request") { if let r = GitHubURL.parse(pr) { app.section = .prs(.mine); app.open(r) } } }
         Divider()
-        Button(prefs.isArchived(s) ? "Unarchive" : "Archive") { withAnimation(Motion.smooth) { prefs.setArchived(s.id, !prefs.isArchived(s)) } }
+        if prefs.isArchived(s) { Button("Show in List Again") { withAnimation(Motion.smooth) { prefs.setArchived(s.id, false) } } }
+        AgentArchiveButton(session: s, ws: ws)
             .keyboardShortcut("a", modifiers: [])
         Button("Delete", role: .destructive) { ws.trash(s) }
             .keyboardShortcut("d", modifiers: [])
@@ -787,6 +790,8 @@ struct AgentTabMenu: View {
             for other in ws.tabs where other.id != tab.id && other.pipeline == nil && !AgentSessionPrefs.shared.isPinned(other.sessionId) { ws.requestClose(other) }
         }
         .disabled(ws.tabs.count < 2)
+        Divider()
+        AgentArchiveButton(session: ws.sessionsByID[tab.sessionId], ws: ws)
     }
 
     static func rename(_ tab: ClaudeTab, ws: ClaudeWorkspace) {
@@ -1300,6 +1305,8 @@ struct SessionRow: View {
     let session: ClaudeSessionInfo
     let open: Bool
     var indicator: SessionIndicator = .none
+    /// The checkout the header of an open session shows.
+    var checkout: String?
     var childCount = 0
     var collapsed = false
     var depth = 0
@@ -1319,7 +1326,7 @@ struct SessionRow: View {
                     SessionTreeGuide(last: last).padding(.leading, 20)
                 }
                 dot
-                    .frame(width: depth > 0 ? 12 : 14)
+                    .frame(width: depth > 0 ? 16 : 14)
                     .padding(.leading, depth > 0 ? 0 : 6)
                     .padding(.trailing, depth > 0 ? 0 : 4)
                 columns
@@ -1342,8 +1349,14 @@ struct SessionRow: View {
         }
     }
 
+    private var state: SessionIndicator { expired ? SessionIndicator(closed: session) : indicator }
+
+    private var marked: Bool { !SessionWorktrees.shared.names(session.id, shown: checkout).isEmpty }
+
     private var dot: some View {
-            SessionIndicatorDot(indicator: expired ? SessionIndicator(closed: session) : indicator)
+            // The mark always keeps this place, and titles start on one line. The state of a marked row follows its title.
+            SessionIndicatorDot(indicator: marked ? .none : state)
+                .overlay { WorktreeMark(sessionID: session.id, shown: checkout).fixedSize().offset(x: glass ? -3 : 0) }
                 .task(id: indicator == .working && !open) {
                     guard indicator == .working && !open else { return }
                     let left = 15 - Date().timeIntervalSince(session.modified)
@@ -1360,6 +1373,7 @@ struct SessionRow: View {
                 .foregroundStyle(depth > 0 ? Color.syMuted : Color.syText)
                 .lineLimit(1)
                 .workingWave(indicator == .working && !expired)
+            if marked, state != .none { SessionIndicatorDot(indicator: state).padding(.leading, -2) }
             if childCount > 0 {
                 Button(action: onToggle) {
                     HStack(spacing: 2) {
@@ -1447,6 +1461,7 @@ struct OpenTabRow: View {
                 .foregroundStyle(Color.syText)
                 .lineLimit(1)
                 .workingWave(tab.state == .working)
+            WorktreeMark(sessionID: tab.sessionId, shown: tab.git.path)
             Spacer(minLength: 6)
             if pinned {
                 Image(systemName: "pin.fill").font(.sy(size: 10)).foregroundStyle(Color.syDim)
@@ -1480,6 +1495,7 @@ struct OpenTabRow: View {
                 .foregroundStyle(Color.syText)
                 .lineLimit(1)
                 .workingWave(tab.state == .working)
+            WorktreeMark(sessionID: tab.sessionId, shown: tab.git.path)
             Spacer(minLength: 6)
             if pinned {
                 Image(systemName: "pin.fill").font(.syCaption2).foregroundStyle(Color.syDim)
@@ -3806,5 +3822,17 @@ struct SectionWindowTitle: ViewModifier {
         content.background {
             if !gate.hidden { Color.clear.navigationTitle(title).navigationSubtitle(subtitle) }
         }
+    }
+}
+
+/// Deletes a chat together with the worktree, simulators and build files it left. Asks first.
+struct AgentArchiveButton: View {
+    let session: ClaudeSessionInfo?
+    let ws: ClaudeWorkspace
+
+    var body: some View {
+        let busy = session.flatMap { ws.tab(forSession: $0.id) }.map { [.working, .waiting].contains($0.state) } ?? false
+        Button(busy ? "Stop and Archive…" : "Archive…", role: .destructive) { if let session { PipelineCenter.shared.askArchive(session) } }
+            .disabled(session.map { PipelineCenter.shared.archivingSessions.contains($0.id) } ?? true)
     }
 }

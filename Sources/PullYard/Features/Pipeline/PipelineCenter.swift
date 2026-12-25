@@ -48,6 +48,7 @@ final class PipelineCenter {
     var archiveRequest: PipelineArchiveRequest?
     /// Tasks whose leftovers are being deleted.
     private(set) var archiving: Set<UUID> = []
+    private(set) var archivingSessions: Set<String> = []
     private var tabs: [UUID: ClaudeTab] = [:]
     /// Ordinary chats that went on from a task.
     private var talks: [UUID: ClaudeTab] = [:]
@@ -255,23 +256,29 @@ final class PipelineCenter {
         guard !archiving.contains(id), runs.contains(where: { $0.id == id }) else { return }
         Task {
             guard let left = await leftovers(id), let run = runs.first(where: { $0.id == id }) else { return }
-            archiveRequest = PipelineArchiveRequest(run: run, left: left, place: place)
+            archiveRequest = PipelineArchiveRequest(subject: .task(id), title: run.title, stopping: run.canStop, left: left, place: place)
         }
     }
 
     private func leftovers(_ id: UUID) async -> PipelineLeftovers? {
         guard let run = runs.first(where: { $0.id == id }) else { return nil }
         let own = Set(run.stages.compactMap { tabs[$0.id].map(ObjectIdentifier.init) } + [talks[id].map(ObjectIdentifier.init)].compactMap { $0 })
-        let others = runs.filter { $0.id != id }.map(\.worktree)
-            + (workspace?.tabs ?? []).filter { !own.contains(ObjectIdentifier($0)) && $0.pipeline == nil && (run.talkSession == nil || $0.sessionId != run.talkSession) }.map(\.folder)
         let sessions = Set(run.stages.compactMap(\.sessionID) + [run.talkSession].compactMap { $0 }), config = configDir(run), files = store.folder(id)
+        let others = others(besides: sessions, run: id) { own.contains(ObjectIdentifier($0)) }
         return await Task.detached(priority: .userInitiated) {
             PipelineCleanup.scan(run, files: files, chats: sessions.sorted().compactMap { SessionRewind.sessionFile(id: $0, configDir: config) }, others: others)
         }.value
     }
 
+    private func others(besides sessions: Set<String>, run: UUID? = nil, own: (ClaudeTab) -> Bool) -> PipelineCleanup.Others {
+        let tabs = (workspace?.tabs ?? []).filter { $0.pipeline == nil && !own($0) && !sessions.contains($0.sessionId) }
+        return .init(folders: runs.filter { $0.id != run }.map(\.worktree) + tabs.flatMap { [$0.folder, $0.git.path] },
+                     openChats: tabs.compactMap { workspace?.sessionsByID[$0.sessionId]?.file },
+                     chatFolders: (workspace?.sessionsByID.values.filter { !sessions.contains($0.id) } ?? []).map(\.cwd))
+    }
+
     /// Stops the task and deletes everything it made. `keepCode` leaves its worktree.
-    func archive(_ id: UUID, keepCode: Bool) {
+    private func archive(_ id: UUID, keepCode: Bool, force: Bool) {
         guard archiving.insert(id).inserted else { return }
         archiveRequest = nil
         errors[id] = nil
@@ -288,7 +295,7 @@ final class PipelineCenter {
             }
             // The agent may have made more since the question.
             guard let left = await leftovers(id) else { return }
-            if let problem = await Task.detached(priority: .userInitiated, operation: { PipelineCleanup.delete(left, keepCode: keepCode) }).value {
+            if let problem = await Task.detached(priority: .userInitiated, operation: { PipelineCleanup.delete(left, keepCode: keepCode, force: force) }).value {
                 errors[id] = problem
                 return
             }
@@ -299,6 +306,66 @@ final class PipelineCenter {
             errors[id] = nil
             if selectedRunID == id { selectedRunID = nil; selectedStageID = nil }
             await workspace?.reloadProjects()
+        }
+    }
+
+    /// The task a chat is a step of.
+    func task(of session: String) -> PipelineRun? { runs.first { $0.talkSession == session || $0.stages.contains { $0.sessionID == session } } }
+
+    /// The same for an ordinary chat. A chat that belongs to a task archives the whole task.
+    func askArchive(_ session: ClaudeSessionInfo) {
+        if let run = task(of: session.id) { return askArchive(run.id, from: .sessions) }
+        guard !archivingSessions.contains(session.id) else { return }
+        Task {
+            let left = await leftovers(session, shown: workspace?.tab(forSession: session.id)?.git.path)
+            let busy = workspace?.tab(forSession: session.id).map { [.working, .waiting].contains($0.state) } ?? false
+            archiveRequest = PipelineArchiveRequest(subject: .session(session), title: AgentSessionPrefs.shared.title(session), stopping: busy, left: left, place: .sessions)
+        }
+    }
+
+    private func leftovers(_ s: ClaudeSessionInfo, shown: String?) async -> PipelineLeftovers {
+        let tab = workspace?.tab(forSession: s.id)
+        let others = others(besides: [s.id]) { $0 === tab }
+        let until = tab?.running == true ? Date.distantFuture : s.modified.addingTimeInterval(3600)
+        return await Task.detached(priority: .userInitiated) {
+            PipelineCleanup.scan(folder: s.cwd, shown: shown, since: PipelineCleanup.began(s.file) ?? s.modified, until: until, files: nil, chats: [s.file], others: others)
+        }.value
+    }
+
+    func archive(_ request: PipelineArchiveRequest, keepCode: Bool) {
+        // Changes made after the question are never deleted unasked.
+        let force = request.left.asksAboutCode && !keepCode
+        switch request.subject {
+        case .task(let id): archive(id, keepCode: keepCode, force: force)
+        case .session(let s): archive(s, keepCode: keepCode, force: force)
+        }
+    }
+
+    private func archive(_ s: ClaudeSessionInfo, keepCode: Bool, force: Bool) {
+        guard archivingSessions.insert(s.id).inserted else { return }
+        archiveRequest = nil
+        Task {
+            defer { archivingSessions.remove(s.id) }
+            var problem: String?
+            var stopped = true
+            // The tab is closed before anything is deleted.
+            let shown = workspace?.tab(forSession: s.id)?.git.path
+            if let tab = workspace?.tab(forSession: s.id) {
+                stopped = await stop(tab)
+                if stopped { workspace?.close(tab) } else { problem = "The agent’s process could not be stopped, so nothing was deleted." }
+            }
+            if stopped {
+                let left = await leftovers(s, shown: shown)
+                problem = await Task.detached(priority: .userInitiated) { PipelineCleanup.delete(left, keepCode: keepCode, force: force) }.value
+            }
+            if problem == nil { AgentSessionPrefs.shared.setArchived(s.id, false) }
+            await workspace?.reloadProjects()
+            if let problem {
+                let failed = NSAlert()
+                failed.messageText = "Couldn’t archive “\(AgentSessionPrefs.shared.title(s))”"
+                failed.informativeText = problem
+                failed.runModal()
+            }
         }
     }
 
