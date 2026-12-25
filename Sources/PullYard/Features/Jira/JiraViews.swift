@@ -666,7 +666,6 @@ struct JiraIssueCard: View {
     @State private var copiedKey = false
     @State private var statusOpen = false
     @State private var editingDescription = false
-    @State private var hoverTransition: JiraTransition?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
     private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
@@ -920,103 +919,13 @@ struct JiraIssueCard: View {
         }
         .disabled(moving)
         .help("Change status")
-        .popover(isPresented: $statusOpen, arrowEdge: .bottom) { statusPanel }
-    }
-
-    /// The board's columns when this ticket is on the board that is open, so the panel can show where a move lands.
-    private var boardColumns: [JiraBoardColumn] {
-        let model = JiraBoardModel.shared
-        guard model.connectionID == issue.connectionID, let sid = issue.statusID else { return [] }
-        let columns = model.snap.columns.filter { !$0.statusIDs.isEmpty }
-        return columns.contains(where: { $0.statusIDs.contains(sid) }) ? columns : []
-    }
-
-    private func columnIndex(_ statusID: String?, in columns: [JiraBoardColumn]) -> Int? {
-        guard let statusID else { return nil }
-        return columns.firstIndex { $0.statusIDs.contains(statusID) }
-    }
-
-    private var orderedTransitions: [JiraTransition] {
-        let columns = boardColumns
-        guard !columns.isEmpty else { return transitions }
-        return transitions.enumerated().sorted { a, b in
-            (columnIndex(a.element.toID, in: columns) ?? 1000 + a.offset) < (columnIndex(b.element.toID, in: columns) ?? 1000 + b.offset)
-        }.map(\.element)
-    }
-
-    private var statusPanel: some View {
-        let columns = boardColumns
-        return VStack(alignment: .leading, spacing: 2) {
-            if !columns.isEmpty {
-                JiraMiniBoard(columns: columns, issueKey: issue.key,
-                              current: columnIndex(issue.statusID, in: columns),
-                              target: hoverTransition.flatMap { t in columnIndex(t.toID, in: columns) },
-                              targetName: hoverTransition?.to,
-                              currentColor: JiraStyle.statusColor(issue.statusCategory),
-                              targetColor: hoverTransition.map { JiraStyle.statusColor($0.toCategory) } ?? .syAgentAccent)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                Divider().padding(.bottom, 4)
-            }
-            Text("Status")
-                .font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
-                .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
-            JiraStatusRow(name: issue.status, detail: "current", category: issue.statusCategory, current: true) {}
-            Divider().padding(.vertical, 4)
-            Text("Move to")
-                .font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
-                .padding(.horizontal, 10).padding(.bottom, 2)
-            if transitions.isEmpty {
-                if loadingTransitions {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ShimmerBar(width: 180, height: 12)
-                        ShimmerBar(width: 220, height: 12)
-                        ShimmerBar(width: 150, height: 12)
-                    }
-                    .padding(10)
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let transitionsError {
-                            Label(transitionsError, systemImage: "exclamationmark.triangle.fill")
-                                .font(.syCaption)
-                                .foregroundStyle(Color.syAmber)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        } else {
-                            Text("Jira offers no moves from this status for your account. Your Jira permissions or the workflow may not allow it.")
-                                .font(.syCaption)
-                                .foregroundStyle(Color.syMuted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        HStack(spacing: 12) {
-                            Button("Try again") { Task { await loadTransitions() } }
-                                .buttonStyle(.link)
-                            if let url = URL(string: issue.url) {
-                                Button("Open in Jira") { LinkBrowser.open(url) }
-                                    .buttonStyle(.link)
-                            }
-                        }
-                        .font(.syCaption)
-                    }
-                    .padding(10)
-                }
-            } else {
-                ForEach(orderedTransitions) { t in
-                    JiraStatusRow(name: t.to, detail: t.name == t.to ? nil : "via “\(t.name)”", category: t.toCategory, current: false,
-                                  onHover: { inside in
-                                      if inside { hoverTransition = t } else if hoverTransition?.id == t.id { hoverTransition = nil }
-                                  }) {
-                        statusOpen = false
-                        move(t)
-                    }
-                }
+        .popover(isPresented: $statusOpen, arrowEdge: .bottom) {
+            JiraStatusPanel(issue: issue, transitions: transitions, loading: loadingTransitions, error: transitionsError,
+                            onRetry: { Task { await loadTransitions() } }) { t in
+                statusOpen = false
+                move(t)
             }
         }
-        .padding(6)
-        .frame(width: columns.isEmpty ? 270 : min(500, max(290, CGFloat(columns.count) * 62 + 16)))
-        .glassSheetRoot()
-        .onDisappear { hoverTransition = nil }
     }
 
     private func loadTransitions() async {
@@ -1052,6 +961,115 @@ struct JiraIssueCard: View {
             }
             moving = false
         }
+    }
+}
+
+/// The status popover: where the ticket is on the board and the moves Jira allows.
+///
+/// The hovered move is state of this view, not of the card that opens the popover. Kept on the card,
+/// each hover change laid out the main window, which set the popover's content again, which resized
+/// the popover and re-evaluated the hover: AppKit aborts the app when that repeats in one display cycle.
+private struct JiraStatusPanel: View {
+    let issue: JiraIssue
+    let transitions: [JiraTransition]
+    let loading: Bool
+    let error: String?
+    let onRetry: () -> Void
+    let onPick: (JiraTransition) -> Void
+    @State private var hoverTransition: JiraTransition?
+
+    /// The board's columns when this ticket is on the board that is open, so the panel can show where a move lands.
+    private var boardColumns: [JiraBoardColumn] {
+        let model = JiraBoardModel.shared
+        guard model.connectionID == issue.connectionID, let sid = issue.statusID else { return [] }
+        let columns = model.snap.columns.filter { !$0.statusIDs.isEmpty }
+        return columns.contains(where: { $0.statusIDs.contains(sid) }) ? columns : []
+    }
+
+    private func columnIndex(_ statusID: String?, in columns: [JiraBoardColumn]) -> Int? {
+        guard let statusID else { return nil }
+        return columns.firstIndex { $0.statusIDs.contains(statusID) }
+    }
+
+    private var orderedTransitions: [JiraTransition] {
+        let columns = boardColumns
+        guard !columns.isEmpty else { return transitions }
+        return transitions.enumerated().sorted { a, b in
+            (columnIndex(a.element.toID, in: columns) ?? 1000 + a.offset) < (columnIndex(b.element.toID, in: columns) ?? 1000 + b.offset)
+        }.map(\.element)
+    }
+
+    var body: some View {
+        let columns = boardColumns
+        return VStack(alignment: .leading, spacing: 2) {
+            if !columns.isEmpty {
+                JiraMiniBoard(columns: columns, issueKey: issue.key,
+                              current: columnIndex(issue.statusID, in: columns),
+                              target: hoverTransition.flatMap { t in columnIndex(t.toID, in: columns) },
+                              targetName: hoverTransition?.to,
+                              currentColor: JiraStyle.statusColor(issue.statusCategory),
+                              targetColor: hoverTransition.map { JiraStyle.statusColor($0.toCategory) } ?? .syAgentAccent)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                Divider().padding(.bottom, 4)
+            }
+            Text("Status")
+                .font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
+                .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
+            JiraStatusRow(name: issue.status, detail: "current", category: issue.statusCategory, current: true) {}
+            Divider().padding(.vertical, 4)
+            Text("Move to")
+                .font(.sySubheadline.weight(.medium)).foregroundStyle(Color.syDim)
+                .padding(.horizontal, 10).padding(.bottom, 2)
+            if transitions.isEmpty {
+                if loading {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ShimmerBar(width: 180, height: 12)
+                        ShimmerBar(width: 220, height: 12)
+                        ShimmerBar(width: 150, height: 12)
+                    }
+                    .padding(10)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let error {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .font(.syCaption)
+                                .foregroundStyle(Color.syAmber)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        } else {
+                            Text("Jira offers no moves from this status for your account. Your Jira permissions or the workflow may not allow it.")
+                                .font(.syCaption)
+                                .foregroundStyle(Color.syMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(spacing: 12) {
+                            Button("Try again") { onRetry() }
+                                .buttonStyle(.link)
+                            if let url = URL(string: issue.url) {
+                                Button("Open in Jira") { LinkBrowser.open(url) }
+                                    .buttonStyle(.link)
+                            }
+                        }
+                        .font(.syCaption)
+                    }
+                    .padding(10)
+                }
+            } else {
+                ForEach(orderedTransitions) { t in
+                    JiraStatusRow(name: t.to, detail: t.name == t.to ? nil : "via “\(t.name)”", category: t.toCategory, current: false,
+                                  onHover: { inside in
+                                      if inside { hoverTransition = t } else if hoverTransition?.id == t.id { hoverTransition = nil }
+                                  }) {
+                        onPick(t)
+                    }
+                }
+            }
+        }
+        .padding(6)
+        .frame(width: columns.isEmpty ? 270 : min(500, max(290, CGFloat(columns.count) * 62 + 16)))
+        .glassSheetRoot()
     }
 }
 
