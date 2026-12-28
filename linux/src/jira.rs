@@ -15,17 +15,23 @@ use crate::api::{http_client, probed_get, ApiError, ApiResult, ErrorKind};
 use crate::signal::Signal;
 use crate::{secret, settings};
 
+mod entities;
 mod family;
 mod links;
+mod moves;
 mod trail;
 
+use entities::decode_entities;
 pub use family::*;
 pub use links::*;
+pub use moves::*;
 pub use trail::*;
 
 pub const LEGACY_TOKEN_KEY: &str = "jira-token";
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const CACHE_TTL: Duration = Duration::from_secs(60);
+const WEB_PAGE: &str = "Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.";
+const BAD_ANSWER: &str = "Jira isn’t responding properly right now. Try again in a minute.";
 const CHILDREN_PAGE: usize = 100;
 const CHILDREN_PAGES: usize = 5;
 const ISSUE_FIELDS: &str = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,subtasks,issuelinks";
@@ -317,9 +323,7 @@ pub fn plain_text(html: &str) -> String {
     for (re, with) in RULES.iter() {
         s = re.replace_all(&s, *with).into_owned();
     }
-    for (entity, c) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'")] {
-        s = s.replace(entity, c);
-    }
+    s = decode_entities(&s);
     let mut out: Vec<String> = vec![];
     for line in s.split('\n') {
         let mut l = SPACES.replace_all(line, " ").trim_matches(is_inline_space).to_string();
@@ -360,11 +364,8 @@ pub fn rich_text(html: &str, base: &str) -> String {
 fn href(attributes: &str) -> Option<String> {
     static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?"#).expect("attribute regex"));
     let found = ATTRIBUTE.captures_iter(attributes).find(|c| c[1].eq_ignore_ascii_case("href"))?;
-    let mut raw = found.get(2).or(found.get(3)).or(found.get(4))?.as_str().trim().to_string();
-    for (entity, c) in [("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")] {
-        raw = raw.replace(entity, c);
-    }
-    Some(raw).filter(|r| !r.is_empty())
+    let raw = found.get(2).or(found.get(3)).or(found.get(4))?.as_str().trim();
+    Some(decode_entities(raw)).filter(|r| !r.is_empty())
 }
 
 fn link_address(raw: &str, base: &str) -> Option<String> {
@@ -484,6 +485,15 @@ pub fn parse_issue(o: &Value, base: &str) -> JiraIssue {
         subtasks: f.get("subtasks").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|i| parse_related(i, base)).collect()).unwrap_or_default(),
         links: f.get("issuelinks").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|l| parse_link(l, base)).collect()).unwrap_or_default(),
         key,
+    }
+}
+
+fn issue_answer(o: &Value, base: &str) -> ApiResult<JiraIssue> {
+    let known = s(o, &["key"]).is_some_and(|k| !k.trim().is_empty()) && o.get("fields").is_some_and(Value::is_object);
+    if known {
+        Ok(parse_issue(o, base))
+    } else {
+        Err(ApiError::new(BAD_ANSWER))
     }
 }
 
@@ -611,6 +621,24 @@ pub fn error_message(status: u16, body: &[u8]) -> String {
     }
 }
 
+fn transition_error(status: u16, body: &[u8]) -> String {
+    let obj: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let explained = obj.get("errorMessages").and_then(|m| m.as_array()).is_some_and(|m| m.iter().any(|m| m.as_str().is_some_and(|m| !m.trim().is_empty())));
+    let fields: Vec<&str> = obj.get("errors").and_then(|e| e.as_object()).map(|e| e.values().filter_map(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).collect()).unwrap_or_default();
+    if status == 401 || explained || fields.is_empty() {
+        return error_message(status, body);
+    }
+    format!("{} Finish this change in Jira.", fields.join(" "))
+}
+
+fn transition_accepted(status: u16, body: &[u8]) -> ApiResult<()> {
+    if status == 204 || body.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::new(WEB_PAGE))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Client {
     pub base: String,
@@ -622,7 +650,8 @@ impl Client {
         Client { base, authorization }
     }
 
-    async fn request(&self, path: &str, method: reqwest::Method, body: Option<Value>) -> ApiResult<Vec<u8>> {
+    async fn request(&self, path: &str, method: reqwest::Method, body: Option<Value>) -> ApiResult<(u16, Vec<u8>)> {
+        let explain = if method == reqwest::Method::POST { transition_error } else { error_message };
         let full = format!("{}{path}", self.base);
         let base_host = url::Url::parse(&self.base).ok().and_then(|u| u.host_str().map(str::to_string));
         let parsed = url::Url::parse(&full).map_err(|_| ApiError::new("Invalid Jira address"))?;
@@ -632,9 +661,9 @@ impl Client {
         if let Some(fixture) = FIXTURE.get() {
             let (status, bytes) = fixture_reply(fixture, path);
             if !(200..300).contains(&status) {
-                return Err(ApiError::with_status(error_message(status, &bytes), status));
+                return Err(ApiError::with_status(explain(status, &bytes), status));
             }
-            return Ok(bytes);
+            return Ok((status, bytes));
         }
         let mut probe = crate::diagnostics::begin_rest(method.as_str(), &full);
         let mut req = http_client()
@@ -648,14 +677,14 @@ impl Client {
         }
         let (status, bytes) = probed_get(&mut probe, req).await.map_err(|e| e.with_kind(ErrorKind::Network))?;
         if !status.is_success() {
-            return probe.track(Err(ApiError::with_status(error_message(status.as_u16(), &bytes), status.as_u16())));
+            return probe.track(Err(ApiError::with_status(explain(status.as_u16(), &bytes), status.as_u16())));
         }
-        Ok(bytes)
+        Ok((status.as_u16(), bytes))
     }
 
     async fn json(&self, path: &str) -> ApiResult<Value> {
-        let bytes = self.request(path, reqwest::Method::GET, None).await?;
-        serde_json::from_slice::<Value>(&bytes).ok().filter(|v| v.is_object()).ok_or_else(|| ApiError::new("Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net."))
+        let (_, bytes) = self.request(path, reqwest::Method::GET, None).await?;
+        serde_json::from_slice::<Value>(&bytes).ok().filter(|v| v.is_object()).ok_or_else(|| ApiError::new(WEB_PAGE))
     }
 
     pub async fn project_keys(&self) -> ApiResult<Vec<String>> {
@@ -665,7 +694,7 @@ impl Client {
             let o = match self.json(&format!("/rest/api/3/project/search?startAt={start}&maxResults=50")).await {
                 Ok(o) => o,
                 Err(e) if e.status == 404 => {
-                    let bytes = self.request("/rest/api/2/project", reqwest::Method::GET, None).await?;
+                    let (_, bytes) = self.request("/rest/api/2/project", reqwest::Method::GET, None).await?;
                     let list: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                     return Ok(list.as_array().map(|a| a.iter().filter_map(|p| s(p, &["key"])).collect()).unwrap_or_default());
                 }
@@ -689,7 +718,7 @@ impl Client {
 
     pub async fn issue(&self, key: &str) -> ApiResult<JiraIssue> {
         let o = self.json(&format!("/rest/api/2/issue/{}?fields={ISSUE_FIELDS}&expand=renderedFields", path_key(key)?)).await?;
-        Ok(parse_issue(&o, &self.base))
+        issue_answer(&o, &self.base)
     }
 
     pub async fn children(&self, key: &str) -> ApiResult<Children> {
@@ -706,7 +735,8 @@ impl Client {
     }
 
     pub async fn transition(&self, key: &str, id: &str) -> ApiResult<()> {
-        self.request(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?), reqwest::Method::POST, Some(json!({ "transition": { "id": id } }))).await.map(|_| ())
+        let (status, body) = self.request(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?), reqwest::Method::POST, Some(json!({ "transition": { "id": id } }))).await?;
+        transition_accepted(status, &body)
     }
 }
 
@@ -1015,6 +1045,9 @@ fn remember_reply(issue: &JiraIssue, started: Instant) {
 pub fn remember_status(change: &StatusChange) {
     let Some(id) = &change.issue.connection_id else { return };
     if change.complete {
+        if change.before != change.issue.url {
+            CACHE.with(|c| c.borrow_mut().values_mut().for_each(|known| known.retain(|_, (i, _)| i.url != change.before)));
+        }
         return remember(&change.issue);
     }
     CACHE.with(|c| {
@@ -1367,6 +1400,40 @@ mod tests {
         assert!(error_message(401, b"{}").contains("credentials"));
         assert_eq!(error_message(404, br#"{"errorMessages":["Issue does not exist"]}"#), "Issue does not exist");
         assert_eq!(error_message(500, b""), "Jira 500: Internal Server Error");
+    }
+
+    #[test]
+    fn transition_needs_an_empty_answer() {
+        assert!(transition_accepted(204, b"").is_ok() && transition_accepted(204, b"<html>").is_ok() && transition_accepted(200, b"").is_ok());
+        for body in ["<html><title>Log in</title></html>", "{}", "ok"] {
+            let error = transition_accepted(200, body.as_bytes()).expect_err(body);
+            assert_eq!(failure_text(&error, "acme.atlassian.net"), "Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.");
+        }
+    }
+
+    #[test]
+    fn transition_errors_name_the_missing_fields() {
+        assert_eq!(transition_error(400, br#"{"errorMessages":[],"errors":{"customfield_1":"Team is required.","resolution":"Resolution is required."}}"#), "Team is required. Resolution is required. Finish this change in Jira.");
+        assert_eq!(transition_error(400, br#"{"errors":{"resolution":"Resolution is required."}}"#), "Resolution is required. Finish this change in Jira.");
+        for (status, body) in [(400, r#"{"errorMessages":["Not allowed"],"errors":{"a":"b"}}"#), (401, r#"{"errors":{"a":"b"}}"#), (404, r#"{"errorMessages":["Issue does not exist"]}"#), (400, r#"{"errorMessages":[],"errors":{}}"#), (500, "")] {
+            assert_eq!(transition_error(status, body.as_bytes()), error_message(status, body.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn answers_without_a_key_or_fields_are_failures() {
+        for answer in [json!({}), json!({ "fields": { "summary": "x" } }), json!({ "key": " ", "fields": {} }), json!({ "key": 4, "fields": {} }), json!({ "key": "A-1" }), json!({ "key": "A-1", "fields": null }), json!({ "key": "A-1", "fields": [] })] {
+            let error = issue_answer(&answer, ACME).expect_err(&answer.to_string());
+            assert_eq!(detail_outcome(&[error], "acme.atlassian.net", true), Detail::Failed("Jira isn’t responding properly right now. Try again in a minute.".into()));
+        }
+        assert_eq!(issue_answer(&json!({ "key": "A-1", "fields": {} }), ACME).map(|i| i.url).ok().as_deref(), Some("https://acme.atlassian.net/browse/A-1"));
+    }
+
+    #[test]
+    fn entities_are_decoded_after_the_tags_are_removed() {
+        assert_eq!(plain_text("<p>It&#8217;s a caf&eacute;: &lt;div&gt; &amp;lt;</p>"), "It’s a café: <div> &lt;");
+        assert_eq!(rich_text(r#"<a href="https://a.example/?q=caf&eacute;&amp;amp;x">&lt;b&gt; &amp;amp;</a> &rarr;"#, ACME), "[<b> &amp;](https://a.example/?q=café&amp;x) →");
+        assert_eq!(rich_text(r#"<a href="https://a.example">x</a> &#2;0&#3;"#, ACME), "[x](https://a.example) 0");
     }
 
     const ACME: &str = "https://acme.atlassian.net";

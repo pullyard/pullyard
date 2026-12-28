@@ -4,16 +4,26 @@ use super::{replace_related, Children, Detail, JiraIssue, JiraTransition};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusChange {
+    pub before: String,
     pub issue: JiraIssue,
     pub complete: bool,
 }
 
 impl StatusChange {
     pub fn new(before: &JiraIssue, to: &JiraTransition, reread: Option<JiraIssue>) -> Self {
+        let address = before.url.clone();
         match reread {
-            Some(issue) => StatusChange { issue, complete: true },
-            None => StatusChange { issue: JiraIssue { status: to.to.clone(), status_category: to.to_category.clone(), ..before.clone() }, complete: false },
+            Some(issue) => StatusChange { before: address, issue, complete: true },
+            None => StatusChange { before: address, issue: JiraIssue { status: to.to.clone(), status_category: to.to_category.clone(), ..before.clone() }, complete: false },
         }
+    }
+
+    pub fn is_about(&self, address: &str) -> bool {
+        address == self.issue.url || address == self.before
+    }
+
+    pub fn concerns(&self, keys: &[String], loaded: &[JiraIssue]) -> bool {
+        keys.contains(&self.issue.key) || loaded.iter().any(|i| self.is_about(&i.url))
     }
 
     pub fn apply(&self, target: &mut JiraIssue) {
@@ -23,15 +33,19 @@ impl StatusChange {
                 self.mark(issue);
             }
             self.mark(target);
-        } else if target.url == self.issue.url {
+        } else if self.is_about(&target.url) {
             *target = self.issue.clone();
         } else {
+            let related = target.parent.as_deref_mut().into_iter().chain(target.subtasks.iter_mut()).chain(target.links.iter_mut().map(|l| &mut l.issue));
+            for issue in related.filter(|i| i.url == self.before) {
+                issue.url = self.issue.url.clone();
+            }
             replace_related(target, &self.issue);
         }
     }
 
     pub fn mark(&self, issue: &mut JiraIssue) {
-        if issue.url == self.issue.url {
+        if self.is_about(&issue.url) {
             issue.status = self.issue.status.clone();
             issue.status_category = self.issue.status_category.clone();
         }
@@ -264,6 +278,29 @@ mod tests {
         let begun = trail.begin(&address).expect("load");
         assert_eq!(trail.finish(&address, begun.id, Detail::Loaded(Box::new(issue))), Some(Phase::Loaded));
         step
+    }
+
+    #[test]
+    fn change_of_a_renamed_item_is_matched_by_address() {
+        let old = item(ACME, "OLD-1", "To Do");
+        let change = StatusChange::new(&old, &done(), Some(item(ACME, "NEW-9", "Done")));
+        assert!(change.concerns(&["OLD-2".into()], &[old.clone()]));
+        assert!(change.concerns(&["NEW-9".into()], &[]));
+        assert!(!change.concerns(&["OLD-2".into()], &[item(BETA, "OLD-1", "To Do")]));
+        let mut known = old.clone();
+        change.apply(&mut known);
+        assert_eq!((known.key.as_str(), known.status.as_str()), ("NEW-9", "Done"));
+        let mut owner = item(ACME, "A-1", "To Do");
+        owner.subtasks = vec![old];
+        change.apply(&mut owner);
+        assert_eq!((owner.subtasks[0].key.as_str(), owner.subtasks[0].is_done()), ("NEW-9", true));
+    }
+
+    #[test]
+    fn change_without_a_reread_closes_the_follow_up_row() {
+        let mut listed = item(ACME, "A-1", "In Progress");
+        StatusChange::new(&listed.clone(), &done(), None).apply(&mut listed);
+        assert!(crate::jira::open_issues(&[listed]).is_empty());
     }
 
     #[test]

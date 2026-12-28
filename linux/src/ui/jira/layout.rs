@@ -6,7 +6,8 @@ const HORIZONTAL: gtk::Orientation = gtk::Orientation::Horizontal;
 const VERTICAL: gtk::Orientation = gtk::Orientation::Vertical;
 
 mod imp {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     use super::*;
 
@@ -44,6 +45,49 @@ mod imp {
             if let Some(child) = widget.first_child() {
                 child.allocate(width, height, baseline, None);
             }
+        }
+    }
+
+    #[derive(Default)]
+    pub struct Watched {
+        pub after: RefCell<Option<Rc<dyn Fn()>>>,
+        pending: Cell<bool>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Watched {
+        const NAME: &'static str = "PullYardWatched";
+        type Type = super::Watched;
+        type ParentType = gtk::LayoutManager;
+    }
+
+    impl ObjectImpl for Watched {}
+
+    impl LayoutManagerImpl for Watched {
+        fn request_mode(&self, widget: &gtk::Widget) -> gtk::SizeRequestMode {
+            widget.first_child().map_or(gtk::SizeRequestMode::ConstantSize, |c| c.request_mode())
+        }
+
+        fn measure(&self, widget: &gtk::Widget, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            widget.first_child().map_or((0, 0, -1, -1), |c| c.measure(orientation, for_size))
+        }
+
+        fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = widget.first_child() {
+                child.allocate(width, height, baseline, None);
+            }
+            if self.pending.replace(true) {
+                return;
+            }
+            let weak = self.obj().downgrade();
+            glib::idle_add_local_once(move || {
+                let Some(layout) = weak.upgrade() else { return };
+                layout.imp().pending.set(false);
+                let after = layout.imp().after.borrow().clone();
+                if let Some(after) = after {
+                    after();
+                }
+            });
         }
     }
 
@@ -133,6 +177,10 @@ glib::wrapper! {
 }
 
 glib::wrapper! {
+    pub struct Watched(ObjectSubclass<imp::Watched>) @extends gtk::LayoutManager;
+}
+
+glib::wrapper! {
     pub struct Wrap(ObjectSubclass<imp::Wrap>) @extends gtk::LayoutManager;
 }
 
@@ -140,6 +188,14 @@ impl PreferredWidth {
     pub fn new(width: i32) -> Self {
         let layout: Self = glib::Object::new();
         layout.imp().width.set(width);
+        layout
+    }
+}
+
+impl Watched {
+    pub fn new(after: impl Fn() + 'static) -> Self {
+        let layout: Self = glib::Object::new();
+        layout.imp().after.replace(Some(std::rc::Rc::new(after)));
         layout
     }
 }

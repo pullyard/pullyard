@@ -88,6 +88,10 @@ impl Menu {
         widget.insert_action_group(&self.prefix, Some(&self.group));
     }
 
+    pub fn detach<W: IsA<gtk::Widget>>(&self, widget: &W) {
+        widget.insert_action_group(&self.prefix, None::<&gio::SimpleActionGroup>);
+    }
+
     pub fn button(&self, icon_name: &str, tooltip: &str) -> gtk::MenuButton {
         let b = gtk::MenuButton::new();
         if crate::icons::glyph(icon_name).is_some() {

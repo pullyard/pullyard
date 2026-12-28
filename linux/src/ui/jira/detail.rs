@@ -63,7 +63,6 @@ struct Window {
     nav: adw::NavigationView,
     trail: RefCell<Trail>,
     pages: RefCell<Vec<Rc<Page>>>,
-    on_change: Rc<dyn Fn(&StatusChange)>,
 }
 
 pub fn is_open() -> bool {
@@ -78,7 +77,14 @@ pub fn close_open() {
     }
 }
 
-pub(super) fn open(issue: JiraIssue, preferred: Option<String>, complete: bool, on_change: Rc<dyn Fn(&StatusChange)>, on_closed: Box<dyn Fn()>) {
+pub(super) fn status_changed(change: &StatusChange) {
+    let open: Vec<Rc<Window>> = OPEN.with(|o| o.borrow().iter().filter_map(Weak::upgrade).collect());
+    for window in open {
+        window.status_changed(&change.before, change);
+    }
+}
+
+pub(super) fn open(issue: JiraIssue, preferred: Option<String>, complete: bool, on_closed: Box<dyn Fn()>) {
     let already = OPEN.with(|o| o.borrow().iter().filter_map(Weak::upgrade).any(|w| w.trail.borrow().shows(&issue.url)));
     if already {
         return;
@@ -88,7 +94,7 @@ pub(super) fn open(issue: JiraIssue, preferred: Option<String>, complete: bool, 
     dialog.set_follows_content_size(true);
     let nav = adw::NavigationView::new();
     dialog.set_child(Some(&nav));
-    let me = Rc::new(Window { dialog: dialog.clone(), nav, trail: RefCell::new(Trail::default()), pages: RefCell::new(vec![]), on_change });
+    let me = Rc::new(Window { dialog: dialog.clone(), nav, trail: RefCell::new(Trail::default()), pages: RefCell::new(vec![]) });
     let weak = Rc::downgrade(&me);
     me.nav.connect_popped(move |_, page| {
         if let Some(me) = weak.upgrade() {
@@ -274,6 +280,7 @@ impl Window {
 
     fn page(&self, step: u64) -> Rc<Page> {
         let content = vbox(14);
+        content.add_css_class("jira-window");
         pad(&content, 18);
         let (error_row, show_error) = error_line();
         let (parent, head, body, children, links, footer) = (Slot::new(), Slot::new(), Slot::new(), Slot::new(), Slot::new(), Slot::new());
@@ -384,7 +391,7 @@ impl Window {
             }
             let row = issue_head(issue, false);
             if !issue.status.is_empty() {
-                row.append(&status_menu(issue, page.show_error.clone(), self.mover(&issue.url)));
+                row.append(&status_menu(issue, page.show_error.clone()));
             }
             b.append(&row);
         });
@@ -407,22 +414,12 @@ impl Window {
         page.footer.show(issue.url.clone(), |b| {
             let buttons = flow();
             buttons.append(&open_in_jira_button(&issue.url));
-            buttons.append(&copy_button("Copy link", &issue.url));
-            buttons.append(&tooltip(copy_button(&format!("Copy {}", issue.key), &issue.key), "Copy the work item key"));
+            buttons.append(&copy_button("sy-link-symbolic", "Copy link", &issue.url));
+            buttons.append(&tooltip(copy_button("edit-copy-symbolic", &format!("Copy {}", issue.key), &issue.key), "Copy the work item key"));
             margins(&buttons, 0, 18, 14, 18);
             b.append(&line());
             b.append(&buttons);
         });
-    }
-
-    fn mover(self: &Rc<Self>, address: &str) -> Rc<dyn Fn(StatusChange)> {
-        let (weak, address, on_change) = (Rc::downgrade(self), address.to_string(), self.on_change.clone());
-        Rc::new(move |change: StatusChange| {
-            if let Some(me) = weak.upgrade() {
-                me.status_changed(&address, &change);
-            }
-            on_change(&change);
-        })
     }
 
     fn render_body(self: &Rc<Self>, page: &Page, item: &TrailItem) {
@@ -473,7 +470,7 @@ impl Window {
             let (section, title) = family_section();
             title.set_visible(!issues.is_empty());
             if !issues.is_empty() {
-                title.append(&section_title(if jira::only_subtasks(&issues) { "Subtasks" } else { "Child work items" }, &["sy-dim", "sy-small", "sy-bold"]));
+                title.append(&section_title(if jira::only_subtasks(&issues) { "Subtasks" } else { "Child work items" }, &["sy-text", "sy-small", "sy-bold"]));
                 title.append(&spacer());
                 let (done, total) = (jira::done_count(&issues), issues.len());
                 let text = format!("{done} of {total} done");

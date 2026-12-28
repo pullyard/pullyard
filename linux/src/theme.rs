@@ -258,6 +258,18 @@ fn palette_css() -> String {
         css.push_str(&format!("@define-color sy_{k} {v};\n"));
     }
     let dark = is_dark();
+    let status_inks = if brand {
+        [("green", "#23703F"), ("sky", "@sy_link"), ("muted", "@sy_muted")]
+    } else {
+        [("green", "mix(@success_color, @window_fg_color, 0.35)"), ("sky", "mix(@accent_color, @window_fg_color, 0.2)"), ("muted", "alpha(@window_fg_color, 0.8)")]
+    };
+    for (name, ink) in status_inks {
+        css.push_str(&if dark {
+            format!("@define-color sy_status_{name} @sy_{name};\n@define-color sy_status_{name}_bg alpha(@sy_{name}, 0.14);\n")
+        } else {
+            format!("@define-color sy_status_{name} {ink};\n@define-color sy_status_{name}_bg mix(@sy_raised, @sy_status_{name}, 0.08);\n")
+        });
+    }
     for (name, pair) in [("sky", brand::SKY), ("violet", brand::VIOLET), ("coral", brand::CORAL), ("green", brand::GREEN), ("amber", brand::AMBER)] {
         css.push_str(&format!("@define-color sy_brand_{name} {};\n", brand::pick(pair, dark)));
     }
@@ -466,15 +478,18 @@ listview.stack-list > row { padding: 0; margin: 1px 0; background: none; }
 .jira-empty { padding: 36px 0; }
 .jira-summary { font-size: 1.2em; font-weight: 600; }
 .jira-desc { background-color: @sy_sunken; border-radius: 10px; padding: 12px; }
+button.jira-more { padding: 2px 8px; margin-left: -8px; min-height: 0; }
 .jira-chip { background-color: alpha(@sy_text, 0.05); border-radius: 999px; padding: 4px 8px; }
 .jira-status { padding: 4px 10px; border-radius: 999px; font-size: 0.82em; font-weight: 700; }
 .jira-dot { border-radius: 999px; min-width: 6px; min-height: 6px; }
 button.jira-row { padding: 11px 14px; border-radius: 10px; background-color: alpha(@sy_text, 0.03); border: 1px solid @sy_line; box-shadow: none; }
 button.jira-row:hover { background-color: alpha(@sy_text, 0.06); }
-button.jira-parent { padding: 0 2px; min-height: 0; }
+button.jira-parent { padding: 3px 10px; min-height: 0; border-radius: 999px; background-color: alpha(@sy_text, 0.05); box-shadow: none; font-weight: normal; }
+button.jira-parent:hover { background-color: alpha(@sy_text, 0.10); }
 menubutton.jira-status-menu > button { padding: 0; min-height: 0; background: none; box-shadow: none; }
-.jira-family { background-color: @sy_sunken; border-radius: 12px; padding: 12px 10px; }
-button.jira-child { padding: 7px 8px; border-radius: 8px; background: none; box-shadow: none; }
+.jira-family { background-color: @sy_sunken; border-radius: 10px; padding: 12px 4px; }
+.jira-window .jira-desc, .jira-window .jira-family { background-color: @sy_raised; border: 1px solid @sy_line; }
+button.jira-child { padding: 7px 8px; border-radius: 8px; background: none; box-shadow: none; font-weight: normal; }
 button.jira-child:hover { background-color: alpha(@sy_text, 0.06); }
 .jira-progress trough, .jira-progress progress { min-height: 5px; border-radius: 3px; }
 .jira-progress trough { min-width: 120px; }
@@ -577,8 +592,11 @@ fn color_css() -> String {
         let ink = ink_token(name);
         let (fill, on) = fill_token(name);
         css.push_str(&format!(
-            ".fg-{name} {{ color: @sy_{name}; }}\n.ink-{name} {{ color: @sy_{ink}; }}\n.bg-{name} {{ background-color: alpha(@sy_{name}, 0.12); }}\n.tile-{name} {{ background-color: alpha(@sy_{name}, 0.14); color: @sy_{name}; }}\n.chip.{name}, .status-chip.{name} {{ background-color: alpha(@sy_{ink}, 0.12); color: @sy_{ink}; }}\n.status-chip.{name}:hover {{ background-color: alpha(@sy_{ink}, 0.20); }}\n.state-dot.{name} {{ background-color: alpha(@sy_{name}, 0.15); color: @sy_{name}; }}\n.state-pill.{name} {{ background-color: @sy_{fill}; color: @sy_{on}; }}\n.banner-box.{name} {{ background-color: alpha(@sy_{name}, 0.08); }}\nbutton.tint-{name} {{ background-color: @sy_{fill}; color: @sy_{on}; }}\nbutton.tint-{name}:hover {{ background-color: shade(@sy_{fill}, 1.06); }}\nbutton.tint-{name}:active {{ background-color: shade(@sy_{fill}, 0.92); }}\nbutton.tint-{name}:disabled {{ opacity: 0.4; }}\n.edge-{name} {{ background-color: @sy_{name}; min-width: 3px; border-radius: 2px; }}\n.jira-status.{name} {{ background-color: alpha(@sy_{name}, 0.14); color: @sy_{name}; }}\n.jira-status.{name} .jira-dot {{ background-color: @sy_{name}; }}\n"
+            ".fg-{name} {{ color: @sy_{name}; }}\n.ink-{name} {{ color: @sy_{ink}; }}\n.bg-{name} {{ background-color: alpha(@sy_{name}, 0.12); }}\n.tile-{name} {{ background-color: alpha(@sy_{name}, 0.14); color: @sy_{name}; }}\n.chip.{name}, .status-chip.{name} {{ background-color: alpha(@sy_{ink}, 0.12); color: @sy_{ink}; }}\n.status-chip.{name}:hover {{ background-color: alpha(@sy_{ink}, 0.20); }}\n.state-dot.{name} {{ background-color: alpha(@sy_{name}, 0.15); color: @sy_{name}; }}\n.state-pill.{name} {{ background-color: @sy_{fill}; color: @sy_{on}; }}\n.banner-box.{name} {{ background-color: alpha(@sy_{name}, 0.08); }}\nbutton.tint-{name} {{ background-color: @sy_{fill}; color: @sy_{on}; }}\nbutton.tint-{name}:hover {{ background-color: shade(@sy_{fill}, 1.06); }}\nbutton.tint-{name}:active {{ background-color: shade(@sy_{fill}, 0.92); }}\nbutton.tint-{name}:disabled {{ opacity: 0.4; }}\n.edge-{name} {{ background-color: @sy_{name}; min-width: 3px; border-radius: 2px; }}\n"
         ));
+    }
+    for name in ["green", "sky", "muted"] {
+        css.push_str(&format!(".jira-status.{name} {{ background-color: @sy_status_{name}_bg; color: @sy_status_{name}; }}\n.jira-status.{name} .jira-dot {{ background-color: @sy_{name}; }}\n"));
     }
     css
 }
