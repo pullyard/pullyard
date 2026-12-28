@@ -7,7 +7,9 @@ public static class SidebarIds
     public const string Overview = "overview";
     public const string Notifications = "notifications";
     public const string Claude = "claude";
+    public const string Jira = "jira";
     public const string PullsByProject = "prs/byProject";
+    public const string AllPulls = "prs/all";
     public const string Stacks = "stacks";
     public const string Repos = "repos";
     public const string Projects = "projects";

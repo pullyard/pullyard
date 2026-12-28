@@ -27,8 +27,10 @@ public static class SidebarModel
         SectionKind.Overview => SidebarIds.Overview,
         SectionKind.Notifications => SidebarIds.Notifications,
         SectionKind.Claude => SidebarIds.Claude,
+        SectionKind.Jira => SidebarIds.Jira,
         SectionKind.Prs => SidebarIds.Pulls(s.Pr.ToString()),
         SectionKind.MyPrsByRepo => SidebarIds.PullsByProject,
+        SectionKind.AllPrs => SidebarIds.AllPulls,
         SectionKind.Stacks => SidebarIds.Stacks,
         SectionKind.Issues => SidebarIds.Issues(s.Issue.ToString()),
         SectionKind.Repos => SidebarIds.Repos,
@@ -46,11 +48,13 @@ public static class SidebarModel
         var top = new List<SidebarRow> { new(Section.Overview, L.T("Section_Overview", "Overview"), "\uE80F") };
         if (!forge || caps.HasInbox) top.Add(new SidebarRow(Section.Notifications, forge ? caps.Inbox.Title() : L.T("Section_Notifications", "Notifications"), "\uEA8F"));
         top.Add(new SidebarRow(Section.Claude, L.T("Section_Claude", "Agents"), "\uE945"));
+        if (Views.JiraService.Connections.IsConfigured) top.Add(new SidebarRow(Section.Jira, L.T("Section_JiraBoard", "Jira board"), "\uF246"));
         groups.Add(new SidebarGroup(SidebarIds.TopSection, L.T("Sidebar_General", "General"), top));
 
         var filters = forge ? caps.PullFilters.Select(f => f.Filter()) : Enum.GetValues<PRFilter>();
         var pulls = filters.Select(f => new SidebarRow(Section.Prs(f), f.Title(), f.Glyph())).ToList();
         if (!forge || caps.PullFilters.Contains(ForgeFilter.Mine)) pulls.Add(new SidebarRow(Section.MyPrsByRepo, forge ? provider.ByProjectTitle() : L.T("Section_MyPrsByProject", "My PRs by project"), "\uE8B7"));
+        if (!forge) pulls.Add(new SidebarRow(Section.AllPrs, L.T("Section_AllPrs", "All PRs"), "\uE8FD"));
         if (!forge) pulls.Add(new SidebarRow(Section.Stacks, L.T("Section_Stacks", "Stacks"), "\uE81E"));
         groups.Add(new SidebarGroup(SidebarIds.PullsSection, forge ? provider.RequestsTitle() : L.T("Nav_PullRequests", "Pull requests"), pulls));
 

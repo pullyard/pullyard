@@ -42,6 +42,14 @@
   <data name="Activity_Approved" xml:space="preserve"><value>Approved</value></data>
   <data name="Activity_ChangesRequested" xml:space="preserve"><value>Changes requested</value></data>
   <data name="Activity_ChecksFailed" xml:space="preserve"><value>Checks failed</value></data>
+  <data name="Activity_ChecksGreen" xml:space="preserve"><value>Checks green again</value></data>
+  <data name="Activity_Merge" xml:space="preserve"><value>Merge…</value></data>
+  <data name="Activity_Merged" xml:space="preserve"><value>Merged</value></data>
+  <data name="Activity_MergedBody" xml:space="preserve"><value>{0} into {1}</value></data>
+  <data name="Activity_Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Activity_ReadyBody" xml:space="preserve"><value>Approved · checks green</value></data>
+  <data name="Activity_ReadyBodyBy" xml:space="preserve"><value>Approved by @{0} · checks green</value></data>
+  <data name="Activity_ReadyToMerge" xml:space="preserve"><value>Ready to merge</value></data>
   <data name="Activity_ReviewRequested" xml:space="preserve"><value>Review requested</value></data>
   <data name="Agent_RunningFor" xml:space="preserve"><value>Agent running · {0}</value></data>
   <data name="Agents_AccountAll" xml:space="preserve"><value>All</value></data>
@@ -90,7 +98,41 @@
   <data name="Agents_Unarchive" xml:space="preserve"><value>Unarchive</value></data>
   <data name="Agents_Unpin" xml:space="preserve"><value>Unpin</value></data>
   <data name="Agents_Updated" xml:space="preserve"><value>Updated {0}</value></data>
-  <data name="Agents_WorktreeDetail" xml:space="preserve"><value>Worktree: {0}</value></data>
+  <data name="Agents_WorktreeDetail" xml:space="preserve"><value>Works in the worktree {0}</value></data>
+  <data name="AllPrs_Add" xml:space="preserve"><value>Add {0}</value></data>
+  <data name="AllPrs_AddHint" xml:space="preserve"><value>Any repository you can see, from any organization</value></data>
+  <data name="AllPrs_AllOwners" xml:space="preserve"><value>All owners</value></data>
+  <data name="AllPrs_Anyone" xml:space="preserve"><value>Author: anyone</value></data>
+  <data name="AllPrs_AnyoneRow" xml:space="preserve"><value>Anyone</value></data>
+  <data name="AllPrs_AuthorHeading" xml:space="preserve"><value>FILTER BY AUTHOR</value></data>
+  <data name="AllPrs_AuthorHint" xml:space="preserve"><value>Filter by author</value></data>
+  <data name="AllPrs_AuthorNamed" xml:space="preserve"><value>Author: {0}</value></data>
+  <data name="AllPrs_BadName" xml:space="preserve"><value>Type it as owner/repo</value></data>
+  <data name="AllPrs_ChipHint" xml:space="preserve"><value>{0} · {1} open</value></data>
+  <data name="AllPrs_Choose" xml:space="preserve"><value>Choose projects</value></data>
+  <data name="AllPrs_EmptyButton" xml:space="preserve"><value>Choose projects…</value></data>
+  <data name="AllPrs_EmptyText" xml:space="preserve"><value>Pick which repositories show up here, then switch between them to see every pull request.</value></data>
+  <data name="AllPrs_EmptyTitle" xml:space="preserve"><value>Choose your projects</value></data>
+  <data name="AllPrs_EveryAuthor" xml:space="preserve"><value>Show every author</value></data>
+  <data name="AllPrs_Filter" xml:space="preserve"><value>Filter, or owner/repo to add any</value></data>
+  <data name="AllPrs_FilterAuthors" xml:space="preserve"><value>Filter authors</value></data>
+  <data name="AllPrs_Header" xml:space="preserve"><value>All pull requests</value></data>
+  <data name="AllPrs_ListTitle" xml:space="preserve"><value>All PRs · {0}</value></data>
+  <data name="AllPrs_ManyProjects" xml:space="preserve"><value>{0} projects</value></data>
+  <data name="AllPrs_NoneChosen" xml:space="preserve"><value>No projects chosen</value></data>
+  <data name="AllPrs_NotFound" xml:space="preserve"><value>{0} not found, or this account has no access</value></data>
+  <data name="AllPrs_NotSignedIn" xml:space="preserve"><value>Not signed in</value></data>
+  <data name="AllPrs_Nothing" xml:space="preserve"><value>Nothing matches</value></data>
+  <data name="AllPrs_OneProject" xml:space="preserve"><value>1 project</value></data>
+  <data name="AllPrs_OpenOnGitHub" xml:space="preserve"><value>Open on GitHub</value></data>
+  <data name="AllPrs_Owner" xml:space="preserve"><value>Owner</value></data>
+  <data name="AllPrs_OwnerEmpty" xml:space="preserve"><value>No repositories visible. If {0} restricts third-party apps, grant PullYard access in GitHub (Settings → Applications).</value></data>
+  <data name="AllPrs_OwnerFailed" xml:space="preserve"><value>{0}: {1}. The organization may need to grant PullYard access in GitHub (Settings → Applications).</value></data>
+  <data name="AllPrs_Projects" xml:space="preserve"><value>Projects</value></data>
+  <data name="AllPrs_ProjectsHint" xml:space="preserve"><value>Choose which projects show up here</value></data>
+  <data name="AllPrs_ProjectsOf" xml:space="preserve"><value>Projects · {0}</value></data>
+  <data name="AllPrs_Remove" xml:space="preserve"><value>Remove from All PRs</value></data>
+  <data name="AllPrs_You" xml:space="preserve"><value>you</value></data>
   <data name="App_Tagline" xml:space="preserve"><value>Pull requests, without the browser</value></data>
   <data name="BB_ActShowBuilds" xml:space="preserve"><value>Show builds</value></data>
   <data name="BB_Builds" xml:space="preserve"><value>Builds</value></data>
@@ -120,6 +162,11 @@
   <data name="ChatWeb_MROpen" xml:space="preserve"><value>Merge request !{0} is open</value></data>
   <data name="ChatWeb_OpenInApp" xml:space="preserve"><value>Open in PullYard</value></data>
   <data name="ChatWeb_PROpen" xml:space="preserve"><value>Pull request #{0} is open</value></data>
+  <data name="ChatWeb_Queued" xml:space="preserve"><value>Queued — sends when Claude finishes</value></data>
+  <data name="ChatWeb_QueuedCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ChatWeb_QueuedCancelHelp" xml:space="preserve"><value>Remove from the queue and put the text back in the composer</value></data>
+  <data name="ChatWeb_QueuedSendNow" xml:space="preserve"><value>Send now</value></data>
+  <data name="ChatWeb_QueuedSendNowHelp" xml:space="preserve"><value>Hand this to Claude at its next step, without stopping the current turn</value></data>
   <data name="ChatWeb_Recent" xml:space="preserve"><value>Recent in this project</value></data>
   <data name="ChatWeb_RestartSession" xml:space="preserve"><value>Restart session</value></data>
   <data name="ChatWeb_Running" xml:space="preserve"><value>Running:</value></data>
@@ -412,9 +459,22 @@
   <data name="Common_Save" xml:space="preserve"><value>Save</value></data>
   <data name="Common_Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Common_Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Composer_AutoSendNow" xml:space="preserve"><value>Auto send now</value></data>
+  <data name="Composer_AutoSendNowHelp" xml:space="preserve"><value>Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end</value></data>
+  <data name="Composer_CreatingWorktree" xml:space="preserve"><value>Creating worktree…</value></data>
   <data name="Composer_SendHint" xml:space="preserve"><value>Send comment (Ctrl+Enter)</value></data>
   <data name="Composer_Sending" xml:space="preserve"><value>Sending…</value></data>
+  <data name="Composer_Worktree" xml:space="preserve"><value>Worktree</value></data>
+  <data name="Composer_WorktreeDirty" xml:space="preserve"><value>Uncommitted changes in {0} are not in the new worktree.</value></data>
+  <data name="Composer_WorktreeFailed" xml:space="preserve"><value>Couldn’t create a worktree: {0}</value></data>
+  <data name="Composer_WorktreeHelp" xml:space="preserve"><value>Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees</value></data>
   <data name="Composer_WriteFirst" xml:space="preserve"><value>Write a comment to send it</value></data>
+  <data name="Conversation_Newest" xml:space="preserve"><value>Newest</value></data>
+  <data name="Conversation_NewestFirst" xml:space="preserve"><value>Newest first</value></data>
+  <data name="Conversation_Oldest" xml:space="preserve"><value>Oldest</value></data>
+  <data name="Conversation_OldestFirst" xml:space="preserve"><value>Oldest first</value></data>
+  <data name="Conversation_Order" xml:space="preserve"><value>Comment order</value></data>
+  <data name="Conversation_OrderTip" xml:space="preserve"><value>Comment order — applies to every pull request and issue</value></data>
   <data name="Detail_Empty" xml:space="preserve"><value>Select a pull request, issue or project</value></data>
   <data name="Detail_EmptyTitle" xml:space="preserve"><value>Nothing open yet</value></data>
   <data name="Detail_HintLink" xml:space="preserve"><value>Open by link</value></data>
@@ -947,8 +1007,10 @@
   <data name="Notifications_Unread" xml:space="preserve"><value>Unread</value></data>
   <data name="Notify_AgentFinished" xml:space="preserve"><value>Agent finished</value></data>
   <data name="Notify_AgentInput" xml:space="preserve"><value>Agent needs permission or an answer</value></data>
-  <data name="Notify_CiFailed" xml:space="preserve"><value>Checks failed on my pull requests</value></data>
+  <data name="Notify_CiFailed" xml:space="preserve"><value>Checks on my pull requests failed, and green again</value></data>
   <data name="Notify_Help" xml:space="preserve"><value>Pull request alerts compare each refresh with the previous one, so nothing fires for what was already waiting when {0} opened or switched accounts. Agent alerts only appear when you aren't looking at that session.</value></data>
+  <data name="Notify_Merged" xml:space="preserve"><value>My pull requests merged</value></data>
+  <data name="Notify_ReadyToMerge" xml:space="preserve"><value>My pull requests ready to merge</value></data>
   <data name="Notify_ReviewDecision" xml:space="preserve"><value>My pull requests approved or changes requested</value></data>
   <data name="Notify_ReviewRequest" xml:space="preserve"><value>New review requests</value></data>
   <data name="Notify_TaskbarAgents" xml:space="preserve"><value>Count agents waiting for you</value></data>
@@ -1214,8 +1276,10 @@
   <data name="Risk_LookCloser" xml:space="preserve"><value>Look closer:</value></data>
   <data name="Risk_MoreFiles" xml:space="preserve"><value>…and {0} more</value></data>
   <data name="Search_Placeholder" xml:space="preserve"><value>Filter: text, repo:org/name, label:bug</value></data>
+  <data name="Section_AllPrs" xml:space="preserve"><value>All PRs</value></data>
   <data name="Section_Claude" xml:space="preserve"><value>Agents</value></data>
   <data name="Section_IssuesTitle" xml:space="preserve"><value>Issues: {0}</value></data>
+  <data name="Section_JiraBoard" xml:space="preserve"><value>Jira board</value></data>
   <data name="Section_MyPrsByProject" xml:space="preserve"><value>My PRs by project</value></data>
   <data name="Section_Notifications" xml:space="preserve"><value>Notifications</value></data>
   <data name="Section_Overview" xml:space="preserve"><value>Overview</value></data>
@@ -1424,6 +1488,7 @@
   <data name="Today_AgentsNeedYou" xml:space="preserve"><value>{0} agents need you</value></data>
   <data name="Today_NoReviews" xml:space="preserve"><value>No reviews waiting</value></data>
   <data name="Today_OneAgent" xml:space="preserve"><value>1 agent running</value></data>
+  <data name="Today_OneAgentNeedsYou" xml:space="preserve"><value>1 agent needs you</value></data>
   <data name="Today_OneReview" xml:space="preserve"><value>1 review waiting</value></data>
   <data name="Today_Open" xml:space="preserve"><value>Open Overview</value></data>
   <data name="Today_Reviews" xml:space="preserve"><value>{0} reviews waiting</value></data>
@@ -1527,12 +1592,69 @@ to an agent.</value></data>
   <data name="Welcome_InboxTitle" xml:space="preserve"><value>Inbox for reviews</value></data>
   <data name="Welcome_ReviewDetail" xml:space="preserve"><value>Diffs, threads and checks — no browser tab needed.</value></data>
   <data name="Welcome_ReviewTitle" xml:space="preserve"><value>Review &amp; merge</value></data>
+  <data name="WhatsNew_Changes" xml:space="preserve"><value>{0} changes</value></data>
+  <data name="WhatsNew_Command" xml:space="preserve"><value>What’s New in {0}</value></data>
+  <data name="WhatsNew_Continue" xml:space="preserve"><value>Continue</value></data>
+  <data name="WhatsNew_Failed" xml:space="preserve"><value>Couldn’t load the release notes.</value></data>
+  <data name="WhatsNew_Full" xml:space="preserve"><value>Full changelog</value></data>
+  <data name="WhatsNew_OneChange" xml:space="preserve"><value>1 change</value></data>
+  <data name="WhatsNew_Skip" xml:space="preserve"><value>Skip</value></data>
+  <data name="WhatsNew_SkipHint" xml:space="preserve"><value>Skip (Esc)</value></data>
+  <data name="WhatsNew_Title" xml:space="preserve"><value>What’s new in {0}</value></data>
+  <data name="WhatsNew_TitleDated" xml:space="preserve"><value>What’s new in {0} · {1}</value></data>
+  <data name="Worktree_AndMore" xml:space="preserve"><value>{0} and {1} more</value></data>
+  <data name="Worktree_BlockInUse" xml:space="preserve"><value>Another program is using {0}.</value></data>
+  <data name="Worktree_BlockLocked" xml:space="preserve"><value>The worktree is locked: {0}</value></data>
+  <data name="Worktree_BlockLockedPlain" xml:space="preserve"><value>The worktree is locked.</value></data>
+  <data name="Worktree_BlockOpen" xml:space="preserve"><value>An open session works in this worktree. Close it first.</value></data>
+  <data name="Worktree_BlockSubmodules" xml:space="preserve"><value>This worktree has submodules. Remove it with git after checking them.</value></data>
+  <data name="Worktree_BranchGoes" xml:space="preserve"><value>The branch {0} is deleted; its commits are in other branches or on the remote.</value></data>
+  <data name="Worktree_BranchStays" xml:space="preserve"><value>The branch {0} stays.</value></data>
+  <data name="Worktree_BuildFiles" xml:space="preserve"><value>Build files will be deleted too.</value></data>
+  <data name="Worktree_ChangedMany" xml:space="preserve"><value>{0} changed files are not committed: {1}</value></data>
+  <data name="Worktree_ChangedMeanwhile" xml:space="preserve"><value>Files in {0} changed in the meantime. Nothing was deleted.</value></data>
+  <data name="Worktree_ChangedOne" xml:space="preserve"><value>1 changed file is not committed: {0}</value></data>
+  <data name="Worktree_CheckFailed" xml:space="preserve"><value>Couldn’t check {0}. Nothing was deleted.</value></data>
+  <data name="Worktree_Checking" xml:space="preserve"><value>Checking for unsaved work…</value></data>
+  <data name="Worktree_Clean" xml:space="preserve"><value>clean</value></data>
   <data name="Worktree_Creates" xml:space="preserve"><value>Creates {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.</value></data>
+  <data name="Worktree_DeleteChanges" xml:space="preserve"><value>Delete Changes Too</value></data>
+  <data name="Worktree_Detached" xml:space="preserve"><value>detached HEAD</value></data>
+  <data name="Worktree_FilesLeft" xml:space="preserve"><value>Some files in {0} are still in use. Close the program that uses them and delete the folder.</value></data>
+  <data name="Worktree_HasChanges" xml:space="preserve"><value>changed files</value></data>
+  <data name="Worktree_IgnoredFiles" xml:space="preserve"><value>Ignored files will be deleted too: {0}</value></data>
   <data name="Worktree_Isolate" xml:space="preserve"><value>Work in an isolated git worktree</value></data>
-  <data name="Worktree_IsolateHelp" xml:space="preserve"><value>PullYard checks out the pull request in a separate worktree next to your clone, so your current branch and uncommitted changes stay untouched</value></data>
+  <data name="Worktree_IsolateHelp" xml:space="preserve"><value>PullYard checks out the pull request in a separate worktree under .claude/worktrees, so your current branch and uncommitted changes stay untouched</value></data>
+  <data name="Worktree_Keep" xml:space="preserve"><value>Keep Worktree</value></data>
+  <data name="Worktree_LastSession" xml:space="preserve"><value>Last session {0}</value></data>
+  <data name="Worktree_LinkFailed" xml:space="preserve"><value>The link {0} points outside the worktree and could not be removed. The worktree stays.</value></data>
+  <data name="Worktree_ListEmpty" xml:space="preserve"><value>This project has no worktrees that PullYard can remove.</value></data>
+  <data name="Worktree_ListMenu" xml:space="preserve"><value>Worktrees…</value></data>
+  <data name="Worktree_ListTitle" xml:space="preserve"><value>Worktrees</value></data>
+  <data name="Worktree_LooseMany" xml:space="preserve"><value>{0} commits are on no branch. They are saved as {1}.</value></data>
+  <data name="Worktree_LooseOne" xml:space="preserve"><value>1 commit is on no branch. It is saved as {0}.</value></data>
+  <data name="Worktree_MainStays" xml:space="preserve"><value>Your main checkout is not touched.</value></data>
+  <data name="Worktree_NotRemoved" xml:space="preserve"><value>The worktree was not removed: {0}</value></data>
+  <data name="Worktree_OnlyOurs" xml:space="preserve"><value>PullYard removes only worktrees under .claude/worktrees.</value></data>
+  <data name="Worktree_OwnMany" xml:space="preserve"><value>The branch {0} has {1} commits that are nowhere else. The branch stays.</value></data>
+  <data name="Worktree_OwnOne" xml:space="preserve"><value>The branch {0} has 1 commit that is nowhere else. The branch stays.</value></data>
   <data name="Worktree_Remove" xml:space="preserve"><value>Remove worktree</value></data>
-  <data name="Worktree_RemoveHelp" xml:space="preserve"><value>Delete {0} and its local branch. Refuses if it has uncommitted changes</value></data>
-  <data name="Worktree_Removing" xml:space="preserve"><value>Removing…</value></data>
+  <data name="Worktree_RemoveButton" xml:space="preserve"><value>Remove Worktree</value></data>
+  <data name="Worktree_RemoveHelp" xml:space="preserve"><value>Check {0} for unsaved work, then remove it</value></data>
+  <data name="Worktree_RemoveMenu" xml:space="preserve"><value>Remove Worktree…</value></data>
+  <data name="Worktree_RemoveTitle" xml:space="preserve"><value>Remove the worktree “{0}”?</value></data>
+  <data name="Worktree_RemovingNow" xml:space="preserve"><value>Removing the worktree…</value></data>
+  <data name="Worktree_RenameStuck" xml:space="preserve"><value>Another program is using the worktree, so its folder kept a temporary name. Rename it back:
+{0}</value></data>
   <data name="Worktree_Reuses" xml:space="preserve"><value>Reuses {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.</value></data>
+  <data name="Worktree_SaveFailed" xml:space="preserve"><value>The commits could not be saved on a branch: {0}. Nothing was deleted.</value></data>
+  <data name="Worktree_SavedAs" xml:space="preserve"><value>Its commits are saved as {0}.</value></data>
+  <data name="Worktree_SessionStays" xml:space="preserve"><value>The session stays in the list and can be read, but not continued.</value></data>
+  <data name="Worktree_StashMany" xml:space="preserve"><value>{0} stashes made on this branch stay in the repository.</value></data>
+  <data name="Worktree_StashOne" xml:space="preserve"><value>1 stash made on this branch stays in the repository.</value></data>
+  <data name="Worktree_TooMany" xml:space="preserve"><value>There are too many files to delete them safely here. Commit, move or delete them first.</value></data>
+  <data name="Worktree_TryAgain" xml:space="preserve"><value>Try Again</value></data>
+  <data name="Worktree_Unfinished" xml:space="preserve"><value>A {0} is not finished.</value></data>
+  <data name="Worktree_Unknown" xml:space="preserve"><value>couldn’t check</value></data>
   <data name="Zoom_Toast" xml:space="preserve"><value>Text size {0}%</value></data>
 </root>

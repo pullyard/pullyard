@@ -123,6 +123,7 @@ input[type=text]:focus{border-color:var(--accent)}
 .msg.mine{align-items:stretch}
 .acts{display:flex;gap:2px;height:22px;opacity:0;visibility:hidden;transform:translateY(-3px);transition:opacity .2s ease .6s,transform .2s ease .6s,visibility 0s linear .8s}
 .msg.mine .acts{justify-content:flex-end}
+.queued{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:12px;color:var(--dim)}
 .msg:hover .acts,.acts:focus-within{opacity:1;visibility:visible;transform:none;transition-delay:0s}
 .act{width:24px;height:22px;display:grid;place-items:center;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer;padding:0}
 .act:hover{background:var(--hover);color:var(--fg)}

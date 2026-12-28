@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using PullYard.Core.Git;
 using PullYard.Core.Util;
 
 namespace PullYard.Core.Claude;
@@ -43,15 +44,7 @@ public sealed class ClaudeSessionInfo
         ProfileId = profileId ?? ProfileId
     };
 
-    public string? WorktreeName
-    {
-        get
-        {
-            var norm = Cwd.Replace('\\', '/');
-            var i = norm.IndexOf("/.claude/worktrees/", StringComparison.OrdinalIgnoreCase);
-            return i < 0 ? null : norm[(i + "/.claude/worktrees/".Length)..].Split('/')[0];
-        }
-    }
+    public string? WorktreeName => WorktreePaths.Locate(Cwd)?.Name;
 
     public bool HasDiff => (LinesAdded ?? 0) + (LinesRemoved ?? 0) > 0;
 }
@@ -71,15 +64,7 @@ public static class ClaudeSessionParser
 {
     private static readonly ConcurrentDictionary<string, (DateTime, ClaudeSessionInfo?)> Cache = new();
 
-    public static string ProjectRoot(string cwd)
-    {
-        foreach (var marker in new[] { "\\.claude\\worktrees\\", "/.claude/worktrees/" })
-        {
-            var i = cwd.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (i >= 0) return cwd[..i];
-        }
-        return cwd;
-    }
+    public static string ProjectRoot(string cwd) => WorktreePaths.Locate(cwd)?.Root ?? cwd;
 
     public static List<ClaudeProject> LoadAccounts(IEnumerable<(string ProfileId, string Root)> roots, IReadOnlyDictionary<string, DesktopLink>? desktop = null)
     {
@@ -194,7 +179,7 @@ public static class ClaudeSessionParser
 
     public static string? CleanPrompt(string raw)
     {
-        var s = raw.Trim();
+        var s = SendNow.Strip(raw.Trim()).Trim();
         if (s.StartsWith("<command-name>") || s.StartsWith("<local-command") || s.StartsWith(HistoryPrompt.TaskNotificationTag) || s.StartsWith("Caveat:") || s.StartsWith("[Request interrupted")) return null;
         if (s.StartsWith('<')) s = TagRx.Replace(s, " ").Trim();
         s = SpaceRx.Replace(s, " ");

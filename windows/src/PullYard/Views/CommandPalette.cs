@@ -456,12 +456,14 @@ public sealed class CommandPalette
             Add(Section.Notifications, L.T("Section_Notifications", "Notifications"), "", "amber", L.T("Nav_Inbox", "Inbox"));
             foreach (var f in Enum.GetValues<PRFilter>()) Add(Section.Prs(f), f.Title(), f.Glyph(), f.ColorKey(), L.T("Nav_PullRequests", "Pull requests"));
             Add(Section.MyPrsByRepo, L.T("Section_MyPrsByProject", "My PRs by project"), "", "coral", L.T("Nav_PullRequests", "Pull requests"));
+            Add(Section.AllPrs, L.T("Section_AllPrs", "All PRs"), "\uE8FD", "slate", L.T("Nav_PullRequests", "Pull requests"));
             Add(Section.Stacks, L.T("Section_Stacks", "Stacks"), "", "indigo", L.T("Nav_PullRequests", "Pull requests"));
             foreach (var f in Enum.GetValues<IssueFilter>()) Add(Section.Issues(f), f.Title(), f.Glyph(), f.ColorKey(), L.T("Nav_Issues", "Issues"));
             Add(Section.Repos, L.T("Section_Repositories", "Repositories"), "", "teal", L.T("Nav_Code", "Code"));
             Add(Section.Projects, L.T("Section_Projects", "Projects"), "", "indigo", L.T("Nav_Code", "Code"));
         }
         Add(Section.Claude, L.T("Section_Claude", "Agents"), "", "coral", L.T("Nav_AI", "AI"));
+        Add(Section.Jira, L.T("Section_JiraBoard", "Jira board"), "\uF246", "muted", "Jira");
         output.Add(new PaletteCommand("go-settings", PaletteSection.GoTo, "", "slate", L.T("Palette_Settings", "Settings"), app.RequestSettings) { Detail = Core.AppInfo.DisplayName, Shortcut = "Ctrl+,", Keywords = "preferences options" });
         return output;
     }
@@ -515,7 +517,7 @@ public sealed class CommandPalette
     {
         if (app.Forge is not null)
         {
-            if (app.Section.Kind == SectionKind.Claude || !app.ForgeSupports(app.Section))
+            if (app.Section.Kind is SectionKind.Claude or SectionKind.Jira || !app.ForgeSupports(app.Section))
                 app.Section = Section.Prs(app.ForgeCaps.PullFilters.FirstOrDefault(ForgeFilter.Mine).Filter());
             app.ForgeSelection = item;
         }
@@ -550,7 +552,7 @@ public sealed class CommandPalette
 
     private string? CurrentUrl()
     {
-        if (app.Section.Kind == SectionKind.Claude) return null;
+        if (app.Section.Kind is SectionKind.Claude or SectionKind.Jira) return null;
         if (app.Forge is not null) return app.ForgeSelection?.Url;
         if (ShellView.Current?.CurrentRoute is not { } route) return null;
         var host = "https://" + (app.Api?.Host ?? GitProviders.GitHubHost);
@@ -633,6 +635,7 @@ public sealed class CommandPalette
         output.Add(new PaletteCommand("shortcuts", PaletteSection.Actions, "\uE765", "muted", L.T("Shortcuts_Title", "Keyboard Shortcuts"), () => ShortcutsDialog.Show(root).Forget()) { Shortcut = "Ctrl+/", Keywords = "keys hotkeys help" });
         if (app.Phase == Phase.LoggedIn) output.Add(new PaletteCommand("welcome-tour", PaletteSection.Actions, "\uE7BE", "violet", L.T("Palette_WelcomeTour", "Welcome Tour"), () => WelcomeTour.Show(root, () => app.Section = Section.Overview).Forget()) { Keywords = "onboarding intro help tour" });
         if (app.Phase == Phase.LoggedIn) output.Add(new PaletteCommand("overview", PaletteSection.Actions, "\uE80F", "coral", L.T("Section_Overview", "Overview"), () => app.Section = Section.Overview) { Shortcut = "Ctrl+Alt+0", Keywords = "home today dashboard" });
+        output.Add(new PaletteCommand("whats-new", PaletteSection.Actions, "\uE789", "violet", WhatsNewDialog.Command, () => WhatsNewDialog.Show(root).Forget()) { Keywords = "changelog release notes version" });
         output.Add(new PaletteCommand("updates", PaletteSection.Actions, "", "sky", L.T("Menu_CheckForUpdates", "Check for Updates…"), () => app.Updater.Check(true).Forget()) { Keywords = "version upgrade" });
         return output;
     }

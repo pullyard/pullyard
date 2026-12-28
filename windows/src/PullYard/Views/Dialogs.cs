@@ -64,6 +64,14 @@ public static class Dialogs
         }
     }
 
+    public static async Task Swap(ContentDialog current, Func<Task> between)
+    {
+        current.Hide();
+        for (var i = 0; open && i < 100; i++) await Task.Delay(20);
+        await between();
+        await ShowAsync(current);
+    }
+
     public static async Task Alert(XamlRoot? root, string title, string message)
     {
         if (root is null) return;
@@ -1226,13 +1234,12 @@ public static class Dialogs
         string? existingWorktree = null;
         var launching = false;
         var isolateBox = new CheckBox { Content = L.T("Worktree_Isolate", "Work in an isolated git worktree"), IsChecked = isolate };
-        ToolTipService.SetToolTip(isolateBox, L.T("Worktree_IsolateHelp", "PullYard checks out the pull request in a separate worktree next to your clone, so your current branch and uncommitted changes stay untouched"));
+        ToolTipService.SetToolTip(isolateBox, L.T("Worktree_IsolateHelp", "PullYard checks out the pull request in a separate worktree under .claude/worktrees, so your current branch and uncommitted changes stay untouched"));
         var removeWorktree = Ui.Button(L.T("Worktree_Remove", "Remove worktree"), () => { });
         removeWorktree.Visibility = Visibility.Collapsed;
         var worktreeCaption = Ui.Text("", 12, "dim", wrap: true);
-        var worktreeError = Ui.Text("", 12, "red", wrap: true);
-        worktreeError.Visibility = Visibility.Collapsed;
-        panel.Children.Add(Ui.V(4, Ui.Columns((isolateBox, Ui.Star), (removeWorktree, Ui.Auto)), worktreeCaption, worktreeError));
+        var worktreePath = "";
+        panel.Children.Add(Ui.V(4, Ui.Columns((isolateBox, Ui.Star), (removeWorktree, Ui.Auto)), worktreeCaption));
 
         var targets = new ComboBox { Header = L.T("Fix_OpenIn", "Open in"), MinWidth = 200 };
         foreach (var t in Enum.GetValues<ClaudeTarget>().Where(ClaudeLauncher.TargetAvailable)) targets.Items.Add(new ComboBoxItem { Content = t.Title(), Tag = t });
@@ -1262,6 +1269,8 @@ public static class Dialogs
         void SetFolder(string? f)
         {
             folder = f;
+            worktreePath = "";
+            existingWorktree = null;
             if (f is null)
             {
                 folderText.Text = L.T("Fix_NoClone", "No local clone found");
@@ -1280,11 +1289,11 @@ public static class Dialogs
         {
             var t = Target();
             isolateBox.IsEnabled = folder is not null && t != ClaudeTarget.Copy;
-            ToolTipService.SetToolTip(removeWorktree, existingWorktree is null ? null : L.F("Worktree_RemoveHelp", "Delete {0} and its local branch. Refuses if it has uncommitted changes", Fmt.HomeRelative(existingWorktree)));
+            ToolTipService.SetToolTip(removeWorktree, existingWorktree is null ? null : L.F("Worktree_RemoveHelp", "Check {0} for unsaved work, then remove it", Fmt.HomeRelative(existingWorktree)));
             removeWorktree.Visibility = existingWorktree is not null ? Visibility.Visible : Visibility.Collapsed;
             if (folder is not null && isolate && t != ClaudeTarget.Copy)
             {
-                var where = Fmt.HomeRelative(PRWorktrees.Path(folder, pr.Number));
+                var where = Fmt.HomeRelative(worktreePath.Length > 0 ? worktreePath : PRWorktrees.NewPath(folder, pr.Number));
                 var branch = PRWorktrees.Branch(pr.Number);
                 worktreeCaption.Text = existingWorktree is null
                     ? L.F("Worktree_Creates", "Creates {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.", where, branch)
@@ -1297,8 +1306,11 @@ public static class Dialogs
         async Task RefreshWorktree()
         {
             var f = folder;
-            existingWorktree = f is null ? null : await PRWorktrees.Existing(f, pr.Number);
-            if (f == folder) UpdateWorktree();
+            var target = f is null ? ("", false) : await Task.Run(() => PRWorktrees.Target(f, pr.Number));
+            if (f != folder) return;
+            (worktreePath, var exists) = target;
+            existingWorktree = exists ? worktreePath : null;
+            UpdateWorktree();
         }
 
         void Validate()
@@ -1401,22 +1413,14 @@ public static class Dialogs
         isolateBox.Unchecked += (_, _) => { isolate = false; Settings.Shared.Set(Keys.AgentFixIsolatedWorktree, false); UpdateWorktree(); };
         removeWorktree.Click += async (_, _) =>
         {
-            if (folder is not { } f) return;
-            removeWorktree.IsEnabled = false;
-            removeWorktree.Content = L.T("Worktree_Removing", "Removing…");
-            worktreeError.Visibility = Visibility.Collapsed;
-            try
+            if (existingWorktree is not { } path || launching) return;
+            picking = true;
+            await Swap(d, async () =>
             {
-                await PRWorktrees.Remove(f, pr.Number);
-            }
-            catch (Exception e)
-            {
-                worktreeError.Text = e.Message;
-                worktreeError.Visibility = Visibility.Visible;
-            }
-            removeWorktree.Content = L.T("Worktree_Remove", "Remove worktree");
-            removeWorktree.IsEnabled = true;
-            await RefreshWorktree();
+                picking = false;
+                await WorktreeDialogs.Remove(root, path);
+                await RefreshWorktree();
+            });
         };
         void RecordReviewFix(ClaudeTarget t)
         {

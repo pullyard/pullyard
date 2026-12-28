@@ -123,6 +123,9 @@ public sealed partial class GitHubApi
 
     public Task<BadgeResponse> Badges(CancellationToken ct = default) => GraphQL<BadgeResponse>(Q.Badges, ct: ct);
 
+    public async Task<List<DepartedPullRequest?>> DepartedPullRequests(IReadOnlyList<string> ids, CancellationToken ct = default) =>
+        (await GraphQL<DepartedResponse>(Q.Departed, V(("ids", ids)), ct: ct).ConfigureAwait(false)).Nodes ?? new();
+
     public async Task<PRDetailResponse> PullRequest(ItemRef r, CancellationToken ct = default)
     {
         var vars = V(("owner", r.Repo.Owner), ("name", r.Repo.Name), ("number", r.Number));
@@ -237,6 +240,40 @@ public sealed partial class GitHubApi
     {
         var r = await GraphQL<RepoInfoResponse>(Q.RepoInfo, V(("owner", repo.Owner), ("name", repo.Name)), ct: ct).ConfigureAwait(false);
         return r.Repository;
+    }
+
+    public async Task<List<RepoOwner>> Organizations(CancellationToken ct = default)
+    {
+        var r = await GraphQL<OrganizationsResponse>(Q.Organizations, ct: ct).ConfigureAwait(false);
+        return r.Viewer.Organizations.Items.Select(o => new RepoOwner(o.Login, o.AvatarUrl)).ToList();
+    }
+
+    public async Task<RepoConnection?> OwnerRepos(string login, string? after, CancellationToken ct = default)
+    {
+        var r = await GraphQL<OwnerReposResponse>(Q.OwnerRepos, V(("login", login), ("after", after)), ct: ct).ConfigureAwait(false);
+        return r.RepositoryOwner?.Repositories;
+    }
+
+    public async Task<List<PrAuthor>> PullRequestAuthors(string repo, CancellationToken ct = default)
+    {
+        if (!AllPrs.IsRepo(repo)) return new();
+        var r = await GraphQL<PrAuthorsResponse>(Q.PullRequestAuthors, V(("q", $"repo:{repo} is:pr archived:false sort:updated-desc")), ct: ct).ConfigureAwait(false);
+        return r.Search.Nodes.Select(n => n?.Author).Where(a => a is { Login.Length: > 0 })
+            .Select(a => new PrAuthor(a!.Typename == "Bot" && !a.Login.EndsWith("[bot]", StringComparison.Ordinal) ? a.Login + "[bot]" : a.Login, a.AvatarUrl)).ToList();
+    }
+
+    public async Task<Dictionary<string, int>> OpenPullRequestCounts(IReadOnlyList<string> repos, CancellationToken ct = default)
+    {
+        var refs = repos.Where(AllPrs.IsRepo).Select(r => RepoRef.Parse(r)!).ToList();
+        var output = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (refs.Count == 0) return output;
+        var parameters = string.Join(", ", refs.Select((_, i) => $"$o{i}: String!, $n{i}: String!"));
+        var fields = string.Join(" ", refs.Select((_, i) => $"r{i}: repository(owner: $o{i}, name: $n{i}) {{ pullRequests(states: OPEN) {{ totalCount }} }}"));
+        var variables = V(refs.SelectMany((r, i) => new (string, object?)[] { ($"o{i}", r.Owner), ($"n{i}", r.Name) }).ToArray());
+        var found = await GraphQL<Dictionary<string, RepoCountResponse?>>($"query OpenCounts({parameters}) {{ {fields} }}", variables, ct: ct).ConfigureAwait(false);
+        for (var i = 0; i < refs.Count; i++)
+            if (found.GetValueOrDefault($"r{i}") is { } count) output[refs[i].Full] = count.PullRequests.TotalCount;
+        return output;
     }
 
     public async Task<List<ProjectSummary>> Projects(CancellationToken ct = default)

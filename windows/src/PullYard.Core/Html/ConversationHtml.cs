@@ -42,12 +42,19 @@ public static class ConversationHtml
         return h.Length == 0 ? "<div class=\"md\"><p class=\"empty\">No description provided.</p></div>" : $"<div class=\"md\">{h}</div>";
     }
 
-    private static string CommentBox(Actor? author, DateTimeOffset? date, string? html, string note, bool highlight, string? link = null)
+    private static string CommentBox(Actor? author, DateTimeOffset? date, string? html, string note, bool highlight, string? link = null, string? bot = null)
     {
         var login = Esc(author?.Login ?? "ghost");
         var linkHtml = link is null ? "" : $" · <a href=\"{Esc(link)}\">link</a>";
-        return $"<div class=\"item\">{Avatar(author?.AvatarUrl)}<div class=\"box{(highlight ? " mine" : "")}\">\n<div class=\"head\"><b>{login}</b><span>{note}</span><span>·</span>{Time(date)}{linkHtml}</div>\n{Body(html)}</div></div>";
+        return $"<div class=\"item\"{BotMark(bot)}>{Avatar(author?.AvatarUrl)}<div class=\"box{(highlight ? " mine" : "")}\">\n<div class=\"head\"><b>{login}</b><span>{note}</span><span>·</span>{Time(date)}{linkHtml}</div>\n{Body(html)}</div></div>";
     }
+
+    private static string BotMark(string? id) => id is null ? "" : $" data-bot data-key=\"{Esc(id)}\"";
+
+    private static string BotButton(int count) => count == 0 ? "" :
+        $"<div class=\"botbar\"><button data-bots class=\"bots-hide\" title=\"Collapse comments from CodeRabbit, Copilot, CI and other bots\">Hide bots ({count})</button><button data-bots class=\"bots-show\" title=\"Comments from bots are collapsed to one line\">Show bots ({count})</button></div>";
+
+    private const string LatestAnchor = "<div id=\"py-latest\"></div>";
 
     private static string Event(string icon, string cls, Actor? actor, string text, DateTimeOffset? date)
     {
@@ -72,7 +79,9 @@ public static class ConversationHtml
         return $"<div class=\"hunk\">{rows}</div>";
     }
 
-    public static string Thread(ReviewThread t)
+    public static string Thread(ReviewThread t) => Thread(t, false);
+
+    private static string Thread(ReviewThread t, bool loose)
     {
         var line = t.Line ?? t.OriginalLine;
         var tags = "";
@@ -84,7 +93,7 @@ public static class ConversationHtml
         if (t.ViewerCanReply) actions += $"<button onclick=\"post('reply','{Esc(t.Id)}')\">Reply</button>";
         if (t.IsResolved && t.ViewerCanUnresolve) actions += $"<button onclick=\"post('unresolve','{Esc(t.Id)}')\">Unresolve</button>";
         if (!t.IsResolved && t.ViewerCanResolve) actions += $"<button onclick=\"post('resolve','{Esc(t.Id)}')\">Resolve</button>";
-        return ThreadBox(t, line, tags, comments, actions, includeFileLink: t.Path.Length > 0);
+        return ThreadBox(t, line, tags, comments, actions, includeFileLink: t.Path.Length > 0, looseBot: loose && ConversationBots.Collapses(t));
     }
 
     public static string InlineThread(ReviewThread t)
@@ -103,15 +112,15 @@ public static class ConversationHtml
         return $"<details class=\"thread inline\"{(t.IsResolved ? "" : " open")}><summary class=\"th\">{summary}</summary>\n{comments}<div class=\"actions\">{actions}</div></details>";
     }
 
-    private static string ThreadBox(ReviewThread t, int? line, string tags, string comments, string actions, bool includeFileLink)
+    private static string ThreadBox(ReviewThread t, int? line, string tags, string comments, string actions, bool includeFileLink, bool looseBot)
     {
         if (includeFileLink) actions += $"<button class=\"ghost\" onclick=\"post('file','{Esc(t.Path)}')\">View in files</button>";
         var ln = line is { } l ? $"<span class=\"ln\">:{l}</span>" : "";
         var title = t.Path.Length == 0 ? "Thread" : Esc(t.Path) + ln;
-        return $"<details class=\"thread\"{(t.IsResolved ? "" : " open data-unresolved")}><summary class=\"th\">{title}{tags}</summary>\n{Hunk(t.Comments.Items.FirstOrDefault()?.DiffHunk)}{comments}<div class=\"actions\">{actions}</div></details>";
+        return $"<details class=\"thread\"{BotMark(looseBot ? t.Id : null)}{(t.IsResolved ? "" : " open data-unresolved")}><summary class=\"th\">{title}{tags}</summary>\n{Hunk(t.Comments.Items.FirstOrDefault()?.DiffHunk)}{comments}<div class=\"actions\">{actions}</div></details>";
     }
 
-    public static string Render(PullRequestDetail pr)
+    public static string Render(PullRequestDetail pr, bool newestFirst = true)
     {
         var authorLogin = pr.Author?.Login;
         var sb = new StringBuilder();
@@ -127,32 +136,42 @@ public static class ConversationHtml
         }
         var rendered = new HashSet<string>();
         var total = pr.TimelineItems.TotalCount ?? 0;
-        if (total > pr.TimelineItems.Items.Count)
-            sb.Append($"<div class=\"event\"><span class=\"ic\">…</span><span>Showing the latest {pr.TimelineItems.Items.Count} of {total} events — <a href=\"{Esc(pr.Url)}\">full history</a></span></div>");
+        var truncated = total <= pr.TimelineItems.Items.Count ? "" :
+            $"<div class=\"event\"><span class=\"ic\">…</span><span>Showing the latest {pr.TimelineItems.Items.Count} of {total} events — <a href=\"{Esc(pr.Url)}\">full history</a></span></div>";
+        var items = new List<string>();
+        var bots = 0;
         foreach (var item in pr.TimelineItems.Items)
         {
             if (item.Typename == "PullRequestReview")
             {
                 var threads = byReview.TryGetValue(item.Id ?? "", out var l) ? l : new List<ReviewThread>();
                 foreach (var t in threads) rendered.Add(t.Id);
-                sb.Append(Review(item, threads, item.Author?.Login == authorLogin));
+                if (ConversationBots.Collapses(item, threads)) bots++;
+                items.Add(Review(item, threads, item.Author?.Login == authorLogin));
             }
             else
             {
-                sb.Append(Common(item, authorLogin, pr.BaseRefName));
+                if (ConversationBots.Collapses(item, Array.Empty<ReviewThread>())) bots++;
+                items.Add(Common(item, authorLogin, pr.BaseRefName));
             }
         }
         var rest = pr.ReviewThreads.Items.Where(t => !rendered.Contains(t.Id)).ToList();
-        if (rest.Count > 0)
-            sb.Append("<h3 class=\"sec\">Review threads</h3>").Append(string.Concat(rest.Select(Thread)));
+        bots += rest.Count(ConversationBots.Collapses);
+        var loose = rest.Count == 0 ? "" : "<h3 class=\"sec\">Review threads</h3>" + string.Concat(rest.Select(t => Thread(t, true)));
+        sb.Append(BotButton(bots));
+        if (newestFirst) sb.Append(LatestAnchor).AppendJoin("", Enumerable.Reverse(items)).Append(loose).Append(truncated);
+        else sb.Append(truncated).AppendJoin("", items).Append(loose);
         return Wrap(sb.ToString());
     }
 
-    public static string Render(IssueDetail issue)
+    public static string Render(IssueDetail issue, bool newestFirst = true)
     {
         var sb = new StringBuilder();
         sb.Append(CommentBox(issue.Author, issue.CreatedAt, issue.BodyHTML, "description", true));
-        foreach (var item in issue.TimelineItems.Items) sb.Append(Common(item, issue.Author?.Login, ""));
+        var items = issue.TimelineItems.Items.Select(i => Common(i, issue.Author?.Login, "")).ToList();
+        sb.Append(BotButton(issue.TimelineItems.Items.Count(i => ConversationBots.Collapses(i, Array.Empty<ReviewThread>()))));
+        if (newestFirst) sb.Append(LatestAnchor).AppendJoin("", Enumerable.Reverse(items));
+        else sb.AppendJoin("", items);
         return Wrap(sb.ToString());
     }
 
@@ -175,7 +194,7 @@ public static class ConversationHtml
         }
         var login = Esc(item.Author?.Login ?? "ghost");
         var bodyHtml = hasBody ? $"<div class=\"md\">{item.BodyHTML}</div>" : "";
-        return $"<div class=\"item\">{Avatar(item.Author?.AvatarUrl)}<div class=\"box{(highlight ? " mine" : "")}\">\n<div class=\"head\"><b>{login}</b><span class=\"rv {cls}\">{icon} {text}</span><span>·</span>{Time(item.CreatedAt)}</div>\n{bodyHtml}{string.Concat(threads.Select(Thread))}</div></div>";
+        return $"<div class=\"item\"{BotMark(ConversationBots.Collapses(item, threads) ? item.Id ?? "" : null)}>{Avatar(item.Author?.AvatarUrl)}<div class=\"box{(highlight ? " mine" : "")}\">\n<div class=\"head\"><b>{login}</b><span class=\"rv {cls}\">{icon} {text}</span><span>·</span>{Time(item.CreatedAt)}</div>\n{bodyHtml}{string.Concat(threads.Select(t => Thread(t)))}</div></div>";
     }
 
     private static string Common(TimelineItem item, string? authorLogin, string @base)
@@ -183,7 +202,7 @@ public static class ConversationHtml
         switch (item.Typename)
         {
             case "IssueComment":
-                return CommentBox(item.Author, item.CreatedAt, item.BodyHTML, "commented", item.Author?.Login == authorLogin);
+                return CommentBox(item.Author, item.CreatedAt, item.BodyHTML, "commented", item.Author?.Login == authorLogin, bot: ConversationBots.IsBot(item.Author) ? item.Id ?? "" : null);
             case "PullRequestCommit":
             {
                 if (item.Commit is not { } c) return "";
@@ -312,6 +331,11 @@ public static class ConversationHtml
     button{font:12px "Segoe UI",sans-serif;padding:3px 10px;border-radius:7px;border:1px solid var(--border);background:var(--sub);color:var(--fg);cursor:pointer}
     button:hover{border-color:var(--muted)}button.ghost{background:transparent;color:var(--muted)}
     button.primary{background:var(--fill);color:#fff;border-color:transparent}
+    .botbar{display:flex;justify-content:flex-end;margin:0 0 16px}
+    .bots-show,.hide-bots .bots-hide{display:none}.hide-bots .bots-show{display:inline-block}
+    #py-latest{scroll-margin-top:12px}
+    .hide-bots .item[data-bot] .head{cursor:pointer}.hide-bots .item[data-bot] .head:focus-visible{outline:2px solid var(--link);outline-offset:-2px}
+    .hide-bots .item[data-bot]:not(.open) .head{border-bottom:0}.hide-bots .item[data-bot]:not(.open) .head~*{display:none}
     h3.sec{margin:24px 0 8px 44px;font-size:13px;color:var(--muted)}
 
     """;

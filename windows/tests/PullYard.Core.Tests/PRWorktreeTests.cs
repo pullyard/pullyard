@@ -49,7 +49,7 @@ public sealed class PRWorktreeTests : IDisposable
     {
         await Setup();
         var wt = await PRWorktrees.Prepare(Clone, repo, 7);
-        Assert.Equal(Path.GetFullPath(Path.Combine(root, "work", "r-worktrees", "pr-7")), wt.Path);
+        Assert.Equal(Path.GetFullPath(Path.Combine(root, "work", "r", ".claude", "worktrees", "pr-7")), wt.Path);
         Assert.Equal("origin", wt.Remote);
         Assert.False(wt.Reused);
         Assert.True(File.Exists(Path.Combine(wt.Path, "b.txt")));
@@ -132,5 +132,14 @@ public sealed class PRWorktreeTests : IDisposable
         var ci = PRWorktrees.Adapt(CiFixPrompt.Build(pr, repo, Array.Empty<CiFailure>(), new FixOptions()), wt, pr, repo);
         Assert.DoesNotContain(FixPrompt.CheckoutStep(7), ci);
         Assert.Contains("isolated git worktree", ci);
+    }
+
+    [Fact]
+    public void PromptNamesLocalCommits()
+    {
+        var pr = new PullRequestDetail { Number = 7, HeadRefName = "feature", HeadRepository = new RepoName { NameWithOwner = "o/r" } };
+        var wt = new PRWorktree("/r/.claude/worktrees/pr-7", "pullyard/pr-7", "origin", "abc", true, false, 1);
+        Assert.Contains(" The worktree has 1 local commit that is not on the pull request; do not reset or drop it.", PRWorktrees.Adapt("x", wt, pr, repo));
+        Assert.Contains(" The worktree has 2 local commits that are not on the pull request; do not reset or drop them.", PRWorktrees.Adapt("x", wt with { LocalCommits = 2 }, pr, repo));
     }
 }

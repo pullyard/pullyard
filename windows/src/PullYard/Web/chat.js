@@ -623,6 +623,35 @@
     return box;
   }
 
+  function queuedRow(item, queued) {
+    var row = el("div", "queued");
+    var label = el("span", "ql");
+    label.textContent = t("ChatWeb_Queued", "Queued — sends when Claude finishes");
+    row.appendChild(label);
+    if (queued.now) {
+      var now = button(t("ChatWeb_QueuedSendNow", "Send now"), "small", function () { send({ type: "sendNow", id: item.id }); });
+      now.title = t("ChatWeb_QueuedSendNowHelp", "Hand this to Claude at its next step, without stopping the current turn");
+      row.appendChild(now);
+    }
+    var cancel = button(t("ChatWeb_QueuedCancel", "Cancel"), "small", function () { send({ type: "cancelQueued", id: item.id }); });
+    cancel.title = t("ChatWeb_QueuedCancelHelp", "Remove from the queue and put the text back in the composer");
+    row.appendChild(cancel);
+    return row;
+  }
+
+  function setMeta(next) {
+    var before = meta.queued || {};
+    var after = next.queued || {};
+    meta = next;
+    var changed = false;
+    Object.keys(Object.assign({}, before, after)).forEach(function (id) {
+      if (JSON.stringify(before[id]) === JSON.stringify(after[id])) return;
+      touch(id);
+      changed = true;
+    });
+    return changed;
+  }
+
   function userNode(item) {
     var wrap = el("div", "msg mine");
     if (editing[item.id] != null) {
@@ -652,6 +681,11 @@
       }
     }
     wrap.appendChild(node);
+    var queued = meta.queued && meta.queued[item.id];
+    if (queued) {
+      wrap.appendChild(queuedRow(item, queued));
+      return wrap;
+    }
     if (item.text) {
       wrap.appendChild(actions([
         { icon: "copy", title: t("ChatWeb_Copy", "Copy"), run: function () { copyText(item.text); } },
@@ -1124,16 +1158,20 @@
         preserving(function () { render(); renderTail(); updateJump(); });
         break;
       case "reset":
-        if (msg.meta) meta = msg.meta;
+        if (msg.meta) setMeta(msg.meta);
         reset(msg.items || []);
         break;
       case "upsert":
-        if (msg.meta) meta = msg.meta;
+        if (msg.meta) setMeta(msg.meta);
         upsert(msg.items || []);
         break;
       case "meta":
-        meta = msg.meta;
-        preserving(function () { renderTail(); renderDock(); });
+        var requeued = setMeta(msg.meta);
+        preserving(function () {
+          if (requeued) render();
+          renderTail();
+          renderDock();
+        });
         break;
       case "bottom":
         scrollDown();

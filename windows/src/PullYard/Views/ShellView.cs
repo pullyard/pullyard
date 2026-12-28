@@ -52,6 +52,8 @@ public sealed class ShellView : Grid
     private bool? shownRail;
     private string? focusAfterRebuild;
     private ClaudeWorkspaceView? claudeView;
+    private JiraBoardView? jiraView;
+    private bool jiraShown = JiraService.Connections.IsConfigured;
     private bool syncingSelection;
 
     public ShellView()
@@ -69,6 +71,7 @@ public sealed class ShellView : Grid
         app.Updater.PropertyChanged += OnUpdaterChanged;
         ThemeService.Changed += OnTheme;
         layout.Changed += OnLayoutChanged;
+        JiraService.Connections.Changed += OnJiraChanged;
         Unloaded += (_, _) =>
         {
             app.PropertyChanged -= OnAppChanged;
@@ -78,6 +81,7 @@ public sealed class ShellView : Grid
             app.Updater.PropertyChanged -= OnUpdaterChanged;
             ThemeService.Changed -= OnTheme;
             layout.Changed -= OnLayoutChanged;
+            JiraService.Connections.Changed -= OnJiraChanged;
             if (Current == this) Current = null;
         };
         ShowSection();
@@ -189,6 +193,14 @@ public sealed class ShellView : Grid
         UpdateRail();
         QueueRebuild();
     }
+
+    private void OnJiraChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        var on = JiraService.Connections.IsConfigured;
+        if (on == jiraShown) return;
+        jiraShown = on;
+        QueueRebuild();
+    });
 
     private void QueueRebuild()
     {
@@ -464,7 +476,7 @@ public sealed class ShellView : Grid
             lines.Children.Add(row);
         }
         Line("\uE7B3", waiting > 0 ? "link" : "muted", waiting == 0 ? L.T("Today_NoReviews", "No reviews waiting") : waiting == 1 ? L.T("Today_OneReview", "1 review waiting") : L.F("Today_Reviews", "{0} reviews waiting", waiting));
-        if (attention > 0) Line("\uE945", "coral", L.F("Today_AgentsNeedYou", "{0} agents need you", attention));
+        if (attention > 0) Line("\uE945", "coral", attention == 1 ? L.T("Today_OneAgentNeedsYou", "1 agent needs you") : L.F("Today_AgentsNeedYou", "{0} agents need you", attention));
         else if (running > 0) Line("\uE945", ThemeTokens.Decor("violet"), running == 1 ? L.T("Today_OneAgent", "1 agent running") : L.F("Today_Agents", "{0} agents running", running));
         if (unread > 0) Line("\uEA8F", ThemeTokens.Decor("link"), L.F("Today_Unread", "{0} unread", app.Forge is null ? GitHubApi.CountLabel(unread) : unread.ToString()));
         var card = new Button
@@ -673,10 +685,18 @@ public sealed class ShellView : Grid
         var s = app.Section;
         if (!force && shownSection == s.Key) return;
         shownSection = s.Key;
-        SetListVisible(s.Kind != SectionKind.Overview);
+        SetListVisible(s.Kind is not (SectionKind.Overview or SectionKind.Jira));
         if (s.Kind == SectionKind.Overview)
         {
             ShowOverview();
+            return;
+        }
+        if (s.Kind == SectionKind.Jira)
+        {
+            App.MainWindow?.SetSubtitle(s.Title);
+            jiraView ??= new JiraBoardView();
+            TextZoom.ApplyWhenLoaded(jiraView);
+            detailHost.Content = jiraView;
             return;
         }
         if (app.Forge is not null)
@@ -689,6 +709,7 @@ public sealed class ShellView : Grid
             SectionKind.Notifications => new NotificationsView(),
             SectionKind.Prs => new SearchListView(s.Title, "pr", s.Pr.Query(), false),
             SectionKind.MyPrsByRepo => new SearchListView(s.Title, "pr", PRFilter.Mine.Query(), true),
+            SectionKind.AllPrs => new AllPrsView(),
             SectionKind.Stacks => new StacksView(),
             SectionKind.Issues => new SearchListView(s.Title, "issue", s.Issue.Query(), false),
             SectionKind.Repos => new ReposView(),
@@ -780,7 +801,7 @@ public sealed class ShellView : Grid
 
     private void ShowForgeDetail()
     {
-        if (app.Forge is null || app.Section.Kind is SectionKind.Claude or SectionKind.Overview) return;
+        if (app.Forge is null || app.Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira) return;
         if (app.ForgeSelection is { IsPR: true } pr && app.ForgeReviews)
         {
             app.Select(Route.Pr(pr.Ref));
@@ -807,7 +828,7 @@ public sealed class ShellView : Grid
             ShowForgeDetail();
             return;
         }
-        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview) return;
+        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira) return;
         detailHost.Content = new EmptyHarbor("detail-empty", L.T("Detail_EmptyTitle", "Nothing open yet"), L.T("Detail_Empty", "Select a pull request, issue or project"), new[]
         {
             ("Ctrl+L", L.T("Detail_HintLink", "Open by link")),
@@ -818,7 +839,7 @@ public sealed class ShellView : Grid
 
     private void OnRoute(Route route, bool push)
     {
-        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview || (app.Forge is not null && !app.ForgeReviews)) return;
+        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira || (app.Forge is not null && !app.ForgeReviews)) return;
         if (!push) stack.Clear();
         if (stack.Count > 0 && stack[^1].Route == route) return;
         if (!goingForward) history.Navigated();
@@ -846,7 +867,7 @@ public sealed class ShellView : Grid
 
     private bool goingForward;
 
-    public bool CanGoForward => history.CanGoForward && stack.Count > 0 && app.Section.Kind != SectionKind.Claude && app.Forge is null;
+    public bool CanGoForward => history.CanGoForward && stack.Count > 0 && app.Section.Kind is not (SectionKind.Claude or SectionKind.Jira) && app.Forge is null;
 
     public void GoForward()
     {
@@ -864,7 +885,7 @@ public sealed class ShellView : Grid
 
     public void GoBack()
     {
-        if (stack.Count <= 1 || app.Section.Kind == SectionKind.Claude) return;
+        if (stack.Count <= 1 || app.Section.Kind is SectionKind.Claude or SectionKind.Jira) return;
         history.WentBack(stack[^1].Route);
         stack.RemoveAt(stack.Count - 1);
         TextZoom.ApplyWhenLoaded(stack[^1].View);

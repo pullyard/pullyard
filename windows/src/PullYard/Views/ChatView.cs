@@ -51,6 +51,11 @@ public sealed class ChatView : Grid
     private bool filesLoading;
     private string? completionKind;
     private bool reauthWaiting;
+    private readonly ComposerWorktree worktree;
+    private Border composerCard = new();
+
+    internal static ChatView? Last { get; private set; }
+    internal ComposerWorktree Worktree => worktree;
 
     private sealed record Completion(string Title, string Detail, string Insert) : IRowContent
     {
@@ -66,6 +71,8 @@ public sealed class ChatView : Grid
     {
         this.tab = tab;
         chat = tab.Chat!;
+        worktree = new ComposerWorktree(tab, UpdateComposer);
+        Last = this;
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -112,6 +119,15 @@ public sealed class ChatView : Grid
     {
         if (chat.Items.Count > 0 || e.PropertyName is not (nameof(GitWorkingCopy.Branch) or nameof(GitWorkingCopy.Changes) or nameof(GitWorkingCopy.Ahead) or nameof(GitWorkingCopy.Remote) or nameof(ClaudeWorkspace.Projects))) return;
         DispatcherQueue.TryEnqueue(SendMeta);
+        if (e.PropertyName is nameof(GitWorkingCopy.Changes) or nameof(ClaudeWorkspace.Projects)) DispatcherQueue.TryEnqueue(() => worktree.Refresh().Forget());
+    }
+
+    internal void UpdateComposer()
+    {
+        input.IsEnabled = !worktree.Creating;
+        images.IsHitTestVisible = !worktree.Creating;
+        composerCard.AllowDrop = !worktree.Creating;
+        RenderBottomBar();
     }
 
     private void SendMeta()
@@ -138,6 +154,11 @@ public sealed class ChatView : Grid
             ["ChatWeb_Edit"] = L.T("ChatWeb_Edit", "Edit"),
             ["ChatWeb_Cancel"] = L.T("ChatWeb_Cancel", "Cancel"),
             ["ChatWeb_Send"] = L.T("ChatWeb_Send", "Send"),
+            ["ChatWeb_Queued"] = L.T("ChatWeb_Queued", "Queued — sends when Claude finishes"),
+            ["ChatWeb_QueuedSendNow"] = L.T("ChatWeb_QueuedSendNow", "Send now"),
+            ["ChatWeb_QueuedSendNowHelp"] = L.T("ChatWeb_QueuedSendNowHelp", "Hand this to Claude at its next step, without stopping the current turn"),
+            ["ChatWeb_QueuedCancel"] = L.T("ChatWeb_QueuedCancel", "Cancel"),
+            ["ChatWeb_QueuedCancelHelp"] = L.T("ChatWeb_QueuedCancelHelp", "Remove from the queue and put the text back in the composer"),
             ["ChatWeb_Stop"] = L.T("ChatWeb_Stop", "Stop"),
             ["ChatWeb_StopTask"] = L.T("ChatWeb_StopTask", "Stop this task"),
             ["ChatWeb_StopTurn"] = L.T("ChatWeb_StopTurn", "Stop — interrupts Claude's current turn"),
@@ -192,7 +213,13 @@ public sealed class ChatView : Grid
                 HandlePermission(msg);
                 break;
             case "send":
-                if (msg.Str("text") is { } text) Send(text, new List<ChatImage>());
+                if (msg.Str("text") is { } text) SendFirst(text);
+                break;
+            case "sendNow":
+                if (msg.Str("id") is { Length: > 1 } nowId) chat.SendQueuedNow(nowId[1..]);
+                break;
+            case "cancelQueued":
+                if (msg.Str("id") is { Length: > 1 } cancelId) CancelQueued(cancelId[1..]);
                 break;
             case "stop":
                 chat.Interrupt();
@@ -293,6 +320,7 @@ public sealed class ChatView : Grid
         ["reauthWaiting"] = reauthWaiting && chat.AuthExpired,
         ["createdPR"] = chat.CreatedPR is { } url && AgentShip.Describe(url) is { Number.Length: > 0 } pr ? new JsonObject { ["url"] = url, ["number"] = pr.Number, ["repo"] = pr.Repo, ["mergeRequest"] = pr.MergeRequest } : null,
         ["todos"] = TodoProgress.Latest(chat.Items) is { Finished: false } todos ? todos.ToJson() : null,
+        ["queued"] = new JsonObject(chat.QueuedIds.Select(id => KeyValuePair.Create<string, JsonNode?>("u" + id, new JsonObject { ["now"] = chat.CanSendNow(id) }))),
         ["welcome"] = Welcome()
     };
 
@@ -366,6 +394,10 @@ public sealed class ChatView : Grid
             case nameof(ChatSession.DraftRequest):
                 ApplyDraft();
                 break;
+            case nameof(ChatSession.HasQueuedPrompts):
+                SendMeta();
+                RenderBottomBar();
+                break;
             case nameof(ChatSession.Models):
             case nameof(ChatSession.ModelValue):
             case nameof(ChatSession.Model):
@@ -374,7 +406,6 @@ public sealed class ChatView : Grid
             case nameof(ChatSession.ContextPercent):
             case nameof(ChatSession.Context):
             case nameof(ChatSession.TotalCost):
-            case nameof(ChatSession.HasQueuedPrompts):
                 RenderBottomBar();
                 break;
         }
@@ -457,8 +488,9 @@ public sealed class ChatView : Grid
         input.DragOver += (_, e) => e.AcceptedOperation = DataPackageOperation.Copy;
         input.Drop += async (_, e) => await DropItems(e.DataView);
 
-        var panel = Ui.V(6, completionHost, images, input, bottomBar);
+        var panel = Ui.V(6, completionHost, images, input, worktree.Status, bottomBar);
         var card = new Border { Child = panel, Background = Palette.Brush("raised"), BorderBrush = Palette.Brush("cardLine"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(10), Margin = new Thickness(12) };
+        composerCard = card;
         card.AllowDrop = true;
         card.DragOver += (_, e) => e.AcceptedOperation = DataPackageOperation.Copy;
         card.Drop += async (_, e) => await DropItems(e.DataView);
@@ -493,7 +525,7 @@ public sealed class ChatView : Grid
         bottomBar.ColumnDefinitions.Clear();
         bottomBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bottomBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = Ui.H(4);
+        var left = new WrapPanel(4);
         var defaults = AppViewModel.Shared.Claude;
         var mode = ClaudeEnums.ParseMode(chat.PermissionMode);
         var modeGlyph = chat.PermissionMode switch
@@ -556,12 +588,23 @@ public sealed class ChatView : Grid
         }));
         if (removeMenu.Items.Count > 0) promptMenu.Items.Add(removeMenu);
         left.Children.Add(Small("\uE734", L.T("Chat_Prompts", "Prompts"), promptMenu, L.T("Chat_PromptsHelp", "Saved prompts")));
+        if (worktree.Visible) left.Children.Add(worktree.Toggle());
+        worktree.Update();
+        if (chat.HasUserMessages)
+            left.Children.Add(ComposerWorktree.Switch("\uE724", L.T("Composer_AutoSendNow", "Auto send now"),
+                L.T("Composer_AutoSendNowHelp", "Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end"),
+                Settings.Shared.GetBool(Keys.AgentsAutoSendNow, false), true, on =>
+                {
+                    Settings.Shared.Set(Keys.AgentsAutoSendNow, on);
+                    RenderBottomBar();
+                }));
         var right = Ui.H(6, UsageRing());
         if (chat.HasQueuedPrompts) right.Children.Add(Ui.Button(L.F("Chat_QueuedCount", "{0} queued", chat.QueuedIds.Count), CancelLastQueued, tooltip: L.T("Chat_CancelQueued", "Cancel the last queued message and put it back in the composer")));
         if (chat.Busy) right.Children.Add(Ui.IconButton("\uE71A", L.T("Chat_Stop", "Stop (Esc)"), chat.Interrupt, "red"));
         var send = new Button { Content = Ui.Glyph("\uE724", 13, "text"), Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 5, 10, 5) };
         Ui.Tip(send, L.T("Chat_Send", "Send (Enter)"));
         Ui.Named(send, L.T("Chat_SendName", "Send"), L.T("Chat_Send", "Send (Enter)"));
+        send.IsEnabled = !worktree.Creating;
         send.Click += (_, _) => Submit();
         right.Children.Add(send);
         bottomBar.Children.Add(left);
@@ -740,12 +783,30 @@ public sealed class ChatView : Grid
             return;
         }
         var message = input.Text;
-        if (message.Trim().Length == 0 && attached.Count == 0) return;
+        if (worktree.Creating || (message.Trim().Length == 0 && attached.Count == 0)) return;
+        if (worktree.On)
+        {
+            HideCompletion();
+            worktree.Start(message, attached.ToList()).Forget();
+            return;
+        }
         Send(message, attached.ToList());
         input.Text = "";
         attached.Clear();
         RenderImages();
         HideCompletion();
+    }
+
+    private void SendFirst(string text)
+    {
+        if (worktree.Creating) return;
+        if (!worktree.On)
+        {
+            Send(text, new List<ChatImage>());
+            return;
+        }
+        if (input.Text.Trim().Length == 0) input.Text = text;
+        worktree.Start(text, new List<ChatImage>()).Forget();
     }
 
     private void InsertText(string text)
@@ -757,8 +818,17 @@ public sealed class ChatView : Grid
 
     private void CancelLastQueued()
     {
-        if (chat.QueuedIds.LastOrDefault() is not { } id || chat.CancelQueued(id) is not { } text) return;
-        InsertText(text);
+        if (chat.QueuedIds.LastOrDefault() is { } id) CancelQueued(id);
+    }
+
+    private void CancelQueued(string id)
+    {
+        var pictures = chat.Items.OfType<UserItem>().FirstOrDefault(u => u.Id == "u" + id)?.Images;
+        if (chat.CancelQueued(id) is not { } text) return;
+        if (text.Length > 0) InsertText(text);
+        if (pictures is not { Count: > 0 }) return;
+        attached.AddRange(pictures);
+        RenderImages();
     }
 
     private void Send(string text, List<ChatImage> imgs)

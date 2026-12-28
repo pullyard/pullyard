@@ -64,12 +64,20 @@ public sealed class IssueDetailView : LiveDetail, IShortcutHost
     private HtmlView? html;
     private string lastHtml = "";
     private int lastToken;
+    private bool toTop;
     private readonly RefreshPill status;
     private readonly StackPanel header = Ui.V(8);
     private readonly StackPanel tools = Ui.H(2);
 
     public IssueDetailView(ItemRef r)
     {
+        Loaded += (_, _) =>
+        {
+            ConversationOrder.Changed -= OnOrder;
+            ConversationOrder.Changed += OnOrder;
+            OnOrder();
+        };
+        Unloaded += (_, _) => ConversationOrder.Changed -= OnOrder;
         itemRef = r;
         status = new RefreshPill(() => model?.Load() ?? Task.CompletedTask);
         Children.Add(host);
@@ -117,7 +125,7 @@ public sealed class IssueDetailView : LiveDetail, IShortcutHost
                 if (model.ScrollToBottomToken != lastToken)
                 {
                     lastToken = model.ScrollToBottomToken;
-                    html?.ScrollToBottom();
+                    html?.ScrollToLatest();
                 }
                 break;
             case nameof(IssueDetailViewModel.Loading):
@@ -147,15 +155,19 @@ public sealed class IssueDetailView : LiveDetail, IShortcutHost
         {
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var top = Ui.Columns((header, Ui.Star), (Ui.H(4, status, tools), Ui.Auto));
             top.Padding = new Thickness(16, 12, 12, 10);
             ((FrameworkElement)top.Children[1]).VerticalAlignment = VerticalAlignment.Top;
             grid.Children.Add(top);
+            var order = ConversationOrder.Switch();
+            SetRow(order, 1);
+            grid.Children.Add(order);
             html = new HtmlView();
             html.LinkClicked += url => HtmlView.OpenLink(url);
-            SetRow(html, 1);
+            SetRow(html, 2);
             grid.Children.Add(html);
             IssueDetailViewModel issueModel = model;
             var draftKey = DraftStore.Key(App.Account, issueModel.Api.Host, itemRef.Repo.Full, itemRef.Number, "issue");
@@ -165,7 +177,7 @@ public sealed class IssueDetailView : LiveDetail, IShortcutHost
                 if (sent) DraftStore.Shared.SetText("", draftKey);
                 return sent;
             }, DraftStore.Shared.Text(draftKey), draft => DraftStore.Shared.SetText(draft, draftKey));
-            SetRow(composer, 2);
+            SetRow(composer, 3);
             grid.Children.Add(composer);
             host.Content = grid;
         }
@@ -232,7 +244,15 @@ public sealed class IssueDetailView : LiveDetail, IShortcutHost
         if (html is null || model is null || model.Html == lastHtml) return;
         var first = lastHtml.Length == 0;
         lastHtml = model.Html;
-        html.Render(model.Html, "conversation", first ? "top" : null);
+        html.RenderConversation(model.Html, first || toTop);
+        toTop = false;
+    }
+
+    private void OnOrder()
+    {
+        toTop = true;
+        model?.Reorder();
+        toTop = false;
     }
 }
 

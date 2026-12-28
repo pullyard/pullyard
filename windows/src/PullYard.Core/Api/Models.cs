@@ -34,6 +34,8 @@ public sealed class UserLogin
 
 public sealed class Actor
 {
+    [JsonPropertyName("__typename")]
+    public string? Typename { get; set; }
     public string Login { get; set; } = "";
     public string? AvatarUrl { get; set; }
 }
@@ -109,6 +111,9 @@ public sealed class SearchItem
     public Count Comments { get; set; } = new();
     public Nodes<LabelInfo>? Labels { get; set; }
     public Nodes<RollupCommitNode>? Commits { get; set; }
+    public string? NodeId { get; set; }
+    public string? Mergeable { get; set; }
+    public Nodes<ApprovalNode>? LastApproval { get; set; }
 
     public string Id => Url;
     public bool IsPR => Typename == "PullRequest";
@@ -127,6 +132,11 @@ public sealed class SearchItem
     }
 
     public VisualState VisualState => IsPR ? VisualStates.Pr(PrState ?? "OPEN", IsDraft ?? false) : VisualStates.Issue(IssueState ?? "OPEN", StateReason);
+}
+
+public sealed class ApprovalNode
+{
+    public Actor? Author { get; set; }
 }
 
 public sealed class SearchConnection

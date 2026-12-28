@@ -53,6 +53,12 @@ public sealed partial class ChatSession : ObservableObject
     private bool intentionalStop;
     private readonly SessionCostTracker cost = new();
     private readonly List<(string Id, string Text, IReadOnlyList<ChatImage> Images)> heldPrompts = new();
+    private int injected;
+    private int settleTurn;
+    private bool settling;
+    private IDisposable? settleTimer;
+    internal Func<bool> AutoSendNow { get; set; } = () => Settings.Shared.GetBool(Keys.AgentsAutoSendNow, false);
+    internal Func<TimeSpan, Action, IDisposable> Schedule { get; set; } = (delay, fire) => new Timer(_ => fire(), null, delay, Timeout.InfiniteTimeSpan);
     internal Func<double> BudgetSource { get; set; } = () => SessionCost.Budget;
 
     public event Action<string>? OnSessionId;
@@ -273,7 +279,16 @@ public sealed partial class ChatSession : ObservableObject
         var next = queuedPrompts[0];
         queuedPrompts.RemoveAt(0);
         OnPropertyChanged(nameof(HasQueuedPrompts));
-        var index = Items.FindIndex(i => i.Id == "u" + next.Id);
+        MoveToEnd(next.Id);
+        if (Deliver(next.Text, next.Images)) return true;
+        queuedPrompts.Insert(0, next);
+        OnPropertyChanged(nameof(HasQueuedPrompts));
+        return false;
+    }
+
+    private void MoveToEnd(string id)
+    {
+        var index = Items.FindIndex(i => i.Id == "u" + id);
         if (index >= 0 && index != Items.Count - 1)
         {
             var item = Items[index];
@@ -285,8 +300,83 @@ public sealed partial class ChatSession : ObservableObject
         {
             Touch(Items[index]);
         }
-        Deliver(next.Text, next.Images);
-        return true;
+    }
+
+    public bool CanSendNow(string id) => queuedPrompts.Any(q => q.Id == id && !SendNow.IsCommand(q.Text));
+
+    public void SendQueuedNow(string id)
+    {
+        var index = queuedPrompts.FindIndex(q => q.Id == id);
+        if (index < 0) return;
+        var prompt = queuedPrompts[index];
+        if (Running && Busy && !settling)
+        {
+            if (!SendNow.IsCommand(prompt.Text)) Inject(index);
+            return;
+        }
+        queuedPrompts.RemoveAt(index);
+        queuedPrompts.Insert(0, prompt);
+        OnPropertyChanged(nameof(HasQueuedPrompts));
+        if (!Running) return;
+        if (settling)
+        {
+            StopSettling();
+            Busy = false;
+        }
+        if (BudgetPaused) ContinuePastBudget();
+        else FlushQueue();
+    }
+
+    private void Inject(int index)
+    {
+        var prompt = queuedPrompts[index];
+        queuedPrompts.RemoveAt(index);
+        if (Write(UserMessage(SendNow.Wrap(prompt.Text), prompt.Images)))
+        {
+            injected++;
+            LastActivity = DateTimeOffset.Now;
+            MoveToEnd(prompt.Id);
+        }
+        else
+        {
+            queuedPrompts.Insert(index, prompt);
+            Notice("Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.", true);
+        }
+        OnPropertyChanged(nameof(HasQueuedPrompts));
+    }
+
+    private void StopSettling()
+    {
+        injected = 0;
+        settling = false;
+        settleTurn++;
+        settleTimer?.Dispose();
+        settleTimer = null;
+    }
+
+    private void Settle()
+    {
+        StopSettling();
+        settling = true;
+        var turn = settleTurn;
+        settleTimer = Schedule(SendNow.SettleDelay, () => Ui(() =>
+        {
+            if (settling && turn == settleTurn) FinishTurn();
+        }));
+    }
+
+    private void TurnContinues(JsonObject o)
+    {
+        if (!settling || o.Str("parent_tool_use_id") is not null) return;
+        StopSettling();
+        TurnStartedAt = DateTimeOffset.Now;
+    }
+
+    private void FinishTurn()
+    {
+        StopSettling();
+        Busy = false;
+        if (!FlushQueue()) OnTurnFinished?.Invoke();
     }
 
     private static readonly string[] AuthMarkers = { "/login", "not logged in", "please log in", "invalid api key", "authentication_error", "oauth token", "token has expired", "token expired", "invalid x-api-key" };
@@ -310,6 +400,7 @@ public sealed partial class ChatSession : ObservableObject
 
     private void Kill()
     {
+        StopSettling();
         try
         {
             process?.Kill(true);
@@ -324,6 +415,7 @@ public sealed partial class ChatSession : ObservableObject
         if (!ReferenceEquals(p, process)) return;
         var wasIntentional = intentionalStop;
         intentionalStop = false;
+        StopSettling();
         Running = false;
         Busy = false;
         process = null;
@@ -400,10 +492,15 @@ public sealed partial class ChatSession : ObservableObject
         {
             queuedPrompts.Add((id, trimmed, images));
             OnPropertyChanged(nameof(HasQueuedPrompts));
+            if (Running && AutoSendNow() && !SendNow.IsCommand(trimmed)) SendQueuedNow(id);
             return;
         }
         Deliver(trimmed, images);
     }
+
+    public void Notice(string text, bool error) => Append(new NoticeItem(Guid.NewGuid().ToString(), text, error));
+
+    public bool HasUserMessages => Items.Any(i => i is UserItem);
 
     public void ContinuePastBudget()
     {
@@ -416,7 +513,7 @@ public sealed partial class ChatSession : ObservableObject
         FlushQueue();
     }
 
-    private void Deliver(string trimmed, IReadOnlyList<ChatImage> images)
+    private static JsonObject UserMessage(string trimmed, IReadOnlyList<ChatImage> images)
     {
         var content = new JsonArray();
         foreach (var img in images)
@@ -426,18 +523,30 @@ public sealed partial class ChatSession : ObservableObject
                 ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = img.MediaType, ["data"] = Convert.ToBase64String(img.Data) }
             });
         if (trimmed.Length > 0) content.Add(new JsonObject { ["type"] = "text", ["text"] = trimmed });
-        if (!Write(new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = content } }))
+        return new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = content } };
+    }
+
+    private bool Deliver(string trimmed, IReadOnlyList<ChatImage> images)
+    {
+        StopSettling();
+        if (!Write(UserMessage(trimmed, images)))
         {
             Append(new NoticeItem(Guid.NewGuid().ToString(), "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.", true));
             Busy = false;
-            return;
+            return false;
         }
         Busy = true;
         Status = null;
         TurnStartedAt = DateTimeOffset.Now;
+        return true;
     }
 
-    public void Interrupt() => Control("interrupt", new JsonObject());
+    public void Interrupt()
+    {
+        Control("interrupt", new JsonObject());
+        if (settling) FinishTurn();
+        else injected = 0;
+    }
 
     public void StopTask(ToolItem tool)
     {
@@ -546,8 +655,14 @@ public sealed partial class ChatSession : ObservableObject
         switch (o.Str("type"))
         {
             case "system": HandleSystem(o); break;
-            case "stream_event": HandleStream(o); break;
-            case "assistant": HandleAssistant(o); break;
+            case "stream_event":
+                TurnContinues(o);
+                HandleStream(o);
+                break;
+            case "assistant":
+                TurnContinues(o);
+                HandleAssistant(o);
+                break;
             case "user": HandleUser(o); break;
             case "result": HandleResult(o); break;
             case "control_request": HandleControlRequest(o); break;
@@ -790,7 +905,8 @@ public sealed partial class ChatSession : ObservableObject
 
     private void HandleResult(JsonObject o)
     {
-        Busy = false;
+        var waits = injected > 0;
+        if (!waits) Busy = false;
         Status = null;
         var before = TotalCost;
         if (o.Dbl("total_cost_usd") is { } c)
@@ -809,12 +925,17 @@ public sealed partial class ChatSession : ObservableObject
         {
             var sub = o.Str("subtype") ?? "";
             var text = sub == "error_during_execution" ? "Stopped" : o.Str("result") ?? sub;
-            if (sub != "error_during_execution" && IsAuthError(text)) LastError = text;
+            if (sub != "error_during_execution" && IsAuthError(text))
+            {
+                LastError = text;
+                waits = false;
+            }
             else Append(new NoticeItem(Guid.NewGuid().ToString(), text, sub != "error_during_execution"));
         }
         Control("get_context_usage", new JsonObject());
         TrimItems();
-        if (!FlushQueue()) OnTurnFinished?.Invoke();
+        if (waits && !BudgetPaused) Settle();
+        else FinishTurn();
     }
 
     public void TrimItems(int limit = 2000)
@@ -1043,6 +1164,7 @@ public sealed partial class ChatSession : ObservableObject
                 continue;
             }
             if (o is null || o.Bool("isSidechain") == true || o.Bool("isMeta") == true) continue;
+            if (SendNow.Attached(o) is { } sentNow) o = sentNow;
             var type = o.Str("type");
             if (o.Obj("message") is not { } msg) continue;
             if (type == "user")

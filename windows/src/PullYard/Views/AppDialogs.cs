@@ -268,7 +268,8 @@ public static class SettingsDialog
         };
         panel.Children.Add(Group(L.T("Settings_Refresh", "Refresh"), "", "green", Row(L.T("Settings_AutoRefreshLists", "Auto-refresh lists"), poll), Row(L.F("Settings_TrayShow", "Show {0} in the notification area", AppInfo.DisplayName), showTray), Row(L.T("Settings_CloseToTray", "Keep running in the notification area when the window is closed"), tray)));
 
-        panel.Children.Add(Group(L.T("Settings_Notifications", "Notifications"), "\uEA8F", "amber", NotificationSettings()));
+        notificationGroup = Group(L.T("Settings_Notifications", "Notifications"), "\uEA8F", "amber", NotificationSettings());
+        panel.Children.Add(notificationGroup);
 
         if (app.Phase == Phase.LoggedIn) panel.Children.Add(Group(L.T("Section_Claude", "Agents"), "", "coral", ClaudeSettings(app)));
 
@@ -281,9 +282,15 @@ public static class SettingsDialog
             CloseOpenDialog();
             app.Updater.Check(true).Forget();
         });
+        var whatsNew = Ui.Button(WhatsNewDialog.Command, () =>
+        {
+            var root = App.MainWindow?.Content?.XamlRoot;
+            CloseOpenDialog();
+            App.MainWindow?.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => WhatsNewDialog.Show(root).Forget());
+        });
         panel.Children.Add(Group(L.T("Settings_Updates", "Updates"), "", "green",
             Row(L.T("Settings_AutoUpdates", "Check for updates automatically"), auto),
-            Ui.Columns((Ui.Text(L.F("Settings_CurrentVersion", "Current version {0}", AppInfo.Version), 13, "muted"), Ui.Star), (check, Ui.Auto))));
+            Ui.Columns((Ui.Text(L.F("Settings_CurrentVersion", "Current version {0}", AppInfo.Version), 13, "muted"), Ui.Star), (whatsNew, Ui.Auto), (check, Ui.Auto))));
 
         var diagnostics = new ToggleSwitch { IsOn = DiagnosticsService.Enabled, OnContent = "", OffContent = "" };
         diagnostics.Toggled += (_, _) => DiagnosticsService.Enabled = diagnostics.IsOn;
@@ -358,6 +365,9 @@ public static class SettingsDialog
 
     private static ContentDialog? openDialog;
     private static ScrollViewer? openScroll;
+    private static FrameworkElement? notificationGroup;
+
+    public static void ScrollToNotifications() => notificationGroup?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
 
     public static void ScrollToEnd() => openScroll?.ChangeView(null, openScroll.ScrollableHeight, null);
 
@@ -539,7 +549,9 @@ public static class SettingsDialog
     private static string NotifyTitle(NotifyKind kind) => kind switch
     {
         NotifyKind.ReviewRequest => L.T("Notify_ReviewRequest", "New review requests"),
-        NotifyKind.CiFailed => L.T("Notify_CiFailed", "Checks failed on my pull requests"),
+        NotifyKind.CiFailed => L.T("Notify_CiFailed", "Checks on my pull requests failed, and green again"),
+        NotifyKind.ReadyToMerge => L.T("Notify_ReadyToMerge", "My pull requests ready to merge"),
+        NotifyKind.Merged => L.T("Notify_Merged", "My pull requests merged"),
         NotifyKind.ReviewDecision => L.T("Notify_ReviewDecision", "My pull requests approved or changes requested"),
         NotifyKind.AgentInput => L.T("Notify_AgentInput", "Agent needs permission or an answer"),
         _ => L.T("Notify_AgentFinished", "Agent finished")

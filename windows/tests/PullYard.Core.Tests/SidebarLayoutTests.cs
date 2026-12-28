@@ -24,6 +24,20 @@ public sealed class SidebarLayoutTests : IDisposable
         Assert.Equal("prs/reviewRequested", SidebarIds.Pulls("ReviewRequested"));
         Assert.Equal("prs/mine", SidebarIds.Pulls("Mine"));
         Assert.Equal("issues/assigned", SidebarIds.Issues("Assigned"));
+        Assert.Equal("prs/all", SidebarIds.AllPulls);
+        Assert.Equal("jira", SidebarIds.Jira);
+    }
+
+    [Fact]
+    public void ANewRowJoinsASavedOrderWithoutLosingIt()
+    {
+        var layout = Open();
+        layout.DropRow("prs", GitHub, GitHub, "stacks", "prs/mine");
+        var known = GitHub.Take(6).Append(SidebarIds.AllPulls).Append("stacks").ToArray();
+        var rows = Open().Rows("prs", known);
+        Assert.Equal("stacks", rows[1]);
+        Assert.Equal(SidebarIds.AllPulls, rows[^1]);
+        Assert.Equal(known.Length, rows.Count);
     }
 
     [Fact]

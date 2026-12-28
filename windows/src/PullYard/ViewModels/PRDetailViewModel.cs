@@ -487,7 +487,7 @@ public sealed partial class PRDetailViewModel : ObservableObject
                 return;
             }
             Repo = r.Repository;
-            var newHtml = ConversationHtml.Render(pr);
+            var newHtml = ConversationHtml.Render(pr, PullYard.Views.ConversationOrder.NewestFirst);
             ViewedPaths = pr.Files?.ViewedPaths ?? new();
             ChangedPaths = pr.Files?.Items.Select(f => f.Path).ToList() ?? new();
             LoadMoreViewed(pr.Files?.NextCursor);
@@ -877,6 +877,13 @@ public sealed partial class PRDetailViewModel : ObservableObject
 
     public int UnresolvedThreads => Pr?.ReviewThreads.Items.Count(t => !t.IsResolved) ?? 0;
 
+    public void Reorder()
+    {
+        if (Pr is not { } pr) return;
+        var ordered = ConversationHtml.Render(pr, PullYard.Views.ConversationOrder.NewestFirst);
+        if (ordered != Html) Html = ordered;
+    }
+
     public void NextUnresolvedThread()
     {
         Tab = PRTab.Conversation;
@@ -1052,7 +1059,11 @@ public sealed partial class PRDetailViewModel : ObservableObject
         if (Pr is not { } pr) return false;
         DeletedBranch = null;
         string? branchError = null;
-        var ok = await Run(stack: true, op: async () => branchError = await Backend.Merge(Ref, pr, method, title, body, deleteBranch));
+        var ok = await Run(stack: true, op: async () => 
+        {
+            branchError = await Backend.Merge(Ref, pr, method, title, body, deleteBranch);
+            ActivityNotifier.MergedHere(pr.Url);
+        });
         if (ok && branchError is not null) ActionError = L.F("Merge_BranchNotDeleted", "Merged, but the branch {0} couldn’t be deleted: {1}", pr.HeadRefName, branchError);
         else if (ok && deleteBranch && Api is not null && pr.HeadRepository?.NameWithOwner is { } head && pr.HeadRefOid.Length > 0) DeletedBranch = (head, pr.HeadRefName, pr.HeadRefOid);
         return ok;

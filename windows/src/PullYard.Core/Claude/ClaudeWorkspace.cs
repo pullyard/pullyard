@@ -457,6 +457,18 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         return g;
     }
 
+    public bool WorksIn(string worktree) =>
+        Tabs.Any(t => WorktreePaths.Inside(worktree, t.Folder) || (t.Chat is { } chat && AgentActivity.WorksIn(chat.Items, t.Folder, worktree)));
+
+    public void ReleaseGit(string folder)
+    {
+        foreach (var (key, git) in gits.Where(g => WorktreePaths.Inside(folder, g.Key)).ToList())
+        {
+            git.Dispose();
+            gits.Remove(key);
+        }
+    }
+
     public async Task ReloadProjects(bool force = true)
     {
         if (!force && (LoadingProjects || DateTimeOffset.Now - lastReload < TimeSpan.FromSeconds(10))) return;
@@ -528,6 +540,21 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         var t = MakeTab(folder, ClaudeTabKind.Terminal, title, sessionId, configDir);
         LaunchTerminal(t, args, mode);
         return t;
+    }
+
+    public ClaudeTab MoveToFolder(ClaudeTab from, string folder, string title, string text, IReadOnlyList<ChatImage> images)
+    {
+        var selected = SelectedTab == from;
+        var index = Tabs.IndexOf(from);
+        var tab = MakeTab(folder, ClaudeTabKind.Chat, title, "", from.ConfigDir, select: false);
+        if (index >= 0) Tabs.Move(Tabs.IndexOf(tab), index + 1);
+        var old = from.Chat;
+        StartChat(tab, null, false, null, null, old);
+        if (selected) SelectedTab = tab;
+        if (old?.HasUserMessages != true) Close(from);
+        tab.Chat?.Send(text, images);
+        ReloadProjects().Forget();
+        return tab;
     }
 
     public ClaudeTab Resume(ClaudeSessionInfo s, bool fork = false, ClaudeTabKind? kind = null)
@@ -741,11 +768,17 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         return tab;
     }
 
-    private void StartChat(ClaudeTab tab, string? resume, bool fork, string? prompt, ClaudeMode? modeOverride)
+    private void StartChat(ClaudeTab tab, string? resume, bool fork, string? prompt, ClaudeMode? modeOverride, ChatSession? like = null)
     {
         if (tab.Chat is not { } chat) return;
         chat.OnSessionId += sid => tab.SessionId = sid;
         chat.OnTurnFinished += () => tab.Git.Refresh().Forget();
+        if (like is not null)
+        {
+            chat.Start(resume, fork, like.ModelValue is "default" or "" ? null : like.ModelValue, like.Effort.Length == 0 ? null : like.Effort, like.PermissionMode, prompt);
+            tab.UpdateState();
+            return;
+        }
         var m = modeOverride ?? Mode;
         chat.Start(resume, fork,
             ModelValue.Length == 0 ? null : ModelValue,

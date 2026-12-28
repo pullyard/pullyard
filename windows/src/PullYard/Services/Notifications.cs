@@ -28,16 +28,19 @@ public static class Notifications
         }
     }
 
-    public static void Show(string title, string body, string action, string? tag = null, string? group = null)
+    public static void Show(string title, string body, string action, string? tag = null, string? group = null, bool quiet = false, params (string Title, string Action)[] buttons)
     {
         if (!registered) return;
         try
         {
-            var n = new AppNotificationBuilder()
+            var builder = new AppNotificationBuilder()
                 .AddArgument("action", action)
                 .AddText(title)
-                .AddText(body)
-                .BuildNotification();
+                .AddText(body);
+            foreach (var (label, target) in buttons) builder.AddButton(new AppNotificationButton(label).AddArgument("action", target));
+            if (quiet) builder.MuteAudio();
+            var n = builder.BuildNotification();
+            n.SuppressDisplay = quiet;
             if (tag is not null) n.Tag = tag.Length > 64 ? tag[..64] : tag;
             if (group is not null) n.Group = group;
             AppNotificationManager.Default.Show(n);

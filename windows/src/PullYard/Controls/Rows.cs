@@ -502,7 +502,7 @@ public sealed class SessionRow : CodeRow
     {
         var parts = new List<string> { s.Title, L.F("Agents_Updated", "Updated {0}", Fmt.Rel(s.Modified)) };
         if (s.Branch is { } b) parts.Add(L.F("Agents_BranchDetail", "Branch: {0}", b));
-        if (s.WorktreeName is { } w) parts.Add(L.F("Agents_WorktreeDetail", "Worktree: {0}", w));
+        if (s.WorktreeName is { } w) parts.Add(L.F("Agents_WorktreeDetail", "Works in the worktree {0}", w));
         if (s.PrNumber is { } n) parts.Add($"PR #{n}");
         if (s.HasDiff) parts.Add($"+{s.LinesAdded ?? 0} −{s.LinesRemoved ?? 0}");
         return string.Join("\n", parts);

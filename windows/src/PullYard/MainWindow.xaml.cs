@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
         model.OpenLinkRequested += () => OpenLinkDialog.Show(RootGrid.XamlRoot).Forget();
         Host.Content = new SplashView();
         HoldSplash().Forget();
+        WhatsNewDialog.CheckOnLaunch().Forget();
     }
 
     private void PlaceInitial(double scale)
