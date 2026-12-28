@@ -4,7 +4,8 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::glib;
 
-use super::{copy_button, description_view, error_line, family_section, flow, focus_name, focus_named, issue_head, issue_rows, links_section, meta, named_focus, open_in_jira_button, parent_button, section_title, skip_cell_focus, status_menu};
+use super::{copy_button, description_view, error_line, family_section, flow, focus_name, focus_named, issue_head, issue_rows, links_section, meta, named_focus, open_in_jira_button, parent_button, section_title, status_menu};
+use super::layout::PreferredWidth;
 use crate::jira::{self, Detail, JiraIssue, Phase, StatusChange, Trail, TrailItem};
 use crate::ui::widgets::*;
 use crate::{app, rt, util};
@@ -45,7 +46,6 @@ impl Slot {
 struct Page {
     step: u64,
     page: adw::NavigationPage,
-    toolbar: adw::ToolbarView,
     header: adw::HeaderBar,
     scroll: gtk::ScrolledWindow,
     parent: Slot,
@@ -85,7 +85,7 @@ pub(super) fn open(issue: JiraIssue, preferred: Option<String>, complete: bool, 
     }
     let dialog = adw::Dialog::new();
     dialog.set_title(&issue.key);
-    dialog.set_content_width(WIDTH);
+    dialog.set_follows_content_size(true);
     let nav = adw::NavigationView::new();
     dialog.set_child(Some(&nav));
     let me = Rc::new(Window { dialog: dialog.clone(), nav, trail: RefCell::new(Trail::default()), pages: RefCell::new(vec![]), on_change });
@@ -134,6 +134,13 @@ impl Page {
     fn focus_header(&self) {
         let header = self.header.upcast_ref::<gtk::Widget>();
         if let Some(b) = header_button(header, true).or_else(|| header_button(header, false)) {
+            let mut blocked = b.parent();
+            while let Some(w) = blocked.filter(|w| w != header) {
+                w.set_can_focus(true);
+                blocked = w.parent();
+            }
+            b.set_can_focus(true);
+            b.set_focusable(true);
             b.grab_focus();
         }
     }
@@ -281,14 +288,17 @@ impl Window {
         let toolbar = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&scroll));
-        margins(&footer.widget, 6, 18, 14, 18);
-        toolbar.add_bottom_bar(&footer.widget);
+        let column = vbox(0);
+        column.append(&scroll);
+        column.append(&footer.widget);
+        toolbar.set_content(Some(&column));
+        let sized = hbox(0);
+        sized.set_layout_manager(Some(PreferredWidth::new(WIDTH)));
+        sized.append(&toolbar);
         let key = self.trail.borrow().item(step).map(|i| i.issue.key.clone()).unwrap_or_default();
         let page = Rc::new(Page {
             step,
-            page: adw::NavigationPage::new(&toolbar, &key),
-            toolbar,
+            page: adw::NavigationPage::new(&sized, &key),
             header,
             scroll,
             parent,
@@ -302,6 +312,12 @@ impl Window {
         });
         let weak = Rc::downgrade(&page);
         page.page.connect_shown(move |_| {
+            if let Some(page) = weak.upgrade().filter(|p| !p.has_focus()) {
+                page.focus_header();
+            }
+        });
+        let weak = Rc::downgrade(&page);
+        page.header.connect_map(move |_| {
             if let Some(page) = weak.upgrade().filter(|p| !p.has_focus()) {
                 page.focus_header();
             }
@@ -338,7 +354,6 @@ impl Window {
     }
 
     fn render_no_access(self: &Rc<Self>, page: &Page, issue: &JiraIssue, site_connected: bool) {
-        page.toolbar.set_reveal_bottom_bars(false);
         for slot in [&page.parent, &page.head, &page.children, &page.links, &page.footer] {
             slot.empty();
         }
@@ -356,7 +371,6 @@ impl Window {
     fn render_issue(self: &Rc<Self>, page: &Page, item: &TrailItem) {
         let issue = &item.issue;
         let open = self.opener();
-        page.toolbar.set_reveal_bottom_bars(true);
         let parent = jira::parent_of(issue);
         page.parent.show(parent.map(|p| format!("{}|{}|{:?}|{}", p.url, p.summary, p.kind, p.is_subtask)).unwrap_or_default(), |b| {
             if let Some(parent) = parent_button(issue, &open) {
@@ -395,7 +409,8 @@ impl Window {
             buttons.append(&open_in_jira_button(&issue.url));
             buttons.append(&copy_button("Copy link", &issue.url));
             buttons.append(&tooltip(copy_button(&format!("Copy {}", issue.key), &issue.key), "Copy the work item key"));
-            skip_cell_focus(&buttons);
+            margins(&buttons, 0, 18, 14, 18);
+            b.append(&line());
             b.append(&buttons);
         });
     }

@@ -469,7 +469,6 @@ listview.stack-list > row { padding: 0; margin: 1px 0; background: none; }
 .jira-chip { background-color: alpha(@sy_text, 0.05); border-radius: 999px; padding: 4px 8px; }
 .jira-status { padding: 4px 10px; border-radius: 999px; font-size: 0.82em; font-weight: 700; }
 .jira-dot { border-radius: 999px; min-width: 6px; min-height: 6px; }
-flowbox.jira-meta > flowboxchild { padding: 0; }
 button.jira-row { padding: 11px 14px; border-radius: 10px; background-color: alpha(@sy_text, 0.03); border: 1px solid @sy_line; box-shadow: none; }
 button.jira-row:hover { background-color: alpha(@sy_text, 0.06); }
 button.jira-parent { padding: 0 2px; min-height: 0; }

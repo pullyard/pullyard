@@ -14,6 +14,7 @@ use crate::jira::{self, Changes, JiraIssue, JiraIssueLink, JiraTransition, Statu
 use crate::{rt, util};
 
 mod detail;
+mod layout;
 
 pub use detail::{close_open, is_open};
 
@@ -22,6 +23,7 @@ const FOCUS_PREFIX: &str = "jira:";
 
 thread_local! {
     static LAST: RefCell<std::rc::Weak<JiraTab>> = const { RefCell::new(std::rc::Weak::new()) };
+    static FOLLOW_UPS: RefCell<Vec<std::rc::Weak<MergeFollowUp>>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn last() -> Option<Rc<JiraTab>> {
@@ -1151,6 +1153,8 @@ pub struct MergeFollowUp {
     pub widget: gtk::Box,
     signature: RefCell<String>,
     pr_url: RefCell<String>,
+    asked: RefCell<Option<(Vec<String>, crate::api::models::RepoRef)>>,
+    stale: Cell<bool>,
     issues: RefCell<Vec<JiraIssue>>,
     moves: RefCell<HashMap<String, JiraTransition>>,
     working: RefCell<Option<String>>,
@@ -1165,16 +1169,46 @@ impl MergeFollowUp {
         widget.add_css_class("sky");
         widget.set_visible(false);
         widget.update_property(&[gtk::accessible::Property::Label("Jira follow-up")]);
-        Rc::new(MergeFollowUp {
+        let me = Rc::new(MergeFollowUp {
             widget,
             signature: RefCell::new(String::new()),
             pr_url: RefCell::new(String::new()),
+            asked: RefCell::new(None),
+            stale: Cell::new(false),
             issues: RefCell::new(vec![]),
             moves: RefCell::new(HashMap::new()),
             working: RefCell::new(None),
             error: RefCell::new(None),
             generation: Cell::new(0),
-        })
+        });
+        FOLLOW_UPS.with(|f| {
+            let mut all = f.borrow_mut();
+            all.retain(|w| w.strong_count() > 0);
+            all.push(Rc::downgrade(&me));
+        });
+        me
+    }
+
+    fn follow(change: &StatusChange) {
+        let all: Vec<Rc<Self>> = FOLLOW_UPS.with(|f| f.borrow().iter().filter_map(std::rc::Weak::upgrade).collect());
+        for me in all {
+            me.status_changed(change);
+        }
+    }
+
+    fn status_changed(self: &Rc<Self>, change: &StatusChange) {
+        let key = &change.issue.key;
+        if !self.asked.borrow().as_ref().is_some_and(|(keys, _)| keys.contains(key)) {
+            return;
+        }
+        if self.working.borrow().is_some() {
+            self.stale.set(true);
+            return;
+        }
+        self.issues.borrow_mut().iter_mut().for_each(|i| change.mark(i));
+        self.moves.borrow_mut().remove(key);
+        self.render();
+        self.load();
     }
 
     pub fn reset(&self) {
@@ -1189,18 +1223,24 @@ impl MergeFollowUp {
         }
         *self.signature.borrow_mut() = signature;
         *self.pr_url.borrow_mut() = url.to_string();
-        self.generation.set(self.generation.get() + 1);
         self.issues.borrow_mut().clear();
         self.moves.borrow_mut().clear();
         *self.working.borrow_mut() = None;
         *self.error.borrow_mut() = None;
+        self.stale.set(false);
+        *self.asked.borrow_mut() = (merged && !keys.is_empty()).then(|| (keys, repo.clone()));
         self.render();
-        if !merged || keys.is_empty() || jira::is_follow_up_dismissed(url) || !jira::is_configured() {
+        self.load();
+    }
+
+    fn load(self: &Rc<Self>) {
+        self.generation.set(self.generation.get() + 1);
+        let Some((keys, repo)) = self.asked.borrow().clone() else { return };
+        if jira::is_follow_up_dismissed(&self.pr_url.borrow()) || !jira::is_configured() {
             return;
         }
         let generation = self.generation.get();
-        let known: Vec<(String, Option<JiraIssue>)> = keys.into_iter().map(|k| (k.clone(), jira::cached(&k, Some(repo)))).collect();
-        let repo = repo.clone();
+        let known: Vec<(String, Option<JiraIssue>)> = keys.into_iter().map(|k| (k.clone(), jira::cached(&k, Some(&repo)))).collect();
         let weak = Rc::downgrade(self);
         rt::spawn_local(async move {
             let mut found = vec![];
@@ -1241,6 +1281,18 @@ impl MergeFollowUp {
             return;
         }
         let working = self.working.borrow().clone();
+        let later = link_button("Not now");
+        later.add_css_class("sy-small");
+        later.set_valign(gtk::Align::Center);
+        let weak = Rc::downgrade(self);
+        later.connect_clicked(move |_| {
+            let Some(me) = weak.upgrade() else { return };
+            jira::dismiss_follow_up(&me.pr_url.borrow());
+            me.generation.set(me.generation.get() + 1);
+            me.issues.borrow_mut().clear();
+            me.render();
+        });
+        let single = pending.len() == 1;
         for issue in pending {
             let row = hbox(8);
             row.append(&colored_icon("sy-tag-symbolic", 14, "sky"));
@@ -1268,23 +1320,23 @@ impl MergeFollowUp {
             let url = issue.url.clone();
             open.connect_clicked(move |_| util::open_url(&url));
             row.append(&open);
+            if single {
+                row.append(&later);
+            }
             self.widget.append(&row);
         }
+        let error = self.error.borrow().as_ref().map(|e| wrap_label(e, &["fg-red", "sy-small"]));
+        if single {
+            if let Some(error) = error {
+                self.widget.append(&error);
+            }
+            return;
+        }
         let footer = hbox(8);
-        if let Some(e) = self.error.borrow().as_ref() {
-            footer.append(&wrap_label(e, &["fg-red", "sy-small"]));
+        if let Some(error) = error {
+            footer.append(&error);
         }
         footer.append(&spacer());
-        let later = link_button("Not now");
-        later.add_css_class("sy-small");
-        let weak = Rc::downgrade(self);
-        later.connect_clicked(move |_| {
-            let Some(me) = weak.upgrade() else { return };
-            jira::dismiss_follow_up(&me.pr_url.borrow());
-            me.generation.set(me.generation.get() + 1);
-            me.issues.borrow_mut().clear();
-            me.render();
-        });
         footer.append(&later);
         self.widget.append(&footer);
     }
@@ -1332,31 +1384,20 @@ impl MergeFollowUp {
                 Err(e) => *me.error.borrow_mut() = Some(jira::failure_text(&e, &issue.host())),
             }
             me.render();
+            if me.stale.take() {
+                me.load();
+            }
         });
     }
 }
 
-fn flow() -> gtk::FlowBox {
-    let f = gtk::FlowBox::new();
-    f.add_css_class("jira-meta");
-    f.set_selection_mode(gtk::SelectionMode::None);
-    f.set_homogeneous(false);
-    f.set_column_spacing(8);
-    f.set_row_spacing(6);
-    f.set_max_children_per_line(12);
-    f.set_halign(gtk::Align::Start);
+fn flow() -> gtk::Box {
+    let f = hbox(0);
+    f.set_layout_manager(Some(layout::Wrap::new(8, 6)));
     f
 }
 
-fn skip_cell_focus(f: &gtk::FlowBox) {
-    let mut child = f.first_child();
-    while let Some(c) = child {
-        c.set_focusable(false);
-        child = c.next_sibling();
-    }
-}
-
-fn meta(issue: &JiraIssue) -> gtk::FlowBox {
+fn meta(issue: &JiraIssue) -> gtk::Box {
     let f = flow();
     match &issue.assignee {
         Some(a) => f.append(&meta_chip(&avatar(issue.assignee_avatar.as_deref(), 16, Some(a)), a, "Assignee")),
@@ -1371,7 +1412,6 @@ fn meta(issue: &JiraIssue) -> gtk::FlowBox {
     if issue.updated.is_some() {
         f.append(&meta_chip(&icon("sy-clock-symbolic", 12), &util::rel(issue.updated), "Updated"));
     }
-    skip_cell_focus(&f);
     f
 }
 
@@ -1425,6 +1465,7 @@ fn status_menu(issue: &JiraIssue, show_error: Rc<dyn Fn(Option<String>)>, moved:
                         let reread = reread.map(|fresh| fresh.with_connection(issue.connection_id.as_deref()));
                         let change = StatusChange::new(&issue, &to, reread);
                         jira::remember_status(&change);
+                        MergeFollowUp::follow(&change);
                         moved(change);
                     }
                     Err(e) => show_error(Some(jira::failure_text(&e, &issue.host()))),
