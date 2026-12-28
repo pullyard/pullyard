@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using PullYard.Core;
 using PullYard.Core.Api;
 using PullYard.Core.Claude;
+using PullYard.Core.Jira;
 using PullYard.Core.Stacks;
 using PullYard.Core.Util;
 using PullYard.Controls;
@@ -16,6 +17,11 @@ namespace PullYard.Services;
 
 public static class SmokeTour
 {
+    private const string JiraName = "Acme";
+    private const string JiraHost = "acme.atlassian.net";
+    private const string JiraEmail = "alex@example.com";
+    private const string JiraKey = "WEB-42";
+
     private static string LogPath => Path.Combine(AppInfo.DataDirectory, "tour.log");
 
     private static void Log(string text)
@@ -74,6 +80,7 @@ public static class SmokeTour
                 await Step("pr checks", 4000);
                 await Shot("06-pr-checks");
                 await StackScreens(model, item, root);
+                await JiraScreens(model, root);
                 model.Tab = PRTab.Conversation;
                 await Step("pr conversation again", 2000);
                 Dialogs.Review(root, model).Forget();
@@ -236,6 +243,111 @@ public static class SmokeTour
         model.Tab = PRTab.Conversation;
         TextZoom.Reset();
         await Step("text zoom reset", 800);
+    }
+
+    private static async Task JiraScreens(PRDetailViewModel model, XamlRoot root)
+    {
+        var fixture = AppInfo.Env("TOUR_JIRA");
+        if (fixture.Length == 0)
+        {
+            Log("jira skipped");
+            return;
+        }
+        if (!File.Exists(fixture) || model.Pr is not { } pr)
+        {
+            Fail(File.Exists(fixture) ? "jira: no pull request" : $"jira: no fixture at {fixture}");
+            return;
+        }
+        var store = JiraService.Connections;
+        ForgetJira(store, pr.Url);
+        try
+        {
+            await store.Add(JiraName, JiraHost, JiraEmail, "demo");
+            store.Link(pr.Url, JiraKey);
+            model.Tab = PRTab.Jira;
+            await Appears("jira card", () => JiraTab.Last, "Is blocked by");
+            await Shot("06j-jira-card");
+            var item = await store.FetchIssue(JiraKey, model.Ref.Repo);
+            JiraTab.Last?.OpenItem(item);
+            await Appears("jira item", () => OpenDialog(root), "1 of 2 done");
+            await Shot("06k-jira-item");
+            if (item.Subtasks?.FirstOrDefault() is { } subtask) JiraTab.Last?.OpenItem(subtask);
+            await Appears("jira subtask", () => OpenDialog(root), $"Back to {JiraKey}", "Sam Lee");
+            await Shot("06l-jira-subtask");
+            await CloseJira();
+            JiraTab.Last?.OpenLink($"https://{JiraHost}/browse/WEB-50");
+            await Appears("jira empty", () => OpenDialog(root), "Release notes");
+            await Shot("06m-jira-empty");
+            await CloseJira();
+            JiraTab.Last?.OpenLink($"https://{JiraHost}/browse/WEB-60");
+            await Appears("jira failed", () => OpenDialog(root), "WEB-60", "Try again");
+            await Shot("06n-jira-failed");
+            await CloseJira();
+            JiraTab.Last?.OpenLink("https://other.atlassian.net/browse/X1-2");
+            await Appears("jira no access", () => OpenDialog(root), "access to X1-2");
+            await Shot("06o-jira-no-access");
+            await CloseJira();
+        }
+        catch (Exception e)
+        {
+            Fail("jira: " + e);
+        }
+        finally
+        {
+            JiraDetailDialog.CloseOpen();
+            ForgetJira(store, pr.Url);
+            model.Tab = PRTab.Conversation;
+        }
+        await Step("jira closed", 800);
+    }
+
+    private static void ForgetJira(JiraConnections store, string prUrl)
+    {
+        store.Unlink(prUrl, JiraKey);
+        foreach (var c in store.Connections.Where(x => x.Name == JiraName && x.Host == JiraHost && x.Email == JiraEmail)) store.Remove(c.Id);
+    }
+
+    private static async Task CloseJira()
+    {
+        JiraDetailDialog.CloseOpen();
+        if (!await Until(() => !JiraDetailDialog.IsOpen)) Fail("jira: the window did not close");
+        await Step("jira close", 500);
+    }
+
+    private static ContentDialog? OpenDialog(XamlRoot root) =>
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Select(p => p.Child).OfType<ContentDialog>().FirstOrDefault();
+
+    private static async Task Appears(string name, Func<DependencyObject?> find, params string[] texts)
+    {
+        Log("stage " + name);
+        if (!await Until(() => find() is { } view && texts.All(t => Shows(view, t)))) Fail($"{name}: did not show {string.Join(" and ", texts)}");
+        await Task.Delay(1000);
+    }
+
+    private static async Task<bool> Until(Func<bool> ready)
+    {
+        for (var i = 0; i < 80; i++)
+        {
+            if (ready()) return true;
+            await Task.Delay(100);
+        }
+        return ready();
+    }
+
+    private static bool Shows(DependencyObject node, string text)
+    {
+        if (node is UIElement { Visibility: Visibility.Collapsed }) return false;
+        if (node is TextBlock block && block.Text.Contains(text, StringComparison.Ordinal)) return true;
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+            if (Shows(VisualTreeHelper.GetChild(node, i), text)) return true;
+        return false;
+    }
+
+    private static void Fail(string reason)
+    {
+        Log("failed " + reason);
+        if (App.ExitCode == 0) App.ExitCode = 6;
     }
 
     private static string NoteKey(PRDetailViewModel model, int number) => StackNotes.Key(model.CacheAccount, (model.Api?.Host ?? ""), model.Ref.Repo, number);

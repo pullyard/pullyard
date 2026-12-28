@@ -657,19 +657,30 @@
   <data name="Jira_AllOfOwner" xml:space="preserve"><value>All of {0}</value></data>
   <data name="Jira_Assignee" xml:space="preserve"><value>Assignee</value></data>
   <data name="Jira_Automatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Jira_BackTip" xml:space="preserve"><value>Back to {0} (Esc)</value></data>
+  <data name="Jira_BackTo" xml:space="preserve"><value>Back to {0} {1}</value></data>
   <data name="Jira_ByKey" xml:space="preserve"><value>Jira: by key</value></data>
   <data name="Jira_ByProjectKey" xml:space="preserve"><value>By project key</value></data>
   <data name="Jira_Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Jira_ChangeStatus" xml:space="preserve"><value>Change status</value></data>
+  <data name="Jira_Children" xml:space="preserve"><value>Child work items</value></data>
+  <data name="Jira_ChildrenFailed" xml:space="preserve"><value>Couldn’t load all child work items.</value></data>
+  <data name="Jira_ChildrenLimit" xml:space="preserve"><value>Showing the first {0} child work items.</value></data>
+  <data name="Jira_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Jira_CloseTip" xml:space="preserve"><value>Close (Esc)</value></data>
   <data name="Jira_Collapse" xml:space="preserve"><value>Collapse</value></data>
   <data name="Jira_Connect" xml:space="preserve"><value>Connect</value></data>
   <data name="Jira_ConnectHint" xml:space="preserve"><value>Connect Jira to see the ticket for a pull request and move it between statuses. Your API token stays in Windows Credential Manager.</value></data>
   <data name="Jira_Connected" xml:space="preserve"><value>Connected</value></data>
   <data name="Jira_ConnectionMenu" xml:space="preserve"><value>{0} options</value></data>
   <data name="Jira_Copied" xml:space="preserve"><value>Copied</value></data>
+  <data name="Jira_CopyKey" xml:space="preserve"><value>Copy {0}</value></data>
+  <data name="Jira_CopyKeyMenu" xml:space="preserve"><value>Copy Key</value></data>
+  <data name="Jira_CopyKeyTip" xml:space="preserve"><value>Copy the work item key</value></data>
   <data name="Jira_CopyLink" xml:space="preserve"><value>Copy link</value></data>
   <data name="Jira_CreateToken" xml:space="preserve"><value>Create an API token at id.atlassian.com</value></data>
   <data name="Jira_Description" xml:space="preserve"><value>Description</value></data>
+  <data name="Jira_DoneOf" xml:space="preserve"><value>{0} of {1} done</value></data>
   <data name="Jira_Edit" xml:space="preserve"><value>Edit…</value></data>
   <data name="Jira_EmailPlaceholder" xml:space="preserve"><value>Atlassian account email (empty for a Data Center token)</value></data>
   <data name="Jira_FollowUpMove" xml:space="preserve"><value>Move to {0}</value></data>
@@ -680,23 +691,32 @@
   <data name="Jira_ForRepo" xml:space="preserve"><value>Jira for {0}</value></data>
   <data name="Jira_Hide" xml:space="preserve"><value>Hide</value></data>
   <data name="Jira_HideOnPr" xml:space="preserve"><value>Hide on this pull request</value></data>
-  <data name="Jira_HideTip" xml:space="preserve"><value>Hide this ticket on this pull request</value></data>
-  <data name="Jira_KeyPlaceholder" xml:space="preserve"><value>Ticket key, e.g. ABC-123</value></data>
+  <data name="Jira_HideTip" xml:space="preserve"><value>Hide this work item on this pull request</value></data>
+  <data name="Jira_KeyPlaceholder" xml:space="preserve"><value>Work item key, like ABC-123</value></data>
   <data name="Jira_Link" xml:space="preserve"><value>Link</value></data>
-  <data name="Jira_LinkATicket" xml:space="preserve"><value>Link a ticket</value></data>
+  <data name="Jira_LinkATicket" xml:space="preserve"><value>Link a work item</value></data>
   <data name="Jira_LinkSaved" xml:space="preserve"><value>Saved for this pull request on this PC.</value></data>
-  <data name="Jira_LinkTicket" xml:space="preserve"><value>Link ticket</value></data>
-  <data name="Jira_LinkedMany" xml:space="preserve"><value>{0} linked tickets</value></data>
-  <data name="Jira_LinkedOne" xml:space="preserve"><value>1 linked ticket</value></data>
+  <data name="Jira_LinkTicket" xml:space="preserve"><value>Link work item</value></data>
+  <data name="Jira_LinkedItems" xml:space="preserve"><value>Linked work items</value></data>
+  <data name="Jira_LinkedMany" xml:space="preserve"><value>{0} linked work items</value></data>
+  <data name="Jira_LinkedOne" xml:space="preserve"><value>1 linked work item</value></data>
   <data name="Jira_Loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="Jira_LoadingDetails" xml:space="preserve"><value>Loading work item details</value></data>
   <data name="Jira_MoveTo" xml:space="preserve"><value>Move to</value></data>
   <data name="Jira_NamePlaceholder" xml:space="preserve"><value>Name, e.g. Work</value></data>
   <data name="Jira_NeedsToken" xml:space="preserve"><value>Needs a new token</value></data>
-  <data name="Jira_NoTicket" xml:space="preserve"><value>No Jira ticket on this pull request</value></data>
+  <data name="Jira_NoAccess" xml:space="preserve"><value>You don’t have access to {0}</value></data>
+  <data name="Jira_NoAccessConnected" xml:space="preserve"><value>Your Jira account on {0} can’t view this work item, or it no longer exists.</value></data>
+  <data name="Jira_NoAccessSite" xml:space="preserve"><value>{0} isn’t one of your connected Jira sites. You can add it in Settings → Jira.</value></data>
+  <data name="Jira_NoTicket" xml:space="preserve"><value>No Jira work item on this pull request</value></data>
   <data name="Jira_NoTicketHint" xml:space="preserve"><value>PullYard looks for keys like ABC-123 in the title, branch name and description.</value></data>
   <data name="Jira_NoTransitions" xml:space="preserve"><value>No transitions available</value></data>
   <data name="Jira_Open" xml:space="preserve"><value>Open in Jira</value></data>
-  <data name="Jira_ParentTip" xml:space="preserve"><value>Parent ticket — open in Jira</value></data>
+  <data name="Jira_OpenItem" xml:space="preserve"><value>Open work item</value></data>
+  <data name="Jira_OpenKey" xml:space="preserve"><value>Open {0}</value></data>
+  <data name="Jira_OpenParent" xml:space="preserve"><value>Open the parent work item</value></data>
+  <data name="Jira_OpenParentType" xml:space="preserve"><value>Open the parent {0}</value></data>
+  <data name="Jira_ParentName" xml:space="preserve"><value>Parent {0}, {1}</value></data>
   <data name="Jira_Priority" xml:space="preserve"><value>Priority</value></data>
   <data name="Jira_Reconnect" xml:space="preserve"><value>Reconnect with a new token…</value></data>
   <data name="Jira_RefreshProjects" xml:space="preserve"><value>Refresh projects</value></data>
@@ -715,14 +735,16 @@
   <data name="Jira_RulesHint" xml:space="preserve"><value>Tickets go to the site that owns their project key. A rule sends every ticket of a repository or organization to one connection.</value></data>
   <data name="Jira_SameAsOwner" xml:space="preserve"><value>Same as owner ({0})</value></data>
   <data name="Jira_ShowDetails" xml:space="preserve"><value>Show details</value></data>
-  <data name="Jira_ShowHiddenMany" xml:space="preserve"><value>Show {0} hidden tickets</value></data>
-  <data name="Jira_ShowHiddenOne" xml:space="preserve"><value>Show 1 hidden ticket</value></data>
+  <data name="Jira_ShowHiddenMany" xml:space="preserve"><value>Show {0} hidden work items</value></data>
+  <data name="Jira_ShowHiddenOne" xml:space="preserve"><value>Show 1 hidden work item</value></data>
   <data name="Jira_ShowLess" xml:space="preserve"><value>Show less</value></data>
   <data name="Jira_ShowMore" xml:space="preserve"><value>Show more</value></data>
   <data name="Jira_SitePlaceholder" xml:space="preserve"><value>Jira address — acme.atlassian.net</value></data>
+  <data name="Jira_Subtasks" xml:space="preserve"><value>Subtasks</value></data>
   <data name="Jira_Title" xml:space="preserve"><value>Jira</value></data>
   <data name="Jira_TokenKeep" xml:space="preserve"><value>API token (leave empty to keep the current one)</value></data>
   <data name="Jira_TokenPlaceholder" xml:space="preserve"><value>API token</value></data>
+  <data name="Jira_TryAgain" xml:space="preserve"><value>Try again</value></data>
   <data name="Jira_Unassigned" xml:space="preserve"><value>Unassigned</value></data>
   <data name="Jira_Unlink" xml:space="preserve"><value>Unlink</value></data>
   <data name="Jira_UpdatedTip" xml:space="preserve"><value>Updated</value></data>

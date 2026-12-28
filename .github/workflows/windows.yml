@@ -178,6 +178,7 @@ jobs:
           Set-Item "env:${prefix}_DEMO_REPO" "migueldeicaza/SwiftTerm"
           Set-Item "env:${prefix}_DEMO_FOLDER" $demo
           Set-Item "env:${prefix}_TOUR_CHAT" (Resolve-Path ".github/tour/claude-chat.jsonl").Path
+          Set-Item "env:${prefix}_TOUR_JIRA" (Resolve-Path ".github/tour/jira.json").Path
           Set-Item "env:${prefix}_TOUR_PROMPT" "Searching quickly shows results for an older query. Cancel stale requests."
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Display resolution unchanged: $_" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing

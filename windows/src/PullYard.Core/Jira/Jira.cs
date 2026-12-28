@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -24,10 +25,34 @@ public sealed record JiraIssue(
     DateTimeOffset? Updated,
     string? ParentKey = null,
     string? ParentSummary = null,
-    string? ConnectionId = null)
+    string? ConnectionId = null,
+    JiraIssue? Parent = null,
+    IReadOnlyList<JiraIssue>? Subtasks = null,
+    IReadOnlyList<JiraIssueLink>? Links = null,
+    bool IsSubtask = false)
 {
     public string SiteBase => Url.IndexOf("/browse/", StringComparison.Ordinal) is var i && i >= 0 ? Url[..i] : Url;
+
+    public bool IsDone => StatusCategory == "done";
+
+    public JiraIssue WithConnection(string? id) => this with
+    {
+        ConnectionId = id,
+        Parent = Parent?.WithConnection(id),
+        Subtasks = Subtasks?.Select(s => s.WithConnection(id)).ToList(),
+        Links = Links?.Select(l => l with { Issue = l.Issue.WithConnection(id) }).ToList()
+    };
 }
+
+public sealed record JiraIssueLink(string Relation, JiraIssue Issue);
+
+public sealed record JiraChildren(IReadOnlyList<JiraIssue> Issues, bool Truncated, bool Failed);
+
+public sealed record JiraTextPart(string Text, string? Url);
+
+public enum JiraDetailState { Loaded, NoAccess, Failed }
+
+public sealed record JiraDetail(JiraDetailState State, JiraIssue? Issue, string? Message, bool SiteConnected);
 
 public sealed class JiraConnection
 {
@@ -150,6 +175,106 @@ public static partial class JiraText
         return string.Join("\n", output).Replace('\u0001', '\n').Trim();
     }
 
+    [GeneratedRegex(@"(?is)<a(?=[\s>])((?:""[^""]*""|'[^']*'|[^'"">])*)>(.*?)</a\s*>")]
+    private static partial Regex Anchor();
+
+    [GeneratedRegex(@"([^\s=""'>/]+)\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'>]+))")]
+    private static partial Regex Attribute();
+
+    [GeneratedRegex(@"<[^>]+>")]
+    private static partial Regex AnyTag();
+
+    [GeneratedRegex(@"^([A-Za-z][A-Za-z0-9+.\-]*):")]
+    private static partial Regex Scheme();
+
+    [GeneratedRegex(@"[\u0002-\u0004]")]
+    private static partial Regex Marks();
+
+    [GeneratedRegex(@"\u0002([^\u0002-\u0004]*)\u0003([0-9]+)\u0004")]
+    private static partial Regex MarkedLink();
+
+    [GeneratedRegex(@"\[([^\[\]]+)\]\(((?:https?://|mailto:)[^\s()]+)\)|https?://[^\s<>""]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LinkPattern();
+
+    public static string RichText(string html, Uri baseUrl)
+    {
+        var links = new List<string>();
+        var marked = Anchor().Replace(Marks().Replace(html, ""), m =>
+        {
+            var inner = m.Groups[2].Value;
+            if (Address(m.Groups[1].Value, baseUrl) is not { } url) return inner;
+            links.Add(url);
+            var title = AnyTag().Replace(inner, "").Replace("<", "&lt;");
+            var before = title.Length > 0 && char.IsWhiteSpace(title[0]) ? " " : "";
+            var after = title.Length > 0 && char.IsWhiteSpace(title[^1]) ? " " : "";
+            return before + "\u0002" + title.Trim() + "\u0003" + (links.Count - 1).ToString(CultureInfo.InvariantCulture) + "\u0004" + after;
+        });
+        var text = MarkedLink().Replace(PlainText(marked), m =>
+        {
+            var url = links[int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)];
+            var title = Whitespace().Replace(m.Groups[1].Value, " ").Trim();
+            if (title.Length == 0) title = url;
+            return $"[{title.Replace('[', '(').Replace(']', ')')}]({url})";
+        });
+        return Marks().Replace(text, "");
+    }
+
+    private static string? Address(string attributes, Uri baseUrl)
+    {
+        foreach (Match m in Attribute().Matches(attributes))
+        {
+            if (!m.Groups[1].Value.Equals("href", StringComparison.OrdinalIgnoreCase)) continue;
+            var raw = WebUtility.HtmlDecode(m.Groups[2].Value + m.Groups[3].Value + m.Groups[4].Value).Trim();
+            if (Resolved(raw, baseUrl) is not { } url) return null;
+            return Regex.Replace(url, @"\s", "%20").Replace("(", "%28").Replace(")", "%29");
+        }
+        return null;
+    }
+
+    private static string? Resolved(string raw, Uri baseUrl)
+    {
+        if (raw.Length == 0) return null;
+        if (Scheme().Match(raw) is { Success: true } scheme)
+        {
+            var allowed = scheme.Groups[1].Value.ToLowerInvariant() is "http" or "https" or "mailto";
+            return allowed && Uri.TryCreate(raw, UriKind.Absolute, out _) ? raw : null;
+        }
+        if (!baseUrl.IsAbsoluteUri) return null;
+        var full = raw.StartsWith("//", StringComparison.Ordinal)
+            ? baseUrl.Scheme + ":" + raw
+            : baseUrl.GetLeftPart(UriPartial.Authority) + (raw[0] == '/' ? "" : "/") + raw;
+        return Uri.TryCreate(full, UriKind.Absolute, out var url) ? url.AbsoluteUri : null;
+    }
+
+    public static List<JiraTextPart> Parts(string text)
+    {
+        var output = new List<JiraTextPart>();
+        var last = 0;
+        foreach (Match m in LinkPattern().Matches(text))
+        {
+            var titled = m.Groups[1].Success;
+            var url = titled ? m.Groups[2].Value : TrimAddress(m.Value);
+            if (!Uri.TryCreate(url, UriKind.Absolute, out _)) continue;
+            if (m.Index > last) output.Add(new JiraTextPart(text[last..m.Index], null));
+            output.Add(new JiraTextPart(titled ? m.Groups[1].Value : url, url));
+            last = m.Index + (titled ? m.Length : url.Length);
+        }
+        if (last < text.Length) output.Add(new JiraTextPart(text[last..], null));
+        return output;
+    }
+
+    private static string TrimAddress(string raw)
+    {
+        var url = raw;
+        while (true)
+        {
+            var next = url.TrimEnd('.', ',', ';', ':', '!', '?');
+            if (!next.Contains('(')) next = next.TrimEnd(')');
+            if (next.Length == url.Length) return url;
+            url = next;
+        }
+    }
+
     private static string CollapseWhitespace(string html)
     {
         var sb = new StringBuilder();
@@ -204,6 +329,8 @@ public static class JiraAuth
 
 public sealed class JiraClient
 {
+    private const int ChildPages = 5;
+    private const int ChildPageSize = 100;
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
 
     public Uri Base { get; }
@@ -274,9 +401,54 @@ public sealed class JiraClient
 
     public async Task<JiraIssue> Issue(string key, CancellationToken ct = default)
     {
-        const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent";
+        const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,subtasks,issuelinks";
         var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}?fields={fields}&expand=renderedFields", ct: ct).ConfigureAwait(false));
         return ParseIssue(o, Base);
+    }
+
+    public async Task<JiraChildren> Children(string key, CancellationToken ct = default)
+    {
+        if (!JiraLinks.IsKey(key)) throw new ApiException("Invalid Jira key");
+        const string fields = "summary,status,issuetype,priority,assignee,updated,parent";
+        var jql = Uri.EscapeDataString($"parent = \"{key}\" ORDER BY created ASC");
+        var query = $"jql={jql}&fields={fields}&maxResults={ChildPageSize}";
+        var issues = new List<JiraIssue>();
+        string? token = null;
+        for (var page = 0; page < ChildPages; page++)
+        {
+            JsonObject o;
+            try
+            {
+                var next = token is null ? "" : "&nextPageToken=" + Uri.EscapeDataString(token);
+                o = Parse(await Request($"/rest/api/3/search/jql?{query}{next}", ct: ct).ConfigureAwait(false));
+            }
+            catch (ApiException e) when (page == 0 && e.Status is 404 or 405 or 410)
+            {
+                return await OlderChildren(query, ct).ConfigureAwait(false);
+            }
+            issues.AddRange(ParseIssues(o.Arr("issues"), Base));
+            var isLast = o.Bool("isLast");
+            token = o.Str("nextPageToken");
+            if (isLast == true || string.IsNullOrEmpty(token)) return new JiraChildren(issues, isLast == false, false);
+        }
+        return new JiraChildren(issues, true, false);
+    }
+
+    private async Task<JiraChildren> OlderChildren(string query, CancellationToken ct)
+    {
+        var issues = new List<JiraIssue>();
+        var start = 0;
+        for (var page = 0; page < ChildPages; page++)
+        {
+            var from = start == 0 ? "" : $"&startAt={start}";
+            var o = Parse(await Request($"/rest/api/2/search?{query}{from}", ct: ct).ConfigureAwait(false));
+            var values = o.Arr("issues");
+            var count = values?.Count ?? 0;
+            issues.AddRange(ParseIssues(values, Base));
+            start += count;
+            if (count == 0 || start >= (o.Int("total") ?? start)) return new JiraChildren(issues, false, false);
+        }
+        return new JiraChildren(issues, true, false);
     }
 
     public async Task<List<JiraTransition>> Transitions(string key, CancellationToken ct = default)
@@ -341,21 +513,46 @@ public sealed class JiraClient
         var rendered = o.Obj("renderedFields").Str("description");
         var assignee = f.Obj("assignee");
         var parent = f.Obj("parent");
+        var type = f.Obj("issuetype");
         return new JiraIssue(
             key,
             f.Str("summary") ?? "",
             status.Str("name") ?? "",
             status.Obj("statusCategory").Str("key") ?? "",
-            f.Obj("issuetype").Str("name"),
+            type.Str("name"),
             f.Obj("priority").Str("name"),
             assignee.Str("displayName"),
             assignee.Obj("avatarUrls").Str("48x48"),
             f.Obj("reporter").Str("displayName"),
-            rendered is not null ? JiraText.PlainText(rendered) : f.Str("description") ?? "",
+            rendered is not null ? JiraText.RichText(rendered, baseUrl) : f.Str("description") ?? "",
             JiraAuth.BaseString(baseUrl) + "/browse/" + key,
             JiraText.Date(f.Str("updated")),
             parent.Str("key"),
-            parent.Obj("fields").Str("summary"));
+            parent.Obj("fields").Str("summary"),
+            Parent: ParseRelated(parent, baseUrl),
+            Subtasks: ParseIssues(f.Arr("subtasks"), baseUrl),
+            Links: ParseLinks(f.Arr("issuelinks"), baseUrl),
+            IsSubtask: type.Bool("subtask") ?? type.Str("name")?.Contains("sub", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    private static JiraIssue? ParseRelated(JsonObject? o, Uri baseUrl) =>
+        o is not null && !string.IsNullOrEmpty(o.Str("key")) ? ParseIssue(o, baseUrl) : null;
+
+    private static List<JiraIssue> ParseIssues(JsonArray? list, Uri baseUrl) =>
+        list.Objects().Select(o => ParseRelated(o, baseUrl)).OfType<JiraIssue>().ToList();
+
+    private static List<JiraIssueLink> ParseLinks(JsonArray? list, Uri baseUrl)
+    {
+        var output = new List<JiraIssueLink>();
+        foreach (var entry in list.Objects())
+        {
+            var outward = ParseRelated(entry.Obj("outwardIssue"), baseUrl);
+            if ((outward ?? ParseRelated(entry.Obj("inwardIssue"), baseUrl)) is not { } issue) continue;
+            var type = entry.Obj("type");
+            var names = new[] { type.Str(outward is not null ? "outward" : "inward"), type.Str("name") };
+            output.Add(new JiraIssueLink(names.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? "relates to", issue));
+        }
+        return output;
     }
 }
 
@@ -505,6 +702,9 @@ public sealed class JiraConnections
         if (Connection(id) is not { } c || c.BaseUrl is not { } baseUrl || Token(c.Id) is not { Length: > 0 } token) return null;
         return new JiraClient(baseUrl, JiraAuth.Authorization(c.Email, token), http);
     }
+
+    public JiraClient? ClientFor(JiraIssue issue) =>
+        Client(issue.ConnectionId) is { } client && JiraAuth.BaseString(client.Base) == issue.SiteBase ? client : null;
 
     public async Task<JiraConnection> Add(string name, string site, string email, string token, CancellationToken ct = default)
     {
@@ -659,7 +859,7 @@ public sealed class JiraConnections
         if (useCache && CachedIssue(key, repo) is { } hit) return hit;
         if (Resolve(key, repo) is { } routed && Client(routed) is { } client)
         {
-            var issue = (await client.Issue(key, ct).ConfigureAwait(false)) with { ConnectionId = routed };
+            var issue = (await client.Issue(key, ct).ConfigureAwait(false)).WithConnection(routed);
             Remember(issue);
             return issue;
         }
@@ -669,7 +869,7 @@ public sealed class JiraConnections
             if (Client(c.Id) is not { } each) continue;
             try
             {
-                var issue = (await each.Issue(key, ct).ConfigureAwait(false)) with { ConnectionId = c.Id };
+                var issue = (await each.Issue(key, ct).ConfigureAwait(false)).WithConnection(c.Id);
                 lock (gate) learned[ProjectKey(key)] = c.Id;
                 Save(notify: false);
                 Remember(issue);
@@ -681,6 +881,65 @@ public sealed class JiraConnections
             }
         }
         throw last;
+    }
+
+    public async Task<JiraDetail> LoadDetail(JiraIssue target, string? preferred, CancellationToken ct = default)
+    {
+        var candidates = JiraLinks.Candidates(target, preferred, Connections);
+        if (candidates.Count == 0) return new JiraDetail(JiraDetailState.NoAccess, null, null, false);
+        if (!JiraLinks.IsKey(target.Key)) return new JiraDetail(JiraDetailState.NoAccess, null, null, true);
+        string? failure = null;
+        foreach (var c in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (Client(c.Id) is not { } client)
+                {
+                    failure ??= $"{c.Name} has no token. Reconnect it in Settings → Jira.";
+                    continue;
+                }
+                var issue = (await client.Issue(target.Key, ct).ConfigureAwait(false)).WithConnection(c.Id);
+                if (issue.Key.Length == 0) issue = issue with { Key = target.Key, Url = target.Url };
+                Remember(issue);
+                return new JiraDetail(JiraDetailState.Loaded, issue, null, true);
+            }
+            catch (Exception e)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (e is ApiException { Status: 403 or 404 }) continue;
+                failure ??= Explain(e, c.Host);
+            }
+        }
+        return new JiraDetail(failure is null ? JiraDetailState.NoAccess : JiraDetailState.Failed, null, failure, true);
+    }
+
+    public static string Explain(Exception error, string host) => error switch
+    {
+        ApiException { Status: 429 } => "Jira rate limit reached. Try again in a minute.",
+        ApiException { Status: >= 500 } => "Jira isn’t responding properly right now. Try again in a minute.",
+        ApiException e => e.Message,
+        HttpRequestException or OperationCanceledException or IOException => $"Couldn’t reach {host}. Check your connection and try again.",
+        _ => ApiException.Unreadable("Jira", error).Message
+    };
+
+    public async Task<JiraChildren> LoadChildren(JiraIssue loaded, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            if (ClientFor(loaded) is { } client)
+            {
+                var children = await client.Children(loaded.Key, ct).ConfigureAwait(false);
+                var issues = children.Issues.Select(i => i.WithConnection(loaded.ConnectionId));
+                return children with { Issues = JiraFamily.Merge(issues, loaded.Subtasks) };
+            }
+        }
+        catch (Exception)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+        return new JiraChildren(JiraFamily.Merge(Enumerable.Empty<JiraIssue>(), loaded.Subtasks), false, true);
     }
 
     public JiraIssue? CachedIssue(string key, RepoRef? repo)
