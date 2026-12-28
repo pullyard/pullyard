@@ -131,7 +131,7 @@ public sealed class AllPrsPicker : StackPanel
 
     public void Detach() => model.Changed -= Render;
 
-    private RepoRef? Typed => AllPrs.ParseRepo(field.Text, AllPrsHub.Host);
+    private RepoRef? Typed => AllPrs.ParseRepo(this.field.Text, AllPrsHub.Host);
 
     private RepoRef? Candidate => Typed is { } repo && !All().Any(r => AllPrs.Same(r.Name, repo.Full)) ? repo : null;
 
