@@ -857,10 +857,11 @@ public sealed class JiraConnections
     public async Task<JiraIssue> FetchIssue(string key, RepoRef? repo, bool useCache = true, CancellationToken ct = default)
     {
         if (useCache && CachedIssue(key, repo) is { } hit) return hit;
+        var started = now();
         if (Resolve(key, repo) is { } routed && Client(routed) is { } client)
         {
             var issue = (await client.Issue(key, ct).ConfigureAwait(false)).WithConnection(routed);
-            Remember(issue);
+            Remember(issue, started);
             return issue;
         }
         Exception last = new ApiException(IsConfigured ? $"No Jira connection has {key}" : "Connect Jira in Settings first");
@@ -872,7 +873,7 @@ public sealed class JiraConnections
                 var issue = (await each.Issue(key, ct).ConfigureAwait(false)).WithConnection(c.Id);
                 lock (gate) learned[ProjectKey(key)] = c.Id;
                 Save(notify: false);
-                Remember(issue);
+                Remember(issue, started);
                 return issue;
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -885,6 +886,7 @@ public sealed class JiraConnections
 
     public async Task<JiraDetail> LoadDetail(JiraIssue target, string? preferred, CancellationToken ct = default)
     {
+        var started = now();
         var candidates = JiraLinks.Candidates(target, preferred, Connections);
         if (candidates.Count == 0) return new JiraDetail(JiraDetailState.NoAccess, null, null, false);
         if (!JiraLinks.IsKey(target.Key)) return new JiraDetail(JiraDetailState.NoAccess, null, null, true);
@@ -901,7 +903,7 @@ public sealed class JiraConnections
                 }
                 var issue = (await client.Issue(target.Key, ct).ConfigureAwait(false)).WithConnection(c.Id);
                 if (issue.Key.Length == 0) issue = issue with { Key = target.Key, Url = target.Url };
-                Remember(issue);
+                Remember(issue, started);
                 return new JiraDetail(JiraDetailState.Loaded, issue, null, true);
             }
             catch (Exception e)
@@ -951,6 +953,16 @@ public sealed class JiraConnections
                 if (cache.TryGetValue(each, out var map) && map.TryGetValue(key, out var hit) && now() - hit.At < CacheLifetime) return hit.Issue;
         }
         return null;
+    }
+
+    private void Remember(JiraIssue issue, DateTimeOffset started)
+    {
+        if (issue.ConnectionId is not { } id || Connection(id)?.BaseUrl is not { } site || JiraAuth.BaseString(site) != issue.SiteBase) return;
+        lock (gate)
+        {
+            if (!cache.TryGetValue(id, out var map)) cache[id] = map = new();
+            if (!map.TryGetValue(issue.Key, out var known) || known.At <= started) map[issue.Key] = (issue, started);
+        }
     }
 
     public void Remember(JiraIssue issue)
