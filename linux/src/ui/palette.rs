@@ -215,9 +215,10 @@ fn section_shortcut(s: Section) -> Option<&'static str> {
 fn go_to_commands() -> Vec<Command> {
     let mut out = vec![];
     if logged_in() {
-        for (group, items) in sidebar::groups() {
-            for (section, title, icon, tint) in items {
-                let mut c = Command::new(Group::GoTo, icon, tint, title, move || app::set_section(section)).detail(group.clone()).keywords("go open show");
+        for group in sidebar::groups() {
+            for item in group.items {
+                let section = item.section;
+                let mut c = Command::new(Group::GoTo, item.icon, item.tint, item.title, move || app::set_section(section)).detail(group.title.clone()).keywords("go open show");
                 if let Some(s) = section_shortcut(section) {
                     c = c.shortcut(s);
                 }
@@ -320,6 +321,9 @@ fn action_commands() -> Vec<Command> {
             out.push(Command::new(Group::Actions, "edit-copy-symbolic", "muted", "Copy Short Link", || ui_activate("copy-short-link")).detail(detail).shortcut("Ctrl+Shift+C").keywords("clipboard"));
         }
     }
+    if ready {
+        out.push(Command::new(Group::Actions, "sidebar-show-symbolic", "muted", sidebar::CUSTOMIZE, super::sidebar_customize::show).keywords("hide show reorder rename rows sections"));
+    }
     let current = settings::read(|s| s.appearance.clone());
     for (mode, title, icon) in [("auto", "Match system", "weather-clear-night-symbolic"), ("light", "Light", "weather-clear-symbolic"), ("dark", "Dark", "sy-moon-symbolic")] {
         let c = Command::new(Group::Actions, icon, "amber", format!("Appearance: {title}"), move || {
@@ -392,6 +396,9 @@ fn row_for(c: &Command) -> gtk::Box {
     let b = hbox(10);
     margins(&b, 7, 10, 7, 10);
     let lead = colored_icon(c.icon, 14, c.tint);
+    if c.group != Group::Items {
+        lead.add_css_class("decor");
+    }
     lead.set_size_request(18, -1);
     b.append(&lead);
     let title = ellipsized(&c.title, &["sy-text"]);

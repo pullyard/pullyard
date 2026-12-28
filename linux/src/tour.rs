@@ -10,6 +10,7 @@ use gtk::{gio, glib};
 use crate::api::models::*;
 use crate::app::{self, App, IssueFilter, PrFilter, Section};
 use crate::ci_fix::{self, Details, Failure};
+use crate::sidebar_layout::SidebarLayout;
 use crate::ui::pr::model::{Change, PrModel, PrTab};
 use crate::{jira, rt};
 
@@ -17,6 +18,7 @@ const APPEAR_LIMIT: Duration = Duration::from_secs(10);
 const JIRA_SITE: &str = "https://acme.atlassian.net";
 const JIRA_NAME: &str = "Acme";
 const JIRA_KEY: &str = "WEB-42";
+const TOUR_RENAMED: &str = "My open work";
 
 thread_local! {
     static DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -358,6 +360,15 @@ fn tour_failures(m: &PrModel) -> Vec<Failure> {
         .collect()
 }
 
+fn custom_sidebar() -> SidebarLayout {
+    SidebarLayout::from_value(&serde_json::json!({
+        "names": { "prs/mine": TOUR_RENAMED },
+        "hidden": ["prs/mentioned"],
+        "groupOrder": ["code", "prs", "issues"],
+        "collapsed": { "issues": false },
+    }))
+}
+
 pub fn run(_app: Rc<App>) {
     let r = item_ref("TOUR_PR", 753);
     let issue = item_ref("TOUR_ISSUE", 757);
@@ -575,6 +586,25 @@ pub fn run(_app: Rc<App>) {
     .wait(5000)
     .shot("16-claude-chat");
     p.act(crate::ui::settings::show).wait(2500).shot("17-preferences").act(close_dialog);
+    let before = crate::settings::read(|s| (s.sidebar.clone(), s.sidebar_rail));
+    p.wait(800)
+        .act(|| {
+            app::set_section(Section::Prs(PrFilter::ReviewRequested));
+            crate::ui::sidebar::preview(custom_sidebar(), false);
+        })
+        .until("the customised sidebar", || app::main_window().is_some_and(|w| shows(w.upcast_ref(), TOUR_RENAMED)))
+        .wait(2500)
+        .shot("19a-sidebar-custom");
+    p.act(crate::ui::sidebar_customize::show).wait(1500).shot("19b-sidebar-customize").act(close_dialog).wait(600);
+    p.act(|| crate::ui::sidebar::preview(custom_sidebar(), true))
+        .until("the collapsed sidebar", || app::main_window().is_some_and(|w| has_class(w.upcast_ref(), "sy-rail-separator")))
+        .wait(1200)
+        .shot("19c-sidebar-rail")
+        .act(move || {
+            crate::ui::sidebar::set_rail(before.1);
+            crate::ui::sidebar::edit(|l| *l = before.0);
+        })
+        .wait(600);
     p.act(app::set_smoke_logged_out).wait(2000).shot("18-login");
     p.act(|| crate::ui::login::select_provider(crate::git_accounts::GitProvider::Gitlab)).wait(800).shot("18b-login-gitlab");
     p.act(|| crate::ui::login::select_provider(crate::git_accounts::GitProvider::Bitbucket)).wait(800).shot("18c-login-bitbucket");

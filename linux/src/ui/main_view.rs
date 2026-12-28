@@ -13,6 +13,8 @@ use crate::{brand, settings, util};
 
 const SIDEBAR_MIN: f64 = 180.0;
 const SIDEBAR_MAX: f64 = 320.0;
+const SIDEBAR_DEFAULT: (f64, f64) = (200.0, 300.0);
+const SIDEBAR_RAIL: f64 = 60.0;
 const SIDEBAR_GRIP: f64 = 4.0;
 
 pub struct MainView {
@@ -29,7 +31,7 @@ pub struct MainView {
 
 fn near_sidebar_edge(split: &adw::OverlaySplitView, x: f64) -> Option<f64> {
     let width = split.sidebar().map(|s| s.width()).unwrap_or(0) as f64;
-    if width > 0.0 && (x - width).abs() <= SIDEBAR_GRIP {
+    if width > 0.0 && !super::sidebar::is_rail() && (x - width).abs() <= SIDEBAR_GRIP {
         Some(width)
     } else {
         None
@@ -46,11 +48,28 @@ fn set_sidebar_width(split: &adw::OverlaySplitView, width: f64) {
     }
 }
 
-fn install_sidebar_resize(split: &adw::OverlaySplitView) {
+fn apply_sidebar_width(split: &adw::OverlaySplitView) {
     let stored = settings::read(|s| s.sidebar_width);
-    if stored > 0 {
+    if super::sidebar::is_rail() {
+        set_sidebar_width(split, SIDEBAR_RAIL);
+    } else if stored > 0 {
         set_sidebar_width(split, (stored as f64).clamp(SIDEBAR_MIN, SIDEBAR_MAX));
+    } else {
+        split.set_max_sidebar_width(SIDEBAR_DEFAULT.1);
+        split.set_min_sidebar_width(SIDEBAR_DEFAULT.0);
     }
+}
+
+fn install_sidebar_resize(split: &adw::OverlaySplitView) {
+    apply_sidebar_width(split);
+    let s = split.downgrade();
+    super::sidebar::on_rail_change(move |_| match s.upgrade() {
+        Some(split) => {
+            apply_sidebar_width(&split);
+            true
+        }
+        None => false,
+    });
     let start: Rc<Cell<Option<f64>>> = Rc::new(Cell::new(None));
     let drag = gtk::GestureDrag::new();
     drag.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -112,8 +131,6 @@ fn empty_page() -> adw::NavigationPage {
 impl MainView {
     pub fn new() -> Rc<Self> {
         let split = adw::OverlaySplitView::new();
-        split.set_min_sidebar_width(200.0);
-        split.set_max_sidebar_width(300.0);
         split.set_sidebar_width_fraction(0.18);
         let sidebar = super::sidebar::Sidebar::new();
         split.set_sidebar(Some(&sidebar.widget));

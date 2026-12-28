@@ -188,9 +188,9 @@ pub fn apply_terminal_colors(t: &vte4::Terminal) {
     let brand = crate::theme::is_brand();
     let (bg, fg, cursor) = match (brand, dark) {
         (true, _) => (
-            crate::theme::token_hex("panel").unwrap_or(if dark { "#101828" } else { "#FDFCFA" }),
-            crate::theme::token_hex("text").unwrap_or(if dark { "#E6EBF2" } else { "#1A2333" }),
-            crate::theme::token_hex("accent").unwrap_or(crate::brand::pick(crate::brand::SKY, dark)),
+            crate::theme::brand_hex("panel", dark),
+            crate::theme::brand_hex("text", dark),
+            crate::theme::brand_hex("accent", dark),
         ),
         (false, true) => ("#1e1e1f", "#e6e6e6", "#3584e4"),
         (false, false) => ("#fcfcfc", "#1f1f1f", "#1c71d8"),

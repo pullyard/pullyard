@@ -67,7 +67,7 @@ fn scope_hint() -> gtk::Box {
 fn project_row(p: &ProjectSummary) -> gtk::Box {
     let b = hbox(9);
     margins(&b, 4, 0, 4, 0);
-    let tile = icon_tile("sy-project-symbolic", if p.closed { "slate" } else { "indigo" }, 22);
+    let tile = decor(icon_tile("sy-project-symbolic", if p.closed { "slate" } else { "indigo" }, 22));
     tile.set_valign(gtk::Align::Start);
     b.append(&tile);
     let col = vbox(3);
@@ -87,7 +87,7 @@ fn project_row(p: &ProjectSummary) -> gtk::Box {
     let meta = hbox(6);
     meta.append(&label_with(&format!("{} · #{}", p.owner.as_ref().and_then(|o| o.login.clone()).unwrap_or_default(), p.number), &["sy-muted", "sy-small"]));
     meta.append(&label_with("·", &["sy-dim", "sy-small"]));
-    meta.append(&label_with(&util::plural(p.items.total_count, "item", "items"), &["fg-indigo", "sy-small"]));
+    meta.append(&decor(label_with(&util::plural(p.items.total_count, "item", "items"), &["fg-indigo", "sy-small"])));
     meta.append(&spacer());
     meta.append(&label_with(&util::rel(Some(p.updated_at)), &["sy-dim", "sy-small"]));
     col.append(&meta);
@@ -371,7 +371,7 @@ impl Board {
         }
         self.group_picker.set_visible(fields.len() > 1);
         self.syncing.set(false);
-        self.count_chip.set_child(Some(&chip(&util::plural(self.items.borrow().len() as i64, "item", "items"), "indigo", Some("sy-stack-symbolic"), false)));
+        self.count_chip.set_child(Some(&decor(chip(&util::plural(self.items.borrow().len() as i64, "item", "items"), "indigo", Some("sy-stack-symbolic"), false))));
         clear(&self.columns);
         let options = self.field().and_then(|f| f.options).unwrap_or_default();
         for col in self.columns_for() {

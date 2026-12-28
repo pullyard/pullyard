@@ -19,11 +19,11 @@ fn snoozed_header(count: usize, expanded: bool) -> gtk::Box {
     let b = hbox(7);
     margins(&b, 6, 0, 3, 0);
     b.append(&icon(if expanded { "pan-down-symbolic" } else { "pan-end-symbolic" }, 12));
-    b.append(&icon_tile("sy-moon-symbolic", "indigo", 24));
+    b.append(&decor(icon_tile("sy-moon-symbolic", "indigo", 24)));
     let t = label_with("Snoozed", &["sy-bold", "sy-text"]);
     t.set_hexpand(true);
     b.append(&t);
-    b.append(&status_chip(&count.to_string(), "indigo", None));
+    b.append(&decor(status_chip(&count.to_string(), "indigo", None)));
     b
 }
 

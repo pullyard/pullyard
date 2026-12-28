@@ -398,6 +398,22 @@ pub fn run(_app: Rc<App>) {
         crate::settings::update(|s| s.appearance = "auto".into());
         crate::theme::apply();
     });
+    step(next(300), "sidebar customised", || {
+        crate::ui::sidebar::edit(|l| {
+            l.rename("prs/mine", "My work", "Created by me");
+            l.set_hidden("prs/mentioned", true);
+            l.set_group_hidden("issues", true);
+        });
+    });
+    step(next(300), "sidebar customize dialog", crate::ui::sidebar_customize::show);
+    step(next(300), "sidebar rail", || {
+        crate::tour::close_dialog();
+        crate::ui::sidebar::set_rail(true);
+    });
+    step(next(300), "sidebar reset", || {
+        crate::ui::sidebar::set_rail(false);
+        crate::ui::sidebar::edit(|l| l.reset());
+    });
     step(next(300), "claude section", || app::set_section(Section::Claude));
     step(next(300), "claude chat tab", || {
         let ws = app::get().claude.clone();

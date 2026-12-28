@@ -33,6 +33,7 @@ mod rt;
 mod secret;
 mod selftest;
 mod settings;
+mod sidebar_layout;
 mod signal;
 mod smoke;
 mod stack;

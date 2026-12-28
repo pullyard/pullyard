@@ -123,8 +123,8 @@ impl IssuePage {
         meta.append(&state_badge(issue.visual_state(), false));
         meta.append(&avatar(issue.author.as_ref().and_then(|a| a.avatar_url.as_deref()), 18, None));
         meta.append(&label_with(issue.author.as_ref().map(|a| a.login.as_str()).unwrap_or("ghost"), &["sy-bold", "sy-text"]));
-        meta.append(&chip(&self.r.repo.full(), "teal", Some("sy-repo-symbolic"), false));
-        meta.append(&chip(&util::plural(issue.comments.total_count, "comment", "comments"), "sky", Some("sy-comment-symbolic"), false));
+        meta.append(&decor(chip(&self.r.repo.full(), "teal", Some("sy-repo-symbolic"), false)));
+        meta.append(&decor(chip(&util::plural(issue.comments.total_count, "comment", "comments"), "sky", Some("sy-comment-symbolic"), false)));
         meta.append(&spacer());
         let created = label_with(&util::rel(Some(issue.created_at)), &["sy-muted"]);
         created.set_tooltip_text(Some(&util::full_date(issue.created_at)));

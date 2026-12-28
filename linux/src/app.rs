@@ -1010,6 +1010,7 @@ impl App {
     fn lock(self: &Rc<Self>, account: GitAccount) {
         crate::claude::accounts::set_scope(Some(String::new()));
         self.state.borrow_mut().locked = Some(account);
+        crate::jira::close_board();
         self.set_phase(Phase::Locked);
     }
 
@@ -1422,6 +1423,7 @@ impl App {
             s.known_review_requests = None;
         }
         crate::notify::reset();
+        crate::jira::close_board();
         self.drop_pr_models();
         self.set_phase(Phase::LoggedOut);
         self.badges.emit(&());

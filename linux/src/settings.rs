@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::brand;
 use crate::claude::endpoint::AgentEndpoint;
 use crate::git_accounts::GitAccount;
+use crate::sidebar_layout::SidebarLayout;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ClaudeProfile {
@@ -97,6 +98,7 @@ pub struct Settings {
     pub jira_overrides_repo: HashMap<String, String>,
     pub jira_learned: HashMap<String, String>,
     pub jira_follow_up_dismissed: Vec<String>,
+    pub jira_board: crate::jira::BoardPrefs,
     pub agents_notify: bool,
     pub agents_open_in: String,
     pub notify_ci_failed: bool,
@@ -118,6 +120,8 @@ pub struct Settings {
     pub welcome_tour_seen: bool,
     pub checklist_dismissed: bool,
     pub issues_collapsed: bool,
+    pub sidebar: SidebarLayout,
+    pub sidebar_rail: bool,
     pub queue_seen: HashMap<String, i64>,
     pub queue_snoozed: HashMap<String, i64>,
     pub agents_account_filter: Option<String>,
@@ -175,6 +179,7 @@ impl Default for Settings {
             jira_overrides_repo: HashMap::new(),
             jira_learned: HashMap::new(),
             jira_follow_up_dismissed: Vec::new(),
+            jira_board: Default::default(),
             agents_notify: true,
             agents_open_in: String::new(),
             notify_ci_failed: true,
@@ -195,7 +200,9 @@ impl Default for Settings {
             recent_routes: Vec::new(),
             welcome_tour_seen: false,
             checklist_dismissed: false,
-            issues_collapsed: false,
+            issues_collapsed: true,
+            sidebar: SidebarLayout::default(),
+            sidebar_rail: false,
             queue_seen: HashMap::new(),
             queue_snoozed: HashMap::new(),
             agents_account_filter: None,
@@ -204,7 +211,7 @@ impl Default for Settings {
 }
 
 thread_local! {
-    static SETTINGS: RefCell<Settings> = RefCell::new(load());
+    static SETTINGS: RefCell<Settings> = RefCell::new(if cfg!(test) { Settings::default() } else { load() });
 }
 
 pub fn config_dir() -> PathBuf {
@@ -237,6 +244,9 @@ fn load() -> Settings {
 }
 
 fn save(s: &Settings) {
+    if cfg!(test) {
+        return;
+    }
     let dir = config_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(data) = serde_json::to_vec_pretty(s) {
@@ -255,6 +265,10 @@ pub fn read<T>(f: impl FnOnce(&Settings) -> T) -> T {
     SETTINGS.with(|s| f(&s.borrow()))
 }
 
+pub fn preview(f: impl FnOnce(&mut Settings)) {
+    SETTINGS.with(|s| f(&mut s.borrow_mut()));
+}
+
 pub fn update(f: impl FnOnce(&mut Settings)) {
     SETTINGS.with(|s| {
         let mut s = s.borrow_mut();
@@ -265,4 +279,32 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
 
 pub fn refresh_interval() -> f64 {
     read(|s| s.poll_interval).max(15.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_and_sidebar_choices_survive_a_restart() {
+        let mut s = Settings { sidebar_rail: true, ..Default::default() };
+        s.jira_board.tab = "backlog".into();
+        s.jira_board.selected.insert("c-1".into(), 7);
+        s.sidebar.rename("prs/mine", "My work", "Created by me");
+        let back: Settings = serde_json::from_slice(&serde_json::to_vec_pretty(&s).unwrap()).unwrap();
+        assert!(back.sidebar_rail);
+        assert_eq!(back.jira_board, s.jira_board);
+        assert_eq!(back.sidebar, s.sidebar);
+    }
+
+    #[test]
+    fn settings_of_an_older_version_and_a_broken_sidebar_still_load() {
+        let old: Settings = serde_json::from_str(r#"{"theme_style": "system", "issues_collapsed": false}"#).unwrap();
+        assert_eq!(old.theme_style, "system");
+        assert!(!old.issues_collapsed && !old.sidebar_rail && !old.sidebar.is_customised());
+        assert!(serde_json::from_str::<Settings>("{}").unwrap().issues_collapsed);
+        let broken: Settings = serde_json::from_str(r#"{"theme_style": "system", "sidebar": 3}"#).unwrap();
+        assert_eq!(broken.theme_style, "system");
+        assert!(!broken.sidebar.is_customised());
+    }
 }

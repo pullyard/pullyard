@@ -15,16 +15,26 @@ use crate::api::{http_client, probed_get, ApiError, ApiResult, ErrorKind};
 use crate::signal::Signal;
 use crate::{secret, settings};
 
+mod agile;
+mod backlog;
+mod board;
+mod editing;
 mod entities;
 mod family;
 mod links;
 mod moves;
+mod store;
 mod trail;
 
 use entities::decode_entities;
+pub use agile::*;
+pub use backlog::*;
+pub use board::*;
+pub use editing::*;
 pub use family::*;
 pub use links::*;
 pub use moves::*;
+pub use store::*;
 pub use trail::*;
 
 pub const LEGACY_TOKEN_KEY: &str = "jira-token";
@@ -32,9 +42,11 @@ pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/ap
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const WEB_PAGE: &str = "Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.";
 const BAD_ANSWER: &str = "Jira isn’t responding properly right now. Try again in a minute.";
+const REQUEST_TIMEOUT: &str = "The request timed out";
+const TIMED_OUT: &str = "Jira didn’t answer in time. The change may have been saved.";
 const CHILDREN_PAGE: usize = 100;
 const CHILDREN_PAGES: usize = 5;
-const ISSUE_FIELDS: &str = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,subtasks,issuelinks";
+const ISSUE_FIELDS: &str = "summary,status,issuetype,priority,assignee,reporter,description,updated,labels,parent,subtasks,issuelinks";
 const CHILD_FIELDS: &str = "summary,status,issuetype,priority,assignee,updated,parent";
 const CHILD_SEARCH: &str = "/rest/api/3/search/jql";
 const CHILD_SEARCH_LEGACY: &str = "/rest/api/2/search";
@@ -46,15 +58,18 @@ pub fn set_fixture(json: &str) {
     let _ = FIXTURE.set(serde_json::from_str(json).unwrap_or(Value::Null));
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JiraIssue {
     pub key: String,
     pub summary: String,
     pub status: String,
     pub status_category: String,
+    pub status_id: Option<String>,
     pub kind: Option<String>,
     pub priority: Option<String>,
     pub assignee: Option<String>,
+    pub assignee_id: Option<String>,
     pub assignee_avatar: Option<String>,
     pub reporter: Option<String>,
     pub description: String,
@@ -67,9 +82,10 @@ pub struct JiraIssue {
     pub subtasks: Vec<JiraIssue>,
     pub links: Vec<JiraIssueLink>,
     pub is_subtask: bool,
+    pub labels: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JiraIssueLink {
     pub relation: String,
     pub issue: JiraIssue,
@@ -210,12 +226,14 @@ pub fn route(issue_key: &str, repo: Option<&RepoRef>, connections: &[JiraConnect
     None
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct JiraTransition {
     pub id: String,
     pub name: String,
     pub to: String,
     pub to_category: String,
+    pub to_id: Option<String>,
+    pub fields: Vec<RequiredField>,
 }
 
 impl JiraTransition {
@@ -455,6 +473,14 @@ fn s(v: &Value, path: &[&str]) -> Option<String> {
     cur.as_str().map(str::to_string)
 }
 
+fn id_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 fn parse_date(raw: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%z").or_else(|_| DateTime::parse_from_rfc3339(raw)).ok().map(|d| d.with_timezone(&Utc))
 }
@@ -469,10 +495,12 @@ pub fn parse_issue(o: &Value, base: &str) -> JiraIssue {
         summary: s(&f, &["summary"]).unwrap_or_default(),
         status: s(&f, &["status", "name"]).unwrap_or_default(),
         status_category: s(&f, &["status", "statusCategory", "key"]).unwrap_or_default(),
+        status_id: f.get("status").and_then(|v| v.get("id")).and_then(id_text),
         is_subtask: f.get("issuetype").and_then(|t| t.get("subtask")).and_then(|v| v.as_bool()).unwrap_or_else(|| kind.as_deref().is_some_and(|k| k.to_lowercase().contains("sub"))),
         kind,
         priority: s(&f, &["priority", "name"]),
         assignee: s(&f, &["assignee", "displayName"]),
+        assignee_id: s(&f, &["assignee", "accountId"]).or_else(|| s(&f, &["assignee", "name"])).filter(|id| !id.is_empty()),
         assignee_avatar: s(&f, &["assignee", "avatarUrls", "48x48"]),
         reporter: s(&f, &["reporter", "displayName"]),
         description: rendered.map(|h| rich_text(&h, base)).unwrap_or_else(|| s(&f, &["description"]).unwrap_or_default()),
@@ -484,6 +512,7 @@ pub fn parse_issue(o: &Value, base: &str) -> JiraIssue {
         parent: parent.map(Box::new),
         subtasks: f.get("subtasks").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|i| parse_related(i, base)).collect()).unwrap_or_default(),
         links: f.get("issuelinks").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|l| parse_link(l, base)).collect()).unwrap_or_default(),
+        labels: f.get("labels").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|l| l.as_str()).map(str::to_string).collect()).unwrap_or_default(),
         key,
     }
 }
@@ -582,17 +611,32 @@ where
     Ok(Children { issues, truncated: more, failed: false })
 }
 
+fn fixture_answer(fixture: &Value, method: &str, path: &str) -> (u16, Vec<u8>) {
+    if method == "GET" {
+        return fixture_reply(fixture, path);
+    }
+    let route = path.split('?').next().unwrap_or(path);
+    fixture.get(format!("{method} {route}")).map_or_else(|| (404, b"{}".to_vec()), fixture_entry)
+}
+
 fn fixture_reply(fixture: &Value, path: &str) -> (u16, Vec<u8>) {
     let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let state = url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "state").map(|(_, v)| format!("{route}?state={v}"));
+    if let Some(entry) = state.and_then(|name| fixture.get(name)) {
+        return fixture_entry(entry);
+    }
     let name = if route == CHILD_SEARCH || route == CHILD_SEARCH_LEGACY {
         let jql = url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "jql").map(|(_, v)| v.into_owned()).unwrap_or_default();
         format!("children:{}", jql.split('"').nth(1).unwrap_or_default())
     } else {
         route.to_string()
     };
-    let Some(entry) = fixture.get(&name) else { return (404, b"{}".to_vec()) };
+    fixture.get(&name).or_else(|| fixture.get(format!("GET {name}"))).map_or_else(|| (404, b"{}".to_vec()), fixture_entry)
+}
+
+fn fixture_entry(entry: &Value) -> (u16, Vec<u8>) {
     let status = entry.get("status").and_then(|v| v.as_u64()).and_then(|v| u16::try_from(v).ok()).unwrap_or(200);
-    (status, entry.get("body").map(|b| b.to_string().into_bytes()).unwrap_or_default())
+    (status, entry.get("body").filter(|b| !b.is_null()).map(|b| b.to_string().into_bytes()).unwrap_or_default())
 }
 
 pub fn parse_transitions(o: &Value) -> Vec<JiraTransition> {
@@ -603,7 +647,7 @@ pub fn parse_transitions(o: &Value) -> Vec<JiraTransition> {
                 .filter_map(|t| {
                     let id = s(t, &["id"])?;
                     let name = s(t, &["name"])?;
-                    Some(JiraTransition { to: s(t, &["to", "name"]).unwrap_or_else(|| name.clone()), to_category: s(t, &["to", "statusCategory", "key"]).unwrap_or_default(), id, name })
+                    Some(JiraTransition { to: s(t, &["to", "name"]).unwrap_or_else(|| name.clone()), to_category: s(t, &["to", "statusCategory", "key"]).unwrap_or_default(), to_id: t.get("to").and_then(|to| to.get("id")).and_then(id_text), fields: parse_required(t), id, name })
                 })
                 .collect()
         })
@@ -621,14 +665,15 @@ pub fn error_message(status: u16, body: &[u8]) -> String {
     }
 }
 
-fn transition_error(status: u16, body: &[u8]) -> String {
+fn field_texts(status: u16, body: &[u8]) -> Option<String> {
     let obj: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let explained = obj.get("errorMessages").and_then(|m| m.as_array()).is_some_and(|m| m.iter().any(|m| m.as_str().is_some_and(|m| !m.trim().is_empty())));
     let fields: Vec<&str> = obj.get("errors").and_then(|e| e.as_object()).map(|e| e.values().filter_map(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).collect()).unwrap_or_default();
-    if status == 401 || explained || fields.is_empty() {
-        return error_message(status, body);
-    }
-    format!("{} Finish this change in Jira.", fields.join(" "))
+    (status != 401 && !explained && !fields.is_empty()).then(|| fields.join(" "))
+}
+
+fn transition_error(status: u16, body: &[u8]) -> String {
+    field_texts(status, body).map(|texts| format!("{texts} Finish this change in Jira.")).unwrap_or_else(|| error_message(status, body))
 }
 
 fn transition_accepted(status: u16, body: &[u8]) -> ApiResult<()> {
@@ -643,23 +688,39 @@ fn transition_accepted(status: u16, body: &[u8]) -> ApiResult<()> {
 pub struct Client {
     pub base: String,
     authorization: String,
+    #[cfg(test)]
+    script: Option<script::Script>,
 }
 
 impl Client {
     pub fn new(base: String, authorization: String) -> Self {
-        Client { base, authorization }
+        Client {
+            base,
+            authorization,
+            #[cfg(test)]
+            script: None,
+        }
     }
 
     async fn request(&self, path: &str, method: reqwest::Method, body: Option<Value>) -> ApiResult<(u16, Vec<u8>)> {
-        let explain = if method == reqwest::Method::POST { transition_error } else { error_message };
+        let explain = if method == reqwest::Method::GET { error_message } else { transition_error };
+        self.send(path, method, body, explain).await
+    }
+
+    async fn send(&self, path: &str, method: reqwest::Method, body: Option<Value>, explain: fn(u16, &[u8]) -> String) -> ApiResult<(u16, Vec<u8>)> {
         let full = format!("{}{path}", self.base);
         let base_host = url::Url::parse(&self.base).ok().and_then(|u| u.host_str().map(str::to_string));
         let parsed = url::Url::parse(&full).map_err(|_| ApiError::new("Invalid Jira address"))?;
         if parsed.scheme() != "https" || parsed.host_str().map(str::to_string) != base_host {
             return Err(ApiError::new("Invalid Jira address"));
         }
+        #[cfg(test)]
+        if let Some(script) = &self.script {
+            let (status, bytes) = script.answer(method.as_str(), path, body.as_ref())?;
+            return if (200..300).contains(&status) { Ok((status, bytes)) } else { Err(ApiError::with_status(explain(status, &bytes), status)) };
+        }
         if let Some(fixture) = FIXTURE.get() {
-            let (status, bytes) = fixture_reply(fixture, path);
+            let (status, bytes) = fixture_answer(fixture, method.as_str(), path);
             if !(200..300).contains(&status) {
                 return Err(ApiError::with_status(explain(status, &bytes), status));
             }
@@ -680,6 +741,10 @@ impl Client {
             return probe.track(Err(ApiError::with_status(explain(status.as_u16(), &bytes), status.as_u16())));
         }
         Ok((status.as_u16(), bytes))
+    }
+
+    async fn write(&self, path: &str, method: reqwest::Method, body: Value, explain: fn(u16, &[u8]) -> String) -> ApiResult<(u16, Vec<u8>)> {
+        self.send(path, method, Some(body), explain).await.map_err(|e| if e.kind == ErrorKind::Network && e.message == REQUEST_TIMEOUT { ApiError::new(TIMED_OUT) } else { e })
     }
 
     async fn json(&self, path: &str) -> ApiResult<Value> {
@@ -730,12 +795,12 @@ impl Client {
     }
 
     pub async fn transitions(&self, key: &str) -> ApiResult<Vec<JiraTransition>> {
-        let o = self.json(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?)).await?;
+        let o = self.json(&format!("/rest/api/2/issue/{}/transitions?expand=transitions.fields", path_key(key)?)).await?;
         Ok(parse_transitions(&o))
     }
 
     pub async fn transition(&self, key: &str, id: &str) -> ApiResult<()> {
-        let (status, body) = self.request(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?), reqwest::Method::POST, Some(json!({ "transition": { "id": id } }))).await?;
+        let (status, body) = self.write(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?), reqwest::Method::POST, json!({ "transition": { "id": id } }), transition_error).await?;
         transition_accepted(status, &body)
     }
 }
@@ -744,6 +809,18 @@ thread_local! {
     static TOKENS: RefCell<HashMap<String, Option<String>>> = RefCell::new(HashMap::new());
     static CACHE: RefCell<HashMap<String, HashMap<String, (JiraIssue, Instant)>>> = RefCell::new(HashMap::new());
     static CHANGED: Signal<()> = const { Signal::new() };
+    static PUBLISHED: Signal<StatusChange> = const { Signal::new() };
+}
+
+pub fn on_publish(f: impl Fn(&StatusChange) -> bool + 'static) {
+    PUBLISHED.with(|s| s.connect(f));
+}
+
+pub fn publish(change: &StatusChange) {
+    remember_status(change);
+    store::adopt(change);
+    backlog::adopt(change);
+    PUBLISHED.with(|s| s.emit(change));
 }
 
 pub fn on_change(f: impl Fn(&()) -> bool + 'static) {
@@ -751,6 +828,7 @@ pub fn on_change(f: impl Fn(&()) -> bool + 'static) {
 }
 
 pub fn changed() {
+    store::sync_connections();
     CHANGED.with(|s| s.emit(&()));
 }
 
@@ -896,11 +974,16 @@ pub async fn update(id: &str, name: &str, site: &str, email: &str, new_token: Op
         None => token(id).await.unwrap_or_default(),
     };
     let mut c = validated(id, name, site, email, &secret_value).await?;
+    let moved = old.base() != base_url(site) || old.email != email.trim();
     c.project_keys = old.project_keys;
     c.projects_updated = old.projects_updated;
     let list = connections().into_iter().map(|x| if x.id == id { c.clone() } else { x }).collect();
     save_connections(list);
     CACHE.with(|cache| cache.borrow_mut().remove(id));
+    if moved {
+        store::forget_connection(id);
+        editing::forget_me(id);
+    }
     changed();
     refresh_projects(id).await;
     Ok(())
@@ -909,6 +992,8 @@ pub async fn update(id: &str, name: &str, site: &str, email: &str, new_token: Op
 pub fn remove(id: &str) {
     TOKENS.with(|t| t.borrow_mut().remove(id));
     CACHE.with(|c| c.borrow_mut().remove(id));
+    store::forget_connection(id);
+    editing::forget_me(id);
     let list = connections().into_iter().filter(|c| c.id != id).collect();
     save_connections(list);
     settings::update(|s| {
@@ -1212,6 +1297,58 @@ pub fn ship_step(branch: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod script {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Value;
+
+    use super::{ApiResult, Client};
+
+    pub type Reply = ApiResult<(u16, Vec<u8>)>;
+    type Handler = dyn Fn(&str, &str, Option<&Value>) -> Reply + Send + Sync;
+
+    #[derive(Clone)]
+    pub struct Script {
+        handler: Arc<Handler>,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl std::fmt::Debug for Script {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Script")
+        }
+    }
+
+    impl Script {
+        pub fn answer(&self, method: &str, path: &str, body: Option<&Value>) -> Reply {
+            self.asked.lock().expect("script").push(match body {
+                Some(body) => format!("{method} {path} {body}"),
+                None => format!("{method} {path}"),
+            });
+            (self.handler)(method, path, body)
+        }
+    }
+
+    impl Client {
+        pub fn scripted(handler: impl Fn(&str, &str, Option<&Value>) -> Reply + Send + Sync + 'static) -> Client {
+            Client { base: "https://acme.atlassian.net".into(), authorization: String::new(), script: Some(Script { handler: Arc::new(handler), asked: Arc::default() }) }
+        }
+
+        pub fn asked(&self) -> Vec<String> {
+            self.script.as_ref().map(|s| s.asked.lock().expect("script").clone()).unwrap_or_default()
+        }
+    }
+
+    pub fn ok(body: Value) -> Reply {
+        Ok((200, body.to_string().into_bytes()))
+    }
+
+    pub fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().build().expect("runtime").block_on(future)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1237,7 +1374,7 @@ mod tests {
     }
 
     fn follow_up_transition(id: &str, name: &str, to: &str, category: &str) -> JiraTransition {
-        JiraTransition { id: id.into(), name: name.into(), to: to.into(), to_category: category.into() }
+        JiraTransition { id: id.into(), name: name.into(), to: to.into(), to_category: category.into(), ..Default::default() }
     }
 
     #[test]
@@ -1607,6 +1744,21 @@ mod tests {
         assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-60").0, 503);
         assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-61").0, 404);
         assert_eq!(fixture_reply(&Value::Null, "/rest/api/2/myself").0, 404);
+    }
+
+    #[test]
+    fn fixture_answers_writes_and_sprint_states() {
+        let fixture = json!({
+            "/rest/agile/1.0/board/1/sprint": { "body": { "values": [1] } },
+            "/rest/agile/1.0/board/1/sprint?state=active": { "body": { "values": [2] } },
+            "GET /rest/api/2/myself": { "body": { "name": "a" } },
+            "POST /rest/api/2/issue/WEB-44/transitions": { "status": 204, "body": null }
+        });
+        assert_eq!(fixture_answer(&fixture, "GET", "/rest/agile/1.0/board/1/sprint?state=active").1, br#"{"values":[2]}"#.to_vec());
+        assert_eq!(fixture_answer(&fixture, "GET", "/rest/agile/1.0/board/1/sprint?state=active%2Cfuture&startAt=0").1, br#"{"values":[1]}"#.to_vec());
+        assert_eq!(fixture_answer(&fixture, "GET", "/rest/api/2/myself").0, 200);
+        assert_eq!(fixture_answer(&fixture, "POST", "/rest/api/2/issue/WEB-44/transitions"), (204, vec![]));
+        assert_eq!(fixture_answer(&fixture, "PUT", "/rest/agile/1.0/issue/rank").0, 404);
     }
 
     #[test]

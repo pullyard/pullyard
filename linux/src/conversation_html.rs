@@ -328,18 +328,40 @@ const SYSTEM_VARS: &str = ":root{--fg:#1f2328;--muted:#59636e;--border:#d1d9e0;-
 ";
 
 fn brand_vars() -> String {
-    let (sky, sky_dark) = crate::brand::SKY;
-    let (green, green_dark) = crate::brand::GREEN;
-    let (violet, violet_dark) = crate::brand::VIOLET;
-    format!(
-        ":root{{--fg:#1a2333;--muted:#5f6b7e;--border:rgba(26,35,51,.09);--sub:#f3f1ec;--card:#ffffff;--link:{sky};--green:{green};--red:#c2412f;--purple:{violet};--add:rgba(46,138,87,.10);--del:rgba(194,65,47,.09);--mine:rgba(31,127,184,.07);--code:#f7f5f0;color-scheme:light}}\n:root.dark{{--fg:#e6ebf2;--muted:#8693a8;--border:rgba(160,174,196,.10);--sub:#111a2c;--card:#152036;--link:{sky_dark};--green:{green_dark};--red:#e8746a;--purple:{violet_dark};--add:rgba(93,190,138,.10);--del:rgba(232,116,106,.10);--mine:rgba(91,184,236,.07);--code:#0a101c;color-scheme:dark}}\n"
-    )
+    let vars = |dark: bool| {
+        let tokens = [
+            ("fg", "text"),
+            ("muted", "muted"),
+            ("border", "line"),
+            ("sub", "bar"),
+            ("card", "raised"),
+            ("link", "link"),
+            ("green", "ink_green"),
+            ("red", "ink_red"),
+            ("purple", "ink_violet"),
+            ("add", "add_bg"),
+            ("del", "del_bg"),
+            ("mine", "hunk_bg"),
+            ("code", "sunken"),
+            ("btn", "button"),
+            ("comment", "gutter"),
+            ("ok", "green_fill"),
+            ("bad", "red_fill"),
+            ("merged", "fill_violet"),
+        ];
+        let list: String = tokens.iter().map(|(var, token)| format!("--{var}:{};", crate::theme::brand_web(token, dark))).collect();
+        format!("{list}color-scheme:{}", if dark { "dark" } else { "light" })
+    };
+    format!(":root{{{}}}\n:root.dark{{{}}}\n", vars(false), vars(true))
 }
 
 const BRAND_OVERRIDES: &str = ".box,.thread,.hunk,.event .ic,.pill,button,.md pre{border:0}
 .head{border-bottom:0}
 .pill{background:var(--sub)}
+button{background:var(--btn)}
 button:hover{background:var(--border)}
+.event .ic.ok{background:var(--ok)}.event .ic.bad{background:var(--bad)}.event .ic.merged{background:var(--merged)}
+.md .pl-c{color:var(--comment)}
 .tc{border-bottom:1px solid var(--border)}
 ";
 

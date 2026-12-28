@@ -1737,6 +1737,7 @@ fn timeline_rail(index: usize, first: bool, last: bool) -> gtk::DrawingArea {
         cr.move_to(x, if first { dot_y } else { 0.0 });
         cr.line_to(x, if last { dot_y } else { h as f64 });
         let _ = cr.stroke();
+        let (r, g, b) = if crate::theme::is_brand() { crate::brand::rgb(crate::theme::brand_hex("dim", crate::theme::is_dark())) } else { (r, g, b) };
         cr.set_source_rgb(r, g, b);
         cr.arc(x, dot_y, 4.5, 0.0, std::f64::consts::TAU);
         let _ = cr.fill();
@@ -1937,7 +1938,7 @@ pub fn stack_strip(model: &Rc<PrModel>, tree: &StackTree, interactive: bool) -> 
     show.add_css_class("flat");
     show.set_hexpand(true);
     let c = hbox(8);
-    c.append(&colored_icon("sy-stack-symbolic", 14, "indigo"));
+    c.append(&decor(colored_icon("sy-stack-symbolic", 14, "indigo")));
     c.append(&label_with("Stack", &["sy-bold", "sy-text"]));
     c.append(&label_with(&format!("{} of {}", index + 1, line.len()), &["sy-muted"]));
     let pills = hbox(3);

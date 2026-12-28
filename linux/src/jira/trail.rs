@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
+
 use super::{replace_related, Children, Detail, JiraIssue, JiraTransition};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,7 +16,7 @@ impl StatusChange {
         let address = before.url.clone();
         match reread {
             Some(issue) => StatusChange { before: address, issue, complete: true },
-            None => StatusChange { before: address, issue: JiraIssue { status: to.to.clone(), status_category: to.to_category.clone(), ..before.clone() }, complete: false },
+            None => StatusChange { before: address, issue: JiraIssue { status: to.to.clone(), status_category: to.to_category.clone(), status_id: to.to_id.clone(), ..before.clone() }, complete: false },
         }
     }
 
@@ -48,33 +50,96 @@ impl StatusChange {
         if self.is_about(&issue.url) {
             issue.status = self.issue.status.clone();
             issue.status_category = self.issue.status_category.clone();
+            issue.status_id = self.issue.status_id.clone();
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Before(String),
+    After(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    Change(StatusChange),
+    Place(Place),
+    Sprint(Option<i64>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Operation {
+    pub id: u64,
+    pub address: String,
+    pub edit: Edit,
+    pub confirmed: Option<u64>,
+    pub updated: Option<DateTime<Utc>>,
 }
 
 #[derive(Default)]
 pub struct Changes {
     clock: u64,
-    list: Vec<(u64, StatusChange)>,
+    list: Vec<Operation>,
 }
 
 impl Changes {
+    pub fn starting_at(clock: u64) -> Self {
+        Changes { clock, list: vec![] }
+    }
+
     pub fn tick(&mut self) -> u64 {
         self.clock += 1;
         self.clock
     }
 
+    pub fn operations(&self) -> &[Operation] {
+        &self.list
+    }
+
     pub fn push(&mut self, change: StatusChange) {
         if change.complete {
-            self.list.retain(|(_, c)| c.issue.url != change.issue.url);
+            self.list.retain(|o| o.confirmed.is_none() || !matches!(&o.edit, Edit::Change(c) if c.issue.url == change.issue.url));
         }
+        let id = self.tick();
+        let updated = change.issue.updated.filter(|_| change.complete);
+        self.list.push(Operation { id, address: change.issue.url.clone(), edit: Edit::Change(change), confirmed: Some(id), updated });
+    }
+
+    pub fn begin(&mut self, address: &str, edit: Edit) -> u64 {
+        let id = self.tick();
+        self.list.push(Operation { id, address: address.to_string(), edit, confirmed: None, updated: None });
+        id
+    }
+
+    pub fn confirm(&mut self, id: u64, updated: Option<DateTime<Utc>>) {
         let at = self.tick();
-        self.list.push((at, change));
+        if let Some(operation) = self.list.iter_mut().find(|o| o.id == id) {
+            operation.confirmed = Some(at);
+            operation.updated = updated;
+        }
+    }
+
+    pub fn refuse(&mut self, id: u64) {
+        self.list.retain(|o| o.id != id);
+    }
+
+    pub fn drop_places(&mut self) {
+        self.list.retain(|o| !matches!(o.edit, Edit::Place(_)));
+    }
+
+    pub fn loaded(&mut self, started: u64, updated: impl Fn(&str) -> Option<DateTime<Utc>>) {
+        self.list.retain(|o| {
+            let newer = o.confirmed.is_none_or(|at| at > started);
+            newer || o.updated.is_some_and(|mine| updated(&o.address).is_some_and(|theirs| theirs < mine))
+        });
     }
 
     pub fn apply_since(&self, started: u64, target: &mut JiraIssue) {
-        for (_, change) in self.list.iter().filter(|(at, _)| *at > started) {
-            change.apply(target);
+        for operation in self.list.iter().filter(|o| o.confirmed.is_some_and(|at| at > started)) {
+            if let Edit::Change(change) = &operation.edit {
+                change.apply(target);
+            }
         }
     }
 }
@@ -264,7 +329,7 @@ mod tests {
     }
 
     fn done() -> JiraTransition {
-        JiraTransition { id: "31".into(), name: "Finish".into(), to: "Done".into(), to_category: "done".into() }
+        JiraTransition { id: "31".into(), name: "Finish".into(), to: "Done".into(), to_category: "done".into(), ..Default::default() }
     }
 
     fn family(issues: Vec<JiraIssue>) -> Children {

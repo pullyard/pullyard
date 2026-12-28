@@ -32,6 +32,7 @@ pub mod sections;
 pub mod settings;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_customize;
 pub mod splash;
 pub mod stacks;
 pub mod tabstrip;

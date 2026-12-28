@@ -1939,6 +1939,6 @@ mod tests {
     fn status_menu_shows_why_the_list_is_missing() {
         assert_eq!(menu_note(&Err("Couldn’t reach acme_site.atlassian.net. Check your connection and try again.".into())).as_deref(), Some("Couldn’t reach acme__site.atlassian.net.\nCheck your connection and try again."));
         assert_eq!(menu_note(&Ok(vec![])).as_deref(), Some("No transitions available"));
-        assert_eq!(menu_note(&Ok(vec![JiraTransition { id: "1".into(), name: "Done".into(), to: "Done".into(), to_category: "done".into() }])), None);
+        assert_eq!(menu_note(&Ok(vec![JiraTransition { id: "1".into(), name: "Done".into(), to: "Done".into(), to_category: "done".into(), ..Default::default() }])), None);
     }
 }

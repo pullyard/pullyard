@@ -14,28 +14,28 @@ struct Palette {
 
 const BRAND_LIGHT: Palette = Palette {
     entries: &[
-        ("window", "#F7F5F0"),
-        ("sidebar", "#EFECE5"),
-        ("list", "#F3F1EC"),
-        ("panel", "#FDFCFA"),
+        ("window", "#F5F6F8"),
+        ("sidebar", "#EEF0F3"),
+        ("list", "#FAFBFC"),
+        ("panel", "#FFFFFF"),
         ("raised", "#FFFFFF"),
-        ("sunken", "#F1EEE8"),
-        ("bar", "#F5F3EE"),
-        ("line", "alpha(#1A2333, 0.12)"),
-        ("line_strong", "alpha(#1A2333, 0.20)"),
-        ("text", "#1A2333"),
-        ("muted", "#5F6B7E"),
-        ("dim", "#646C80"),
-        ("accent", "#2A8BC8"),
+        ("sunken", "#F0F2F5"),
+        ("bar", "#F3F4F7"),
+        ("line", "alpha(#14171F, 0.09)"),
+        ("line_strong", "alpha(#14171F, 0.16)"),
+        ("text", "#14171F"),
+        ("muted", "#4E5563"),
+        ("dim", "#5D6577"),
+        ("accent", "#1F74AD"),
         ("sky", brand::SKY.0),
-        ("violet", brand::VIOLET.0),
+        ("violet", "#6A57C8"),
         ("coral", brand::CORAL.0),
         ("green", brand::GREEN.0),
         ("red", "#C2412F"),
         ("amber", brand::AMBER.0),
         ("teal", "#23877A"),
         ("indigo", "#4E5BC4"),
-        ("slate", "#6B7486"),
+        ("slate", "#6B7280"),
         ("orange", "#C8691C"),
         ("selection", "#2F6FE0"),
         ("add_bg", "alpha(#2E8A57, 0.11)"),
@@ -44,7 +44,7 @@ const BRAND_LIGHT: Palette = Palette {
         ("add_text", "#1E5A3A"),
         ("del_text", "#7A2A20"),
         ("hunk_text", "#1F6E9E"),
-        ("gutter", "#687084"),
+        ("gutter", "#666C7A"),
         ("link", "#1F6FA3"),
         ("accent_fill", "#1D70A6"),
         ("coral_ink", "#B8412F"),
@@ -57,33 +57,57 @@ const BRAND_LIGHT: Palette = Palette {
         ("wake", "alpha(#1F6FA3, 0.55)"),
         ("add_word", "alpha(#2E8A57, 0.28)"),
         ("del_word", "alpha(#C2412F, 0.28)"),
+        ("overlay", "#FFFFFF"),
+        ("button", "#F3F4F7"),
+        ("card_line", "alpha(#14171F, 0.06)"),
+        ("hover", "alpha(#14171F, 0.04)"),
+        ("selected", "alpha(#14171F, 0.065)"),
+        ("ink_sky", "#1C6494"),
+        ("ink_accent", "#1C6494"),
+        ("ink_violet", "#6150B7"),
+        ("ink_coral", "#A73B2B"),
+        ("ink_green", "#246C44"),
+        ("ink_red", "#A83829"),
+        ("ink_amber", "#855613"),
+        ("ink_teal", "#1C6B61"),
+        ("ink_indigo", "#4A56BA"),
+        ("ink_slate", "#5A606C"),
+        ("ink_orange", "#934D15"),
+        ("ink_muted", "#4E5563"),
+        ("fill_violet", "#6A57C8"),
+        ("fill_amber", "#A16A1B"),
+        ("fill_teal", "#228478"),
+        ("fill_indigo", "#4E5BC4"),
+        ("fill_slate", "#6B7280"),
+        ("fill_orange", "#B55F19"),
+        ("fill_muted", "#4E5563"),
     ],
 };
 
 const BRAND_DARK: Palette = Palette {
     entries: &[
-        ("window", "#0C1220"),
-        ("sidebar", "#0A0F1B"),
-        ("list", "#0E1526"),
-        ("panel", "#101828"),
-        ("raised", "#152036"),
-        ("sunken", "#0A101C"),
-        ("bar", "#111A2C"),
-        ("line", "alpha(#A0AEC4, 0.14)"),
-        ("line_strong", "alpha(#A0AEC4, 0.22)"),
-        ("text", "#E6EBF2"),
-        ("muted", "#8693A8"),
-        ("dim", "#7D899F"),
+        ("window", "#0F1116"),
+        ("sidebar", "#0B0C10"),
+        ("list", "#0F1116"),
+        ("panel", "#121419"),
+        ("raised", "#191C22"),
+        ("sunken", "#0B0C10"),
+        ("bar", "#121419"),
+        ("line", "alpha(#E8EAF0, 0.08)"),
+        ("line_strong", "alpha(#E8EAF0, 0.15)"),
+        ("text", "#ECEEF2"),
+        ("muted", "#A3A8B4"),
+        ("dim", "#8D92A4"),
         ("accent", "#5BB8EC"),
         ("sky", brand::SKY.1),
-        ("violet", brand::VIOLET.1),
+        ("violet", "#9C8FE0"),
         ("coral", brand::CORAL.1),
         ("green", brand::GREEN.1),
         ("red", "#E8746A"),
         ("amber", brand::AMBER.1),
         ("teal", "#56C2B0"),
         ("indigo", "#8C97E8"),
-        ("slate", "#939CB0"),
+        ("slate", "#959AA8"),
         ("orange", "#F0904A"),
         ("selection", "#2457CF"),
         ("add_bg", "alpha(#5DBE8A, 0.10)"),
@@ -92,7 +116,7 @@ const BRAND_DARK: Palette = Palette {
         ("add_text", "#C2E9D2"),
         ("del_text", "#F3C4BE"),
         ("hunk_text", "#8CCBEE"),
-        ("gutter", "#7D899F"),
+        ("gutter", "#848A9B"),
         ("link", "#5BB8EC"),
         ("accent_fill", "#1D70A6"),
         ("coral_ink", "#EE6F5F"),
@@ -105,6 +129,30 @@ const BRAND_DARK: Palette = Palette {
         ("wake", "alpha(#7DD3FC, 0.75)"),
         ("add_word", "alpha(#5DBE8A, 0.30)"),
         ("del_word", "alpha(#E8746A, 0.30)"),
+        ("overlay", "#191C22"),
+        ("button", "#22262E"),
+        ("card_line", "alpha(#E8EAF0, 0.06)"),
+        ("hover", "alpha(#ECEEF2, 0.045)"),
+        ("selected", "alpha(#ECEEF2, 0.075)"),
+        ("ink_sky", "#5BB8EC"),
+        ("ink_accent", "#5BB8EC"),
+        ("ink_violet", "#9D91E0"),
+        ("ink_coral", "#EF7667"),
+        ("ink_green", "#5DBE8A"),
+        ("ink_red", "#E97A70"),
+        ("ink_amber", "#E8B44C"),
+        ("ink_teal", "#56C2B0"),
+        ("ink_indigo", "#8C97E8"),
+        ("ink_slate", "#979CA9"),
+        ("ink_orange", "#F0904A"),
+        ("ink_muted", "#A3A8B4"),
+        ("fill_violet", "#6A57C8"),
+        ("fill_amber", "#A16A1B"),
+        ("fill_teal", "#228478"),
+        ("fill_indigo", "#4E5BC4"),
+        ("fill_slate", "#6B7280"),
+        ("fill_orange", "#B55F19"),
+        ("fill_muted", "#4E5563"),
     ],
 };
 
@@ -246,8 +294,57 @@ fn current_palette() -> &'static Palette {
     }
 }
 
+fn entry(palette: &'static Palette, name: &str) -> Option<&'static str> {
+    palette.entries.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
 pub fn token_hex(name: &str) -> Option<&'static str> {
-    current_palette().entries.iter().find(|(k, _)| *k == name).map(|(_, v)| *v).filter(|v| v.starts_with('#'))
+    entry(current_palette(), name).filter(|v| v.starts_with('#'))
+}
+
+fn brand_palette(dark: bool) -> &'static Palette {
+    if dark {
+        &BRAND_DARK
+    } else {
+        &BRAND_LIGHT
+    }
+}
+
+pub fn brand_hex(name: &str, dark: bool) -> &'static str {
+    entry(brand_palette(dark), name).filter(|v| v.starts_with('#')).unwrap_or("#808080")
+}
+
+pub fn brand_web(name: &str, dark: bool) -> String {
+    web_color(entry(brand_palette(dark), name).unwrap_or("#808080"))
+}
+
+fn web_color(value: &str) -> String {
+    let Some((hex, opacity)) = value.strip_prefix("alpha(").and_then(|v| v.strip_suffix(')')).and_then(|v| v.split_once(", ")) else { return value.to_string() };
+    let (r, g, b) = brand::rgb(hex);
+    let byte = |v: f64| (v * 255.0).round() as u8;
+    format!("rgba({},{},{},{opacity})", byte(r), byte(g), byte(b))
+}
+
+fn role_css(brand: bool) -> String {
+    let mut css = String::new();
+    for name in ACCENTS {
+        let (fill, on) = fill_token(name);
+        let (ink, fg, fill, on) = if brand {
+            let ink = format!("ink_{name}");
+            let own = format!("fill_{name}");
+            if entry(&BRAND_LIGHT, &own).is_some() {
+                (ink.clone(), ink, own, "on_fill")
+            } else {
+                (ink.clone(), ink, fill.to_string(), on)
+            }
+        } else {
+            (ink_token(name).to_string(), name.to_string(), fill.to_string(), on)
+        };
+        css.push_str(&format!("@define-color sy_as_ink_{name} @sy_{ink};\n@define-color sy_as_text_{name} @sy_{fg};\n@define-color sy_as_fill_{name} @sy_{fill};\n@define-color sy_as_on_{name} @sy_{on};\n"));
+        let (decor, decor_ink) = if brand { ("muted", "muted") } else { (*name, ink_token(name)) };
+        css.push_str(&format!("@define-color sy_decor_{name} @sy_{decor};\n@define-color sy_decor_ink_{name} @sy_{decor_ink};\n"));
+    }
+    css
 }
 
 fn palette_css() -> String {
@@ -279,7 +376,16 @@ fn palette_css() -> String {
         css.push_str("@define-color sy_line alpha(@sy_text, 0.45);\n@define-color sy_line_strong alpha(@sy_text, 0.65);\n@define-color sy_muted alpha(@sy_text, 0.85);\n@define-color sy_dim @sy_muted;\n@define-color sy_gutter @sy_muted;\n@define-color sy_harbor_line alpha(@sy_accent, 0.45);\n");
         css.push_str(".chip, .status-chip { border: 1px solid alpha(currentColor, 0.6); }\n.refresh-pill { border: 1px solid @sy_line_strong; }\n");
     }
-    css.push_str("@define-color sy_hover alpha(@sy_text, 0.05);\n@define-color sy_ring @sy_line_strong;\n@define-color sy_on_accent @accent_fg_color;\n@define-color sy_on_fill #FFFFFF;\n");
+    css.push_str("@define-color sy_ring @sy_line_strong;\n@define-color sy_on_accent @accent_fg_color;\n@define-color sy_on_fill #FFFFFF;\n");
+    css.push_str(&role_css(brand));
+    for (name, mark) in [("violet", mark_violet), ("sky", mark_sky), ("coral", mark_coral)] {
+        css.push_str(&format!("@define-color sy_glow_{name} {};\n", if brand { "transparent" } else { mark }));
+    }
+    if brand {
+        css.push_str("@define-color sy_sidebar_selected @sy_selected;\n@define-color sy_badge @sy_accent_fill;\n@define-color sy_on_badge @sy_on_fill;\nlist.boxed-list, .card { box-shadow: 0 0 0 1px @sy_card_line; }\n");
+    } else {
+        css.push_str("@define-color sy_hover alpha(@sy_text, 0.05);\n@define-color sy_selected alpha(@sy_text, 0.10);\n@define-color sy_sidebar_selected alpha(@sy_text, 0.07);\n@define-color sy_card_line transparent;\n@define-color sy_badge @sy_accent;\n@define-color sy_on_badge @sy_on_accent;\n");
+    }
     if brand {
         let overrides = [
             ("window_bg_color", "@sy_window", "--window-bg-color"),
@@ -291,15 +397,15 @@ fn palette_css() -> String {
             ("sidebar_bg_color", "@sy_sidebar", "--sidebar-bg-color"),
             ("sidebar_fg_color", "@sy_text", "--sidebar-fg-color"),
             ("secondary_sidebar_bg_color", "@sy_list", "--secondary-sidebar-bg-color"),
-            ("card_bg_color", "@sy_raised", "--card-bg-color"),
+            ("card_bg_color", if dark { "alpha(@sy_text, 0.045)" } else { "@sy_raised" }, "--card-bg-color"),
             ("card_fg_color", "@sy_text", "--card-fg-color"),
-            ("popover_bg_color", "@sy_raised", "--popover-bg-color"),
+            ("popover_bg_color", "@sy_overlay", "--popover-bg-color"),
             ("popover_fg_color", "@sy_text", "--popover-fg-color"),
-            ("dialog_bg_color", "@sy_panel", "--dialog-bg-color"),
+            ("dialog_bg_color", "@sy_overlay", "--dialog-bg-color"),
             ("dialog_fg_color", "@sy_text", "--dialog-fg-color"),
             ("accent_bg_color", "@sy_accent_fill", "--accent-bg-color"),
             ("accent_color", "@sy_link", "--accent-color"),
-            ("destructive_bg_color", "@sy_red", "--destructive-bg-color"),
+            ("destructive_bg_color", "@sy_red_fill", "--destructive-bg-color"),
             ("success_color", "@sy_green", "--success-color"),
             ("warning_color", "@sy_amber", "--warning-color"),
             ("error_color", "@sy_red", "--error-color"),
@@ -337,18 +443,19 @@ const APP_CSS: &str = r#"
 .sy-sunken { background-color: @sy_sunken; border-radius: 8px; }
 .sy-raised { background-color: @sy_raised; border-radius: 10px; }
 .sy-line { background-color: @sy_line; min-height: 1px; min-width: 1px; }
-.sy-card { background-color: @sy_raised; border-radius: 12px; padding: 14px; }
-.sy-card-flat { background-color: @sy_raised; border-radius: 10px; }
+.sy-card { background-color: @sy_raised; border-radius: 12px; padding: 14px; box-shadow: 0 0 0 1px @sy_card_line; }
+.sy-card-flat { background-color: @sy_raised; border-radius: 10px; box-shadow: 0 0 0 1px @sy_card_line; }
+dialog .sy-card, dialog .sy-card-flat, dialog .sy-raised { background-color: @card_bg_color; }
 list.sy-list, listview.sy-list { background-color: transparent; }
 list.sy-list > row { padding: 8px 12px; margin: 0 8px; border-bottom: 1px solid @sy_line; }
-list.sy-list > row:selected { background-color: alpha(@sy_text, 0.10); border-radius: 10px; border-bottom-color: transparent; }
+list.sy-list > row:selected { background-color: @sy_selected; border-radius: 10px; border-bottom-color: transparent; }
 list.sy-list:focus-within > row:selected { background-color: @sy_selection; color: @sy_on_accent; }
 list.sy-list:focus-within > row:selected .sy-muted, list.sy-list:focus-within > row:selected .sy-dim { color: alpha(@sy_on_accent, 0.75); }
 list.sy-list:focus-within > row:selected .sy-text { color: @sy_on_accent; }
 list.sy-plain > row { padding: 4px 10px; }
 list.sy-sidebar-list { background-color: transparent; }
 list.sy-sidebar-list > row { padding: 5px 8px; margin: 1px 6px; border-radius: 7px; }
-list.sy-sidebar-list > row:selected { background-color: alpha(@sy_text, 0.07); box-shadow: inset 3px 0 @sy_accent; }
+list.sy-sidebar-list > row:selected { background-color: @sy_sidebar_selected; box-shadow: inset 3px 0 @sy_accent; }
 .sy-section-title { font-size: 0.86em; font-weight: 600; color: @sy_dim; margin: 12px 14px 4px 16px; }
 .sy-count { color: @sy_muted; font-feature-settings: "tnum"; }
 .chip { padding: 1px 7px; border-radius: 999px; font-size: 0.82em; font-weight: 500; }
@@ -453,7 +560,7 @@ listview.stack-list > row { padding: 0; margin: 1px 0; background: none; }
 .chat-jump:active { transform: scale(0.92); }
 .chat-jump.fresh { animation: sy-jump-pulse 1.6s ease-in-out infinite; }
 @keyframes sy-jump-pulse { 0% { border-color: alpha(@sy_violet, 0.45); } 50% { border-color: @sy_sky; } 100% { border-color: alpha(@sy_violet, 0.45); } }
-.chat-jump-badge { background-color: @sy_violet; color: @sy_on_accent; border-radius: 9px; min-width: 18px; min-height: 18px; padding: 0 5px; font-size: 10px; font-weight: 700; border: 2px solid @sy_panel; }
+.chat-jump-badge { background-color: @sy_as_fill_violet; color: @sy_as_on_violet; border-radius: 9px; min-width: 18px; min-height: 18px; padding: 0 5px; font-size: 10px; font-weight: 700; border: 2px solid @sy_panel; }
 .chat-pr-card { background-color: alpha(@sy_violet, 0.08); border: 1px solid alpha(@sy_violet, 0.25); border-radius: 10px; padding: 12px; }
 .chat-todo { background-color: alpha(@sy_text, 0.03); border: 1px solid @sy_line; border-radius: 10px; }
 .chat-todo-head { padding: 6px 10px; border-radius: 10px; }
@@ -506,9 +613,18 @@ list.sy-list > row:hover:not(:selected) { background-color: @sy_hover; border-ra
 .sy-sidebar-glyph { color: @sy_muted; }
 list.sy-sidebar-list > row:selected .sy-sidebar-glyph { color: @sy_text; }
 .sy-sidebar-badge { padding: 0 7px; min-width: 10px; border-radius: 999px; background-color: alpha(@sy_text, 0.07); color: @sy_muted; font-size: 0.8em; font-weight: 600; font-feature-settings: "tnum"; }
-.sy-sidebar-badge.attention { background-color: @sy_accent; color: @sy_on_accent; }
+.sy-sidebar-badge.attention { background-color: @sy_badge; color: @sy_on_badge; }
+.sy-sidebar-badge.rail { padding: 0 4px; min-width: 8px; font-size: 0.68em; }
+.sy-sidebar-badge.rail.quiet { padding: 0; min-width: 7px; min-height: 7px; font-size: 1px; background-color: @sy_muted; }
+.sy-rail-separator { margin: 8px 16px; }
+.sy-rail-toggle { padding: 4px 8px; margin: 0 6px 6px 6px; min-height: 24px; font-weight: normal; }
+.user-footer.rail { padding: 8px 4px; }
+.user-footer.rail button { padding: 4px; min-width: 26px; min-height: 26px; }
+.sy-reorder:drop(active) { box-shadow: inset 0 2px @sy_accent; }
+.sy-customize-row { padding: 6px 12px; }
+.sy-customize-off { opacity: 0.45; }
 button.comment-send:disabled { background-color: alpha(@sy_text, 0.08); color: @sy_dim; }
-.onboarding { background-color: @sy_window; background-image: linear-gradient(135deg, alpha(@sy_mark_violet, 0.12), alpha(@sy_mark_sky, 0.08) 45%, alpha(@sy_mark_coral, 0.10)); background-size: 260% 260%; animation: sy-drift 24s ease-in-out infinite alternate; }
+.onboarding { background-color: @sy_window; background-image: linear-gradient(135deg, alpha(@sy_glow_violet, 0.12), alpha(@sy_glow_sky, 0.08) 45%, alpha(@sy_glow_coral, 0.10)); background-size: 260% 260%; animation: sy-drift 24s ease-in-out infinite alternate; }
 @keyframes sy-drift { from { background-position: 0% 30%; } to { background-position: 100% 70%; } }
 .onboarding-title { font-size: 32px; font-weight: 700; color: @sy_text; }
 .onboarding-tagline { font-size: 1.05em; color: @sy_muted; }
@@ -527,7 +643,7 @@ button.comment-send:disabled { background-color: alpha(@sy_text, 0.08); color: @
 button.status-chip-button { padding: 0; min-height: 0; min-width: 0; border-radius: 999px; background: none; box-shadow: none; }
 .keycap { font-family: monospace; font-size: 0.82em; font-weight: 500; padding: 1px 6px; border-radius: 5px; background-color: @sy_raised; border: 1px solid @sy_line_strong; color: @sy_muted; }
 .harbor-water { min-height: 2px; border-radius: 2px; background-color: @sy_harbor_line; }
-.empty-hero { background-image: radial-gradient(circle at 30% 20%, alpha(@sy_mark_violet, 0.07), transparent 45%), radial-gradient(circle at 75% 35%, alpha(@sy_mark_sky, 0.07), transparent 45%), radial-gradient(circle at 50% 85%, alpha(@sy_mark_coral, 0.05), transparent 50%); }
+.empty-hero { background-image: radial-gradient(circle at 30% 20%, alpha(@sy_glow_violet, 0.07), transparent 45%), radial-gradient(circle at 75% 35%, alpha(@sy_glow_sky, 0.07), transparent 45%), radial-gradient(circle at 50% 85%, alpha(@sy_glow_coral, 0.05), transparent 50%); }
 .wake-bar { min-height: 2px; background-image: linear-gradient(90deg, transparent, @sy_wake, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: sy-wake 1.4s ease-in-out infinite; }
 @keyframes sy-wake { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .next-card { background-color: @sy_raised; border: 1px solid @sy_line; border-radius: 10px; padding: 12px 14px; }
@@ -567,7 +683,7 @@ button.welcome-cta { background-color: @sy_coral_fill; color: @sy_on_coral; anim
 @keyframes sy-cta-glow { from { box-shadow: 0 0 0 0 alpha(#F07563, 0.0); } to { box-shadow: 0 0 18px 2px alpha(#F07563, 0.55); } }
 "#;
 
-pub fn ink_token(name: &str) -> &str {
+fn ink_token(name: &str) -> &str {
     match name {
         "coral" => "coral_ink",
         "amber" => "amber_ink",
@@ -576,7 +692,7 @@ pub fn ink_token(name: &str) -> &str {
     }
 }
 
-pub fn fill_token(name: &str) -> (&str, &str) {
+fn fill_token(name: &str) -> (&str, &str) {
     match name {
         "coral" => ("coral_fill", "on_coral"),
         "green" => ("green_fill", "on_fill"),
@@ -589,10 +705,8 @@ pub fn fill_token(name: &str) -> (&str, &str) {
 fn color_css() -> String {
     let mut css = String::new();
     for name in ACCENTS {
-        let ink = ink_token(name);
-        let (fill, on) = fill_token(name);
         css.push_str(&format!(
-            ".fg-{name} {{ color: @sy_{name}; }}\n.ink-{name} {{ color: @sy_{ink}; }}\n.bg-{name} {{ background-color: alpha(@sy_{name}, 0.12); }}\n.tile-{name} {{ background-color: alpha(@sy_{name}, 0.14); color: @sy_{name}; }}\n.chip.{name}, .status-chip.{name} {{ background-color: alpha(@sy_{ink}, 0.12); color: @sy_{ink}; }}\n.status-chip.{name}:hover {{ background-color: alpha(@sy_{ink}, 0.20); }}\n.state-dot.{name} {{ background-color: alpha(@sy_{name}, 0.15); color: @sy_{name}; }}\n.state-pill.{name} {{ background-color: @sy_{fill}; color: @sy_{on}; }}\n.banner-box.{name} {{ background-color: alpha(@sy_{name}, 0.08); }}\nbutton.tint-{name} {{ background-color: @sy_{fill}; color: @sy_{on}; }}\nbutton.tint-{name}:hover {{ background-color: shade(@sy_{fill}, 1.06); }}\nbutton.tint-{name}:active {{ background-color: shade(@sy_{fill}, 0.92); }}\nbutton.tint-{name}:disabled {{ opacity: 0.4; }}\n.edge-{name} {{ background-color: @sy_{name}; min-width: 3px; border-radius: 2px; }}\n"
+            ".fg-{name} {{ color: @sy_{name}; }}\nlabel.fg-{name} {{ color: @sy_as_text_{name}; }}\n.ink-{name} {{ color: @sy_as_ink_{name}; }}\n.bg-{name} {{ background-color: alpha(@sy_{name}, 0.12); }}\n.tile-{name} {{ background-color: alpha(@sy_{name}, 0.14); color: @sy_as_text_{name}; }}\n.chip.{name}, .status-chip.{name} {{ background-color: alpha(@sy_as_ink_{name}, 0.12); color: @sy_as_ink_{name}; }}\n.status-chip.{name}:hover {{ background-color: alpha(@sy_as_ink_{name}, 0.20); }}\n.state-dot.{name} {{ background-color: alpha(@sy_{name}, 0.15); color: @sy_as_text_{name}; }}\n.state-pill.{name} {{ background-color: @sy_as_fill_{name}; color: @sy_as_on_{name}; }}\n.banner-box.{name} {{ background-color: alpha(@sy_{name}, 0.08); }}\nbutton.tint-{name} {{ background-color: @sy_as_fill_{name}; color: @sy_as_on_{name}; }}\nbutton.tint-{name}:hover {{ background-color: shade(@sy_as_fill_{name}, 1.06); }}\nbutton.tint-{name}:active {{ background-color: shade(@sy_as_fill_{name}, 0.92); }}\nbutton.tint-{name}:disabled {{ opacity: 0.4; }}\n.decor.fg-{name} {{ color: @sy_decor_{name}; }}\nlabel.decor.fg-{name} {{ color: @sy_decor_{name}; }}\n.decor.tile-{name} {{ background-color: alpha(@sy_decor_{name}, 0.14); color: @sy_decor_{name}; }}\n.decor.chip.{name}, .decor.status-chip.{name} {{ background-color: alpha(@sy_decor_ink_{name}, 0.12); color: @sy_decor_ink_{name}; }}\n.edge-{name} {{ background-color: @sy_{name}; min-width: 3px; border-radius: 2px; }}\n"
         ));
     }
     for name in ["green", "sky", "muted"] {
@@ -702,5 +816,110 @@ pub fn project_color(name: &str) -> &'static str {
         "PINK" => "coral",
         "PURPLE" => "violet",
         _ => "slate",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Rgb = (f64, f64, f64);
+
+    fn solid(name: &str, dark: bool) -> Rgb {
+        brand::rgb(brand_hex(name, dark))
+    }
+
+    fn over(top: Rgb, under: Rgb, opacity: f64) -> Rgb {
+        let mix = |a: f64, b: f64| a * opacity + b * (1.0 - opacity);
+        (mix(top.0, under.0), mix(top.1, under.1), mix(top.2, under.2))
+    }
+
+    fn layered(name: &str, under: Rgb, dark: bool) -> Rgb {
+        let value = entry(brand_palette(dark), name).unwrap();
+        let (hex, opacity) = value.strip_prefix("alpha(").and_then(|v| v.strip_suffix(')')).and_then(|v| v.split_once(", ")).unwrap();
+        over(brand::rgb(hex), under, opacity.parse().unwrap())
+    }
+
+    fn contrast(a: Rgb, b: Rgb) -> f64 {
+        let linear = |v: f64| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let light = |c: Rgb| 0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2);
+        let (a, b) = (light(a), light(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    fn surfaces(dark: bool) -> Vec<Rgb> {
+        let mut out = vec![];
+        for name in ["window", "list", "panel", "raised", "overlay"] {
+            let base = solid(name, dark);
+            out.extend([base, layered("hover", base, dark)]);
+        }
+        out.push(layered("selected", solid("list", dark), dark));
+        out
+    }
+
+    #[test]
+    fn body_text_is_readable_on_every_surface() {
+        for dark in [false, true] {
+            let sidebar = solid("sidebar", dark);
+            let mut all = surfaces(dark);
+            all.extend([solid("sunken", dark), solid("bar", dark), sidebar, layered("hover", sidebar, dark)]);
+            for name in ["text", "muted", "dim"] {
+                for s in &all {
+                    let ratio = contrast(solid(name, dark), *s);
+                    assert!(ratio >= 4.5, "{name} dark={dark} {ratio:.2}");
+                }
+            }
+            for name in ["text", "muted"] {
+                assert!(contrast(solid(name, dark), layered("selected", sidebar, dark)) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn inks_are_readable_on_their_own_tint() {
+        for dark in [false, true] {
+            for name in ACCENTS {
+                let ink = solid(&format!("ink_{name}"), dark);
+                for s in surfaces(dark) {
+                    let ratio = contrast(ink, over(ink, s, 0.12)).min(contrast(ink, s));
+                    assert!(ratio >= 4.5, "{name} dark={dark} {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn diff_gutter_is_readable_on_changed_lines() {
+        for dark in [false, true] {
+            let panel = solid("panel", dark);
+            for line in ["add_bg", "del_bg", "hunk_bg"] {
+                assert!(contrast(solid("gutter", dark), layered(line, panel, dark)) >= 4.5, "{line} dark={dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn fills_carry_their_label() {
+        for dark in [false, true] {
+            for name in ACCENTS {
+                let own = format!("fill_{name}");
+                let (fill, on) = if entry(brand_palette(dark), &own).is_some() { (own.as_str(), "on_fill") } else { fill_token(name) };
+                let label = if on == "on_fill" { (1.0, 1.0, 1.0) } else { solid(on, dark) };
+                assert!(contrast(label, solid(fill, dark)) >= 4.5, "{name} dark={dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn palettes_define_the_same_tokens() {
+        let names = |p: &Palette| p.entries.iter().map(|(k, _)| *k).collect::<Vec<_>>();
+        assert_eq!(names(&BRAND_LIGHT), names(&BRAND_DARK));
+        assert_eq!(names(&SYSTEM_LIGHT), names(&SYSTEM_DARK));
+    }
+
+    #[test]
+    fn colours_are_written_for_the_web_view() {
+        assert_eq!(web_color("#14171F"), "#14171F");
+        assert_eq!(web_color("alpha(#14171F, 0.09)"), "rgba(20,23,31,0.09)");
     }
 }

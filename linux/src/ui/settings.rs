@@ -35,7 +35,7 @@ fn switch(title: &str, subtitle: Option<&str>, active: bool, on_change: impl Fn(
 fn group(title: &str, icon_name: &str, color: &str) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::new();
     g.set_title(title);
-    g.set_header_suffix(Some(&icon_tile(icon_name, color, 18)));
+    g.set_header_suffix(Some(&decor(icon_tile(icon_name, color, 18))));
     g
 }
 
@@ -435,6 +435,16 @@ pub fn show() {
     });
     text_size.set_subtitle("Also Ctrl++ and Ctrl+− in the main window");
     appearance.add(&text_size);
+    if app::get().state.borrow().phase == app::Phase::LoggedIn {
+        let row = adw::ActionRow::new();
+        row.set_title("Sidebar");
+        row.set_subtitle("Show, hide and reorder rows and sections");
+        let customize = button(super::sidebar::CUSTOMIZE);
+        customize.set_valign(gtk::Align::Center);
+        customize.connect_clicked(|_| super::sidebar_customize::show());
+        row.add_suffix(&customize);
+        appearance.add(&row);
+    }
     page.add(&appearance);
     page.add(&account_group(&dialog));
 

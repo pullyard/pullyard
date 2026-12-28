@@ -41,7 +41,7 @@ struct ReposList {
 fn repo_row(r: &RepoSummary) -> gtk::Box {
     let b = hbox(9);
     margins(&b, 4, 0, 4, 0);
-    let tile = icon_tile(if r.is_private { "sy-lock-symbolic" } else { "sy-repo-symbolic" }, if r.is_archived { "slate" } else { "teal" }, 22);
+    let tile = decor(icon_tile(if r.is_private { "sy-lock-symbolic" } else { "sy-repo-symbolic" }, if r.is_archived { "slate" } else { "teal" }, 22));
     tile.set_valign(gtk::Align::Start);
     b.append(&tile);
     let col = vbox(3);
@@ -77,8 +77,8 @@ fn repo_row(r: &RepoSummary) -> gtk::Box {
     }
     let stat = |icon_name: &str, n: i64, color: &str| {
         let s = hbox(3);
-        s.append(&colored_icon(icon_name, 11, color));
-        s.append(&label_with(&n.to_string(), &[&format!("fg-{color}"), "sy-small"]));
+        s.append(&decor(colored_icon(icon_name, 11, color)));
+        s.append(&decor(label_with(&n.to_string(), &[&format!("fg-{color}"), "sy-small"])));
         s
     };
     if r.pull_requests.total_count > 0 {
@@ -1412,7 +1412,7 @@ impl CodeBrowser {
     fn file_header(self: &Rc<Self>, path: &str, file: Option<&FileContent>) -> gtk::Box {
         let b = hbox(10);
         margins(&b, 8, 12, 8, 12);
-        b.append(&icon_tile("sy-file-symbolic", "sky", 20));
+        b.append(&decor(icon_tile("sy-file-symbolic", "sky", 20)));
         let l = label_with(path, &["sy-mono", "sy-text", "sy-bold"]);
         l.set_ellipsize(gtk::pango::EllipsizeMode::Start);
         l.set_selectable(true);
@@ -1776,7 +1776,7 @@ impl RepoDetail {
         let info = self.info.borrow().clone();
         let card = hbox(12);
         card.add_css_class("sy-card");
-        let tile = icon_tile(if info.as_ref().map(|i| i.is_private).unwrap_or(false) { "sy-lock-symbolic" } else { "sy-repo-symbolic" }, "teal", 36);
+        let tile = decor(icon_tile(if info.as_ref().map(|i| i.is_private).unwrap_or(false) { "sy-lock-symbolic" } else { "sy-repo-symbolic" }, "teal", 36));
         tile.set_valign(gtk::Align::Start);
         card.append(&tile);
         let col = vbox(4);
@@ -1795,10 +1795,10 @@ impl RepoDetail {
         }
         if let Some(i) = &info {
             let chips = hbox(6);
-            chips.append(&chip(&i.stargazer_count.to_string(), "amber", Some("sy-star-symbolic"), false));
-            chips.append(&chip(&i.fork_count.to_string(), "sky", Some("sy-branch-symbolic"), false));
+            chips.append(&decor(chip(&i.stargazer_count.to_string(), "amber", Some("sy-star-symbolic"), false)));
+            chips.append(&decor(chip(&i.fork_count.to_string(), "sky", Some("sy-branch-symbolic"), false)));
             if let Some(b) = &i.default_branch_ref {
-                chips.append(&chip(&b.name, "teal", Some("sy-branch-symbolic"), true));
+                chips.append(&decor(chip(&b.name, "teal", Some("sy-branch-symbolic"), true)));
             }
             chips.append(&super::jira::repo_chip(&self.repo));
             col.append(&chips);
