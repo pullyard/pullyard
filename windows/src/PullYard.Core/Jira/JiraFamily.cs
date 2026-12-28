@@ -25,6 +25,10 @@ public static class JiraFamily
 
     public static JiraIssue Replace(JiraIssue owner, JiraIssue updated)
     {
+        var related = owner.Parent?.Url == updated.Url
+            || owner.Subtasks?.Any(i => i.Url == updated.Url) == true
+            || owner.Links?.Any(l => l.Issue.Url == updated.Url) == true;
+        if (!related) return owner;
         JiraIssue Row(JiraIssue row) => row.Url != updated.Url ? row : row with
         {
             Summary = updated.Summary,

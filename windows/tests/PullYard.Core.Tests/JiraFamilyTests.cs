@@ -234,6 +234,7 @@ public class JiraFamilyTests : IDisposable
         Assert.True(changes.Fresh(old, started).IsDone);
         Assert.False(changes.Fresh(owner, changes.Version).Subtasks![1].IsDone);
         Assert.Null(changes.Since(old.Url, changes.Version));
+        Assert.Same(owner, JiraFamily.Replace(owner, old with { Url = "https://beta.atlassian.net/browse/WEB-44" }));
     }
 
     [Fact]

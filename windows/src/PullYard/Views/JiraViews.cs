@@ -928,6 +928,8 @@ public static class JiraMove
 {
     private static readonly HashSet<string> running = new();
 
+    public static event Action<string>? Changed;
+
     public static bool IsRunning(JiraIssue issue) => running.Contains(issue.Url);
 
     public static JiraClient? Client(JiraIssue issue) =>
@@ -937,6 +939,7 @@ public static class JiraMove
     {
         if (Client(issue) is not { } client) return (null, Unavailable(issue));
         if (!running.Add(issue.Url)) return (null, null);
+        Changed?.Invoke(issue.Url);
         JiraIssue? updated = null;
         try
         {
@@ -952,6 +955,7 @@ public static class JiraMove
         finally
         {
             running.Remove(issue.Url);
+            Changed?.Invoke(issue.Url);
         }
         return (updated, null);
     }
@@ -988,8 +992,7 @@ public sealed class JiraStatusButton : Button
         {
             if (moving == value) return;
             moving = value;
-            if (!moving) transitions = null;
-            RenderStatus();
+            Sync();
         }
     }
 
@@ -1013,13 +1016,34 @@ public sealed class JiraStatusButton : Button
         VerticalAlignment = VerticalAlignment.Center;
         Ui.Tip(this, L.T("Jira_ChangeStatus", "Change status"));
         Ui.Named(this, issue.Status, L.T("Jira_ChangeStatus", "Change status"));
+        Loaded += (_, _) =>
+        {
+            JiraMove.Changed -= OnMove;
+            JiraMove.Changed += OnMove;
+            RenderStatus();
+        };
+        Unloaded += (_, _) => JiraMove.Changed -= OnMove;
         RenderStatus();
+    }
+
+    private void OnMove(string url)
+    {
+        if (url == issue.Url) Sync();
+    }
+
+    private void Sync()
+    {
+        if (!Busy) transitions = null;
+        RenderStatus();
+        if (Flyout is not { IsOpen: true }) return;
+        RenderTransitions();
+        LoadTransitions().Forget();
     }
 
     private void RenderStatus()
     {
-        Content = JiraUi.StatusPill(issue.Status, issue.StatusCategory, chevron: true, busy: moving);
-        IsHitTestVisible = !moving;
+        Content = JiraUi.StatusPill(issue.Status, issue.StatusCategory, chevron: true, busy: Busy);
+        IsHitTestVisible = !Busy;
     }
 
     private void RenderTransitions()

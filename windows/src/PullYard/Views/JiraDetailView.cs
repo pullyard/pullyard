@@ -296,6 +296,7 @@ public sealed class JiraDetailDialog : Grid
         public bool LoadingChildren { get; set; }
         public bool Moving { get; set; }
         public string? MoveError { get; set; }
+        public bool MoveErrorUnseen { get; set; }
 
         public bool Loaded => Detail?.State == JiraDetailState.Loaded;
         public bool NoAccess => Detail?.State == JiraDetailState.NoAccess;
@@ -479,6 +480,7 @@ public sealed class JiraDetailDialog : Grid
         dialog.Opened -= OnOpened;
         dialog.Closing -= OnClosing;
         if (ReferenceEquals(current, this)) current = null;
+        foreach (var entry in entries.Values.Distinct().Where(e => e.MoveErrorUnseen)) JiraMove.Toast(entry.Issue, entry.MoveError);
         finished.TrySetResult();
     }
 
@@ -667,6 +669,7 @@ public sealed class JiraDetailDialog : Grid
             return;
         }
         entry.MoveError = failure;
+        entry.MoveErrorUnseen = !closing;
         if (closing) JiraMove.Toast(entry.Issue, failure);
         else if (ReferenceEquals(entry, shown))
         {
@@ -678,14 +681,19 @@ public sealed class JiraDetailDialog : Grid
     private void Apply(JiraIssue updated)
     {
         changes.Add(updated);
+        var before = shown.Issue;
+        var changed = false;
         foreach (var entry in entries.Values.Distinct())
         {
             if (entry.Issue.Url == updated.Url) entry.MoveError = null;
             entry.Issue = entry.Issue.Url == updated.Url ? updated : JiraFamily.Replace(entry.Issue, updated);
-            if (entry.Children is { } children)
+            if (entry.Children is { } children && children.Issues.Any(i => i.Url == updated.Url))
+            {
+                changed |= ReferenceEquals(entry, shown);
                 entry.Children = children with { Issues = children.Issues.Select(i => i.Url == updated.Url ? updated : i).ToList() };
+            }
         }
-        Refresh(shown, RenderAll);
+        if (changed || !ReferenceEquals(before, shown.Issue)) Refresh(shown, RenderAll);
     }
 
     private void RenderAll()
@@ -769,9 +777,16 @@ public sealed class JiraDetailDialog : Grid
         var entry = shown;
         var issue = entry.Issue;
         JiraUi.ShowError(statusError, entry.MoveError, announce: false);
+        entry.MoveErrorUnseen = false;
+        var old = statusHost.Child as JiraStatusButton;
+        if (entry.Loaded && issue.Status.Length > 0 && old is not null && ReferenceEquals(old.Issue, issue))
+        {
+            old.Moving = entry.Moving;
+            return;
+        }
+        old?.Flyout?.Hide();
         if (issue.Status.Length == 0) statusHost.Child = null;
         else if (!entry.Loaded) statusHost.Child = JiraUi.StatusPill(issue.Status, issue.StatusCategory, busy: entry.Moving);
-        else if (statusHost.Child is JiraStatusButton button && ReferenceEquals(button.Issue, issue)) button.Moving = entry.Moving;
         else statusHost.Child = new JiraStatusButton(issue, t => Move(entry, t).Forget(), entry.Moving);
     }
 
