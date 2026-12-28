@@ -357,9 +357,15 @@ public static class JiraUi
         var dot = busy
             ? (UIElement)Ui.Spinner(10)
             : new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), Background = Palette.Brush(color), VerticalAlignment = VerticalAlignment.Center };
-        var label = Ui.Text(status.ToUpperInvariant(), 11.5, color, FontWeights.Bold);
+        var ink = category switch
+        {
+            "done" => "doneInk",
+            "indeterminate" => "progressInk",
+            _ => "todoInk"
+        };
+        var label = Ui.Text(status.ToUpperInvariant(), 11.5, ink, FontWeights.Bold);
         label.MaxWidth = 200;
-        var row = Ui.H(5, dot, label, chevron ? Ui.Glyph("", 8, color) : null);
+        var row = Ui.H(5, dot, label, chevron ? Ui.Glyph("", 8, ink) : null);
         return new Border
         {
             Background = Palette.Brush(color, 0.14),
@@ -450,6 +456,7 @@ public static class JiraUi
             Ui.Tip(site, owner.Host);
             words.Children.Add(site);
         }
+        if (string.IsNullOrEmpty(issue.Type) && !issue.IsSubtask) return words;
         var row = Ui.Columns((Ui.IconTile(glyph, color, 24), Ui.Auto), (words, Ui.Star));
         row.ColumnSpacing = 10;
         return row;
@@ -459,7 +466,7 @@ public static class JiraUi
     {
         var meta = new WrapPanel(8) { VerticalSpacing = 6 };
         if (issue.Assignee is { } a)
-            meta.Children.Add(MetaChip(L.T("Jira_Assignee", "Assignee"), Ui.Avatar(issue.AssigneeAvatar, 16), MetaText(a)));
+            meta.Children.Add(MetaChip(L.T("Jira_Assignee", "Assignee"), string.IsNullOrEmpty(issue.AssigneeAvatar) ? Ui.Glyph("\uE77B", 11, "muted") : Ui.Avatar(issue.AssigneeAvatar, 16), MetaText(a)));
         else if (complete)
             meta.Children.Add(MetaChip(L.T("Jira_Assignee", "Assignee"), Ui.Glyph("\uE77B", 11, "muted"), MetaText(L.T("Jira_Unassigned", "Unassigned"))));
         if (issue.Priority is { } p)
@@ -510,6 +517,9 @@ public sealed class JiraTab : Grid
     private readonly Dictionary<string, (JiraIssue Issue, bool Manual, bool Primary, JiraIssueCard Card)> cards = new();
     private readonly TextBox manual = new() { PlaceholderText = L.T("Jira_KeyPlaceholder", "Work item key, like ABC-123"), MaxWidth = 220, MinWidth = 180 };
     private readonly Button linkButton;
+    private readonly HashSet<string> expanded = new();
+    private JiraIssue? latest;
+    private string sites = "";
     private string loadedFor = "";
     private int generation;
     private bool linking;
@@ -545,6 +555,7 @@ public sealed class JiraTab : Grid
             subscribed = true;
             account.Changed += OnAccount;
             model.PropertyChanged += OnModel;
+            JiraMove.Moved += Updated;
             Render();
         };
         Unloaded += (_, _) =>
@@ -552,6 +563,7 @@ public sealed class JiraTab : Grid
             subscribed = false;
             account.Changed -= OnAccount;
             model.PropertyChanged -= OnModel;
+            JiraMove.Moved -= Updated;
         };
         Render();
     }
@@ -566,6 +578,12 @@ public sealed class JiraTab : Grid
     private void Render()
     {
         if (model.Pr is not { } pr) return;
+        var known = account.Signature(Array.Empty<string>(), model.Ref.Repo);
+        if (known != sites)
+        {
+            sites = known;
+            Forget();
+        }
         var keys = account.Keys(pr);
         var linked = account.LinkedKeys(pr.Url);
         content.Children.Clear();
@@ -679,7 +697,11 @@ public sealed class JiraTab : Grid
             open.Remove(key);
             Render();
         };
-        var card = new JiraIssueCard(issue, isManual, () => Unlink(key), isManual ? null : () => Hide(key), collapse, Moved, next => Open(next, issue.ConnectionId, key).Forget(), url => OpenLink(url, issue.ConnectionId, key));
+        var card = new JiraIssueCard(issue, isManual, () => Unlink(key), isManual ? null : () => Hide(key), collapse, Moved, next => Open(next, issue.ConnectionId, key).Forget(), url => OpenLink(url, issue.ConnectionId, key), expanded.Contains(issue.Url), on =>
+        {
+            if (on) expanded.Add(issue.Url);
+            else expanded.Remove(issue.Url);
+        });
         cards[key] = (issue, isManual, primary, card);
         return card;
     }
@@ -715,14 +737,18 @@ public sealed class JiraTab : Grid
 
     private void Updated(JiraIssue updated)
     {
+        if (ReferenceEquals(updated, latest)) return;
+        latest = updated;
         changes.Add(updated);
         account.Remember(updated);
+        var changed = false;
         foreach (var (key, known) in issues.ToList())
         {
-            if (known.Url == updated.Url) issues[key] = updated;
-            else if (Mentions(known, updated.Url)) issues[key] = JiraFamily.Replace(known, updated);
+            if (known.Url != updated.Url && !Mentions(known, updated.Url)) continue;
+            issues[key] = known.Url == updated.Url ? updated : JiraFamily.Replace(known, updated);
+            changed = true;
         }
-        RenderIfLoaded();
+        if (changed) RenderIfLoaded();
     }
 
     private static bool Mentions(JiraIssue issue, string url) =>
@@ -738,14 +764,19 @@ public sealed class JiraTab : Grid
 
     private void Reload()
     {
+        Forget();
+        account.ClearCache();
+        Render();
+    }
+
+    private void Forget()
+    {
         issues.Clear();
         errors.Clear();
         cards.Clear();
         pending.Clear();
         generation++;
-        account.ClearCache();
         loadedFor = "";
-        Render();
     }
 
     private void Link()
@@ -864,7 +895,7 @@ public sealed class JiraIssueCard : Grid
 {
     public Button OpenButton { get; }
 
-    public JiraIssueCard(JiraIssue issue, bool manual, Action onUnlink, Action? onHide, Action? onCollapse, Action<JiraIssue> onChange, Action<JiraIssue> onOpen, Action<string> onLink)
+    public JiraIssueCard(JiraIssue issue, bool manual, Action onUnlink, Action? onHide, Action? onCollapse, Action<JiraIssue> onChange, Action<JiraIssue> onOpen, Action<string> onLink, bool expanded, Action<bool> onExpand)
     {
         Background = Palette.Brush("raised");
         BorderBrush = JiraUi.LineBrush();
@@ -906,7 +937,7 @@ public sealed class JiraIssueCard : Grid
         stack.Children.Add(title);
         stack.Children.Add(JiraUi.Meta(issue));
 
-        if (issue.Description.Length > 0) stack.Children.Add(new JiraDescription(issue.Description, onLink));
+        if (issue.Description.Length > 0) stack.Children.Add(new JiraDescription(issue.Description, onLink, expanded, onExpand));
         if (JiraRelated.Links(issue, onOpen) is { } links) stack.Children.Add(links);
 
         stack.Children.Add(error);
@@ -976,7 +1007,7 @@ public static class JiraMove
         if (!string.IsNullOrEmpty(error) && AppViewModel.Shared.Phase == Phase.LoggedIn) ShellView.Toast($"{issue.Key}: {error}", true);
     }
 
-    private static string Unavailable(JiraIssue issue)
+    public static string Unavailable(JiraIssue issue)
     {
         if (JiraService.Connections.Connection(issue.ConnectionId) is { BaseUrl: { } url } connection && JiraAuth.BaseString(url) == issue.SiteBase)
             return $"{connection.Name} has no token. Reconnect it in Settings → Jira.";
@@ -991,6 +1022,7 @@ public sealed class JiraStatusButton : Button
     private readonly Action<JiraTransition> onMove;
     private readonly StackPanel panel = Ui.V(2);
     private List<JiraTransition>? transitions;
+    private string? problem;
     private bool loading;
     private bool moving;
 
@@ -1044,7 +1076,11 @@ public sealed class JiraStatusButton : Button
 
     private void Sync()
     {
-        if (!Busy) transitions = null;
+        if (!Busy)
+        {
+            transitions = null;
+            problem = null;
+        }
         RenderStatus();
         if (Flyout is not { IsOpen: true }) return;
         RenderTransitions();
@@ -1060,6 +1096,13 @@ public sealed class JiraStatusButton : Button
     private void RenderTransitions()
     {
         panel.Children.Clear();
+        if (!Busy && !loading && problem is not null)
+        {
+            var text = Ui.Text(problem, 13, "red", wrap: true);
+            text.MaxWidth = 260;
+            panel.Children.Add(text);
+            return;
+        }
         if (Busy || transitions is not { Count: > 0 })
         {
             panel.Children.Add(Ui.Text(Busy || loading || transitions is null ? L.T("Jira_Loading", "Loading…") : L.T("Jira_NoTransitions", "No transitions available"), 13, "muted"));
@@ -1095,19 +1138,21 @@ public sealed class JiraStatusButton : Button
         if (Busy || loading || transitions is { Count: > 0 }) return;
         if (JiraMove.Client(issue) is not { } client)
         {
-            transitions = new();
+            problem = JiraMove.Unavailable(issue);
             RenderTransitions();
             return;
         }
+        problem = null;
         loading = true;
         RenderTransitions();
         try
         {
             transitions = await client.Transitions(issue.Key);
         }
-        catch
+        catch (Exception e)
         {
-            transitions = new();
+            transitions = null;
+            problem = JiraConnections.Explain(e, client.Base.Host);
         }
         loading = false;
         RenderTransitions();
@@ -1120,9 +1165,11 @@ public sealed class JiraMergeFollowUp : Grid
     private readonly RepoRef repo;
     private readonly JiraConnections account = JiraService.Connections;
     private readonly StackPanel body = Ui.V(6);
-    private List<JiraIssue> issues = new();
+    private readonly JiraChanges changes = new();
+    private Dictionary<string, JiraIssue> issues = new();
     private Dictionary<string, JiraTransition> moves = new();
     private string? working;
+    private bool stale;
     private string? error;
     private bool dismissed;
     private bool subscribed;
@@ -1162,10 +1209,16 @@ public sealed class JiraMergeFollowUp : Grid
 
     private void OnMoved(JiraIssue updated)
     {
-        if (working is not null || !account.Keys(pr).Contains(updated.Key)) return;
+        if (updated.Url == working) return;
+        changes.Add(updated);
         account.Remember(updated);
-        signature = "";
-        Reload();
+        var known = issues.Where(i => i.Value.Url == updated.Url).Select(i => i.Key).ToList();
+        if (known.Count == 0 && !account.Keys(pr).Contains(updated.Key)) return;
+        foreach (var key in known) issues[key] = updated;
+        moves.Remove(updated.Url);
+        if (working is not null) stale = true;
+        Render();
+        Reload(refresh: true);
     }
 
     private void OnAccount() => DispatcherQueue.TryEnqueue(() =>
@@ -1173,66 +1226,66 @@ public sealed class JiraMergeFollowUp : Grid
         if (subscribed) Reload();
     });
 
-    private string Signature(List<string> keys)
-    {
-        if (keys.Count == 0) return "";
-        var (repoRule, orgRule) = account.Override(repo);
-        var sites = account.Connections.Select(c => $"{c.Id} {c.Site} {c.Email} {account.Token(c.Id)?.GetHashCode()}");
-        return string.Join("\n", sites.Prepend($"{string.Join(",", keys)} {repoRule} {orgRule}"));
-    }
-
-    private bool Reload()
+    private bool Reload(bool refresh = false)
     {
         if (!pr.Merged || dismissed || working is not null) return false;
         dismissed = JiraFollowUp.IsDismissed(Settings.Shared, pr.Url);
         var keys = dismissed || !account.IsConfigured ? new List<string>() : account.Keys(pr).Take(5).ToList();
-        var next = Signature(keys);
-        if (next == signature) return false;
+        var next = keys.Count == 0 ? "" : account.Signature(keys, repo);
+        var changed = next != signature;
+        if (!changed && !refresh) return false;
         signature = next;
         generation++;
-        issues = new();
-        moves = new();
-        error = null;
-        Render();
+        if (changed)
+        {
+            issues = new();
+            moves = new();
+            error = null;
+            Render();
+        }
         if (keys.Count > 0) Load(keys, generation).Forget();
-        return true;
+        return changed;
     }
 
     private async Task Load(List<string> keys, int mine)
     {
-        var found = new List<JiraIssue>();
+        var started = changes.Version;
+        var found = new Dictionary<string, JiraIssue>();
         foreach (var key in keys)
         {
             try
             {
-                found.Add(await account.FetchIssue(key, repo));
+                found[key] = await account.FetchIssue(key, repo);
             }
             catch (Exception)
             {
+                if (issues.TryGetValue(key, out var known)) found[key] = known;
             }
             if (mine != generation) return;
+            if (found.TryGetValue(key, out var issue)) found[key] = changes.Fresh(issue, started);
         }
         var targets = new Dictionary<string, JiraTransition>();
-        foreach (var issue in JiraFollowUp.Open(found))
+        foreach (var issue in JiraFollowUp.Open(found.Values.DistinctBy(i => i.Url)))
         {
             if (JiraMove.Client(issue) is not { } client) continue;
             try
             {
-                if (JiraFollowUp.DoneTransition(await client.Transitions(issue.Key)) is { } t) targets[issue.Key] = t;
+                if (JiraFollowUp.DoneTransition(await client.Transitions(issue.Key)) is { } t) targets[issue.Url] = t;
             }
             catch (Exception)
             {
+                if (moves.TryGetValue(issue.Url, out var known)) targets[issue.Url] = known;
             }
             if (mine != generation) return;
         }
-        issues = found;
-        moves = targets;
+        issues = found.ToDictionary(i => i.Key, i => changes.Fresh(i.Value, started));
+        moves = targets.Where(t => changes.Since(t.Key, started) is null).ToDictionary(t => t.Key, t => t.Value);
         Render();
     }
 
     private void Render()
     {
-        var pending = JiraFollowUp.Open(issues);
+        var pending = JiraFollowUp.Open(issues.Values.DistinctBy(i => i.Url));
         body.Children.Clear();
         if (!pr.Merged || dismissed || pending.Count == 0)
         {
@@ -1240,25 +1293,29 @@ public sealed class JiraMergeFollowUp : Grid
             return;
         }
         Visibility = Visibility.Visible;
+        var notNow = Ui.Link(L.T("Jira_FollowUpNotNow", "Not now"), Dismiss);
+        notNow.VerticalAlignment = VerticalAlignment.Center;
+        var single = pending.Count == 1;
         foreach (var issue in pending)
         {
             var buttons = Ui.H(8);
-            if (moves.TryGetValue(issue.Key, out var t))
+            if (moves.TryGetValue(issue.Url, out var t))
             {
-                var move = Ui.Button(working == issue.Key ? L.T("Jira_FollowUpMoving", "Moving…") : L.F("Jira_FollowUpMove", "Move to {0}", t.To), () => Move(issue, t).Forget(), accent: true);
+                var move = Ui.Button(working == issue.Url ? L.T("Jira_FollowUpMoving", "Moving…") : L.F("Jira_FollowUpMove", "Move to {0}", t.To), () => Move(issue, t).Forget(), accent: true);
                 move.Padding = new Thickness(10, 4, 10, 5);
                 move.IsEnabled = working is null;
                 buttons.Children.Add(move);
             }
             buttons.Children.Add(JiraUi.Small(L.T("Jira_Open", "Open in Jira"), "", () => LinkBrowser.Open(issue.Url)));
+            if (single) buttons.Children.Add(notNow);
             var status = Ui.Text(L.F("Jira_FollowUpStill", "is still {0}", issue.Status), 13, "muted", maxLines: 1);
             var row = Ui.Columns((Ui.Glyph("", 13, "sky"), Ui.Auto), (Ui.Text(issue.Key, 13, "text", FontWeights.SemiBold, mono: true), Ui.Auto), (status, Ui.Star), (buttons, Ui.Auto));
             row.ColumnSpacing = 8;
             body.Children.Add(row);
         }
         var errorText = error is null ? null : Ui.Text(error, 12, "red", wrap: true, select: true);
-        var notNow = Ui.Link(L.T("Jira_FollowUpNotNow", "Not now"), Dismiss);
-        body.Children.Add(Ui.Columns((errorText, Ui.Star), (notNow, Ui.Auto)));
+        if (!single) body.Children.Add(Ui.Columns((errorText, Ui.Star), (notNow, Ui.Auto)));
+        else if (errorText is not null) body.Children.Add(errorText);
     }
 
     private void Dismiss()
@@ -1272,19 +1329,24 @@ public sealed class JiraMergeFollowUp : Grid
     private async Task Move(JiraIssue issue, JiraTransition t)
     {
         if (working is not null) return;
-        working = issue.Key;
+        working = issue.Url;
         error = null;
         Render();
         var (updated, failure) = await JiraMove.Run(issue, t);
         if (updated is not null)
         {
+            changes.Add(updated);
             account.Remember(updated);
-            issues = issues.Select(i => i.Url == updated.Url ? updated : i).ToList();
+            foreach (var key in issues.Where(i => i.Value.Url == updated.Url).Select(i => i.Key).ToList()) issues[key] = updated;
+            moves.Remove(updated.Url);
+            if (!updated.IsDone) stale = true;
             ShellView.Toast(L.F("Jira_FollowUpMoved", "{0} moved to {1}", issue.Key, t.To));
         }
         error = failure;
         working = null;
-        if (Reload()) JiraMove.Toast(issue, failure);
+        var refresh = stale;
+        stale = false;
+        if (Reload(refresh)) JiraMove.Toast(issue, failure);
         else Render();
     }
 }

@@ -135,7 +135,7 @@ public static partial class JiraText
     [GeneratedRegex(@"([+-]\d\d)(\d\d)$")]
     private static partial Regex OffsetPattern();
 
-    [GeneratedRegex(@"(?is)<pre[^>]*>.*?</pre>")]
+    [GeneratedRegex(@"(?is)<pre[^>]*>.*?</pre>", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex PreBlock();
 
     [GeneratedRegex(@"\s+")]
@@ -144,25 +144,30 @@ public static partial class JiraText
     [GeneratedRegex(@"[ \t\u00A0]+")]
     private static partial Regex Spaces();
 
-    private static readonly (string Pattern, string Replacement)[] Tags =
+    private static readonly (Regex Pattern, string Replacement)[] Tags =
     {
-        (@"<br\s*/?>", "\n"),
-        (@"</(p|div|h[1-6]|tr|table|blockquote|pre)>", "\n"),
-        (@"<li[^>]*>", "\n• "),
-        (@"</t[dh]>", " · "),
-        (@"<[^>]+>", "")
+        (Tag(@"<br\s*/?>"), "\n"),
+        (Tag(@"</(p|div|h[1-6]|tr|table|blockquote|pre)>"), "\n"),
+        (Tag(@"<li[^>]*>"), "\n• "),
+        (Tag(@"</t[dh]>"), " · "),
+        (Tag(@"<[^>]+>"), "")
     };
 
-    private static readonly (string Entity, string Char)[] Entities =
-    {
-        ("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'")
-    };
+    private static Regex Tag(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    [GeneratedRegex(@"[^\u0001-\u0004]+")]
+    private static partial Regex Unmarked();
+
+    [GeneratedRegex(@"[\u0001-\u0004]")]
+    private static partial Regex Reserved();
+
+    private static string Decoded(string text) => Unmarked().Replace(text, m => Reserved().Replace(WebUtility.HtmlDecode(m.Value), ""));
 
     public static string PlainText(string html)
     {
         var s = CollapseWhitespace(html);
-        foreach (var (pattern, replacement) in Tags) s = Regex.Replace(s, pattern, replacement, RegexOptions.IgnoreCase);
-        foreach (var (entity, ch) in Entities) s = s.Replace(entity, ch);
+        foreach (var (pattern, replacement) in Tags) s = pattern.Replace(s, replacement);
+        s = Decoded(s);
         var output = new List<string>();
         foreach (var raw in s.Split('\n'))
         {
@@ -175,13 +180,13 @@ public static partial class JiraText
         return string.Join("\n", output).Replace('\u0001', '\n').Trim();
     }
 
-    [GeneratedRegex(@"(?is)<a(?=[\s>])((?:""[^""]*""|'[^']*'|[^'"">])*)>(.*?)</a\s*>")]
+    [GeneratedRegex(@"(?is)<a((?:\s(?:""[^""]*""|'[^']*'|[^'"">])*)?)>(.*?)</a\s*>", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex Anchor();
 
-    [GeneratedRegex(@"([^\s=""'>/]+)\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'>]+))")]
+    [GeneratedRegex(@"([^\s=""'>/]+)\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s""'>]+))", RegexOptions.NonBacktracking)]
     private static partial Regex Attribute();
 
-    [GeneratedRegex(@"<[^>]+>")]
+    [GeneratedRegex(@"<[^>]+>", RegexOptions.NonBacktracking)]
     private static partial Regex AnyTag();
 
     [GeneratedRegex(@"^([A-Za-z][A-Za-z0-9+.\-]*):")]
@@ -331,6 +336,7 @@ public sealed class JiraClient
 {
     private const int ChildPages = 5;
     private const int ChildPageSize = 100;
+    private const string WebPage = "Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.";
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
 
     public Uri Base { get; }
@@ -364,10 +370,16 @@ public sealed class JiraClient
     public static ApiException Failure(int status, byte[] data, string? reason = null)
     {
         string? message = null;
+        string? missing = null;
         try
         {
             if (data.Length > 0 && JsonNode.Parse(data) is JsonObject o)
-                message = o.Arr("errorMessages")?.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null).FirstOrDefault(s => s is not null) ?? o.Str("message");
+            {
+                message = Texts(o.Arr("errorMessages")).FirstOrDefault();
+                var fields = string.Join(" ", Texts(o.Obj("errors")?.Select(e => e.Value)));
+                if (message is null && fields.Length > 0) missing = fields + " Finish this change in Jira.";
+                message ??= o.Str("message");
+            }
         }
         catch (JsonException)
         {
@@ -377,9 +389,13 @@ public sealed class JiraClient
             401 => new ApiException("Jira rejected the credentials (401). Check the email and API token.", 401),
             403 => new ApiException(message ?? "No permission in Jira (403)", 403),
             404 => new ApiException(message ?? "Not found in Jira (404)", 404),
+            < 500 when missing is not null => new ApiException(missing, status),
             _ => new ApiException($"Jira {status}: {message ?? reason ?? "error"}", status)
         };
     }
+
+    private static IEnumerable<string> Texts(IEnumerable<JsonNode?>? nodes) =>
+        (nodes ?? Enumerable.Empty<JsonNode?>()).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "").Where(s => s.Length > 0);
 
     private static JsonObject Parse(byte[] data)
     {
@@ -390,7 +406,7 @@ public sealed class JiraClient
         catch (JsonException)
         {
         }
-        throw new ApiException("Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.");
+        throw new ApiException(WebPage);
     }
 
     public async Task<string> Myself(CancellationToken ct = default)
@@ -403,6 +419,7 @@ public sealed class JiraClient
     {
         const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,subtasks,issuelinks";
         var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}?fields={fields}&expand=renderedFields", ct: ct).ConfigureAwait(false));
+        if (string.IsNullOrEmpty(o.Str("key")) || o.Obj("fields") is null) throw ApiException.Unreadable("Jira", new JsonException("The work item has no key or fields"));
         return ParseIssue(o, Base);
     }
 
@@ -490,7 +507,8 @@ public sealed class JiraClient
 
     public async Task Transition(string key, string id, CancellationToken ct = default)
     {
-        await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}/transitions", HttpMethod.Post, new JsonObject { ["transition"] = new JsonObject { ["id"] = id } }, ct).ConfigureAwait(false);
+        var reply = await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}/transitions", HttpMethod.Post, new JsonObject { ["transition"] = new JsonObject { ["id"] = id } }, ct).ConfigureAwait(false);
+        if (reply.Length > 0) throw new ApiException(WebPage);
     }
 
     public static List<JiraTransition> ParseTransitions(JsonObject o)
@@ -821,6 +839,13 @@ public sealed class JiraConnections
         lock (gate) return (repoOverrides.GetValueOrDefault(repo.Full.ToLowerInvariant()), orgOverrides.GetValueOrDefault(repo.Owner.ToLowerInvariant()));
     }
 
+    public string Signature(IEnumerable<string> keys, RepoRef repo)
+    {
+        var (repoRule, orgRule) = Override(repo);
+        var sites = Connections.Select(c => $"{c.Id} {c.Site} {c.Email} {Token(c.Id)?.GetHashCode()}");
+        return string.Join("\n", sites.Prepend($"{string.Join(",", keys)} {repoRule} {orgRule}"));
+    }
+
     public void SetRepoOverride(string? id, RepoRef repo) => SetRepoOverride(id, repo.Full);
 
     public void SetRepoOverride(string? id, string full)
@@ -902,7 +927,6 @@ public sealed class JiraConnections
                     continue;
                 }
                 var issue = (await client.Issue(target.Key, ct).ConfigureAwait(false)).WithConnection(c.Id);
-                if (issue.Key.Length == 0) issue = issue with { Key = target.Key, Url = target.Url };
                 Remember(issue, started);
                 return new JiraDetail(JiraDetailState.Loaded, issue, null, true);
             }

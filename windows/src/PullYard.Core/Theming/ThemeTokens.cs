@@ -63,6 +63,9 @@ public static class ThemeTokens
         ["greenText"] = Solid(0x23703F, 0x5DBE8A, 0x0F7B0F, 0x6CCB5F),
         ["coralText"] = Solid(0xB8412F, 0xEE6F5F),
         ["coralInk"] = Solid(0xB8412F, 0xEE6F5F),
+        ["todoInk"] = new(0xFF465062, 0xFF8693A8, 0x9E000000, 0xC5FFFFFF),
+        ["progressInk"] = Solid(0x195A87, 0x5BB8EC),
+        ["doneInk"] = Solid(0x1E6136, 0x5DBE8A, 0x0B5E0B, 0x6CCB5F),
         ["harborLine"] = new(WithOpacity(0x1F6FA3, 0.22), WithOpacity(0x7DD3FC, 0.20), 0x33005FB8, 0x3360CDFF),
         ["wake"] = new(WithOpacity(0x1F6FA3, 0.55), WithOpacity(0x7DD3FC, 0.75), 0x8C005FB8, 0xBF60CDFF),
         ["addWord"] = new(WithOpacity(0x2E8A57, 0.26), WithOpacity(0x5DBE8A, 0.28), WithOpacity(0x0F7B0F, 0.28), WithOpacity(0x6CCB5F, 0.30)),
@@ -92,7 +95,7 @@ public static class ThemeTokens
             switch (key)
             {
                 case "accent": return Opaque(dark ? tint.Light2 : tint.Dark1);
-                case "link": return Opaque(dark ? tint.Light3 : tint.Dark2);
+                case "link" or "progressInk": return Opaque(dark ? tint.Light3 : tint.Dark2);
                 case "accentFill": return Opaque(tint.Dark1);
             }
         }

@@ -19,10 +19,12 @@ public sealed class JiraParentPill : Button
     public JiraParentPill(JiraIssue parent, Action onOpen)
     {
         var (glyph, color) = JiraService.TypeIcon(parent);
+        var key = Ui.Text(parent.Key, 12, "muted", FontWeights.SemiBold, mono: true);
+        key.Margin = new Thickness(0, 1, 0, -1);
         var row = Ui.Columns(
             (Ui.Glyph("\uE74A", 10, "muted"), Ui.Auto),
             (Ui.Glyph(glyph, 12, color), Ui.Auto),
-            (Ui.Text(parent.Key, 12, "muted", FontWeights.SemiBold, mono: true), Ui.Auto),
+            (key, Ui.Auto),
             (parent.Summary.Length > 0 ? Ui.Text(parent.Summary, 12, "muted") : null, Ui.Star));
         row.ColumnSpacing = 6;
         Content = row;
@@ -43,15 +45,17 @@ public sealed class JiraDescription : Grid
     private const int CollapsedLines = 6;
     private readonly TextBlock text;
     private readonly HyperlinkButton more;
+    private readonly Action<bool> onExpand;
     private bool expanded;
 
-    public JiraDescription(string description, Action<string> onLink)
+    public JiraDescription(string description, Action<string> onLink, bool expanded, Action<bool> onExpand)
     {
+        this.expanded = expanded;
+        this.onExpand = onExpand;
         var parts = JiraText.Parts(description);
         text = Ui.Text("", 13, "text", select: true);
-        text.Opacity = 0.9;
         text.TextWrapping = TextWrapping.Wrap;
-        text.MaxLines = CollapsedLines;
+        text.MaxLines = expanded ? 0 : CollapsedLines;
         text.Inlines.Clear();
         foreach (var part in parts)
         {
@@ -67,14 +71,10 @@ public sealed class JiraDescription : Grid
             Ui.Named(link, part.Text, url);
             text.Inlines.Add(link);
         }
-        more = Ui.Link(L.T("Jira_ShowMore", "Show more"), Toggle);
-        var visible = string.Concat(parts.Select(p => p.Text));
-        var isLong = visible.Length > 320 || visible.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length > CollapsedLines;
-        more.Visibility = isLong ? Visibility.Visible : Visibility.Collapsed;
-        text.IsTextTrimmedChanged += (_, _) =>
-        {
-            if (text.IsTextTrimmed) more.Visibility = Visibility.Visible;
-        };
+        more = Ui.Link("", Toggle);
+        text.IsTextTrimmedChanged += (_, _) => Sync();
+        text.SizeChanged += (_, _) => Sync();
+        Sync();
         var heading = Ui.Text(L.T("Jira_Description", "Description"), 12, "dim", FontWeights.SemiBold);
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         Background = Palette.Brush("sunken");
@@ -87,7 +87,15 @@ public sealed class JiraDescription : Grid
     {
         expanded = !expanded;
         text.MaxLines = expanded ? 0 : CollapsedLines;
+        text.UpdateLayout();
+        Sync();
+        onExpand(expanded);
+    }
+
+    private void Sync()
+    {
         more.Content = expanded ? L.T("Jira_ShowLess", "Show less") : L.T("Jira_ShowMore", "Show more");
+        more.Visibility = expanded || text.IsTextTrimmed ? Visibility.Visible : Visibility.Collapsed;
     }
 }
 
@@ -105,6 +113,7 @@ public sealed class JiraRelatedRow : Button
         Url = issue.Url;
         var (glyph, color) = JiraService.TypeIcon(issue);
         var key = Ui.Text(issue.Key, 13, issue.IsDone ? "dim" : "text", FontWeights.SemiBold, mono: true);
+        key.Margin = new Thickness(0, 1, 0, -1);
         if (issue.IsDone) key.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
         summary = Ui.Text(issue.Summary, 13, issue.IsDone ? "muted" : "text");
         FrameworkElement? avatar = null;
@@ -175,11 +184,11 @@ public static class JiraRelated
         };
     }
 
-    public static StackPanel Rows(IReadOnlyList<JiraIssue> issues, Action<JiraIssue> onOpen, string? keep = null)
+    public static StackPanel Rows(IReadOnlyList<JiraIssue> issues, Action<JiraIssue> onOpen, string? keep = null, int least = 0)
     {
         var panel = Ui.V(0);
         var kept = keep is null ? -1 : issues.ToList().FindIndex(i => i.Url == keep);
-        Fill(panel, issues, 0, Math.Max(Batch, kept + 1), onOpen);
+        Fill(panel, issues, 0, Math.Max(Math.Max(Batch, least), kept + 1), onOpen);
         return panel;
     }
 
@@ -190,6 +199,13 @@ public static class JiraRelated
         if (next < issues.Count) panel.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Fill(panel, issues, next, Batch, onOpen));
     }
 
+    public static int Drawn(UIElement? element) => element switch
+    {
+        Border border => Drawn(border.Child),
+        Panel panel => panel.Children.Select(Drawn).Append(panel.Children.Count(child => child is JiraRelatedRow)).Max(),
+        _ => 0
+    };
+
     public static JiraRelatedRow? Find(UIElement? element, string url) => element switch
     {
         JiraRelatedRow row => row.Url == url ? row : null,
@@ -198,7 +214,7 @@ public static class JiraRelated
         _ => null
     };
 
-    public static Border? Links(JiraIssue issue, Action<JiraIssue> onOpen, string? keep = null)
+    public static Border? Links(JiraIssue issue, Action<JiraIssue> onOpen, string? keep = null, int least = 0)
     {
         var groups = JiraFamily.Groups(issue.Links);
         if (groups.Count == 0) return null;
@@ -208,13 +224,13 @@ public static class JiraRelated
             var title = Ui.Text(group.Title, 12, "dim", FontWeights.SemiBold);
             title.Margin = new Thickness(8, 0, 8, 0);
             AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level3);
-            list.Children.Add(Ui.V(2, title, Rows(group.Issues, onOpen, keep)));
+            list.Children.Add(Ui.V(2, title, Rows(group.Issues, onOpen, keep, least)));
         }
         var count = groups.Sum(g => g.Issues.Count);
         return Section(Ui.H(8, Heading(L.T("Jira_LinkedItems", "Linked work items")), Ui.Caption(count.ToString())), list);
     }
 
-    public static Border? Children(IReadOnlyList<JiraIssue> issues, JiraChildren? answer, bool loading, Action<JiraIssue> onOpen, Action onRetry, string? keep = null)
+    public static Border? Children(IReadOnlyList<JiraIssue> issues, JiraChildren? answer, bool loading, Action<JiraIssue> onOpen, Action onRetry, string? keep = null, int least = 0)
     {
         var failed = answer?.Failed == true;
         if (issues.Count == 0 && !failed) return null;
@@ -250,7 +266,7 @@ public static class JiraRelated
                 Margin = new Thickness(8, 0, 8, 4)
             };
         }
-        return Section(header, issues.Count > 0 ? Rows(issues, onOpen, keep) : null, limit, error);
+        return Section(header, issues.Count > 0 ? Rows(issues, onOpen, keep, least) : null, limit, error);
     }
 
     private static FrameworkElement Progress(int done, int total, string name)
@@ -297,6 +313,7 @@ public sealed class JiraDetailDialog : Grid
         public bool Moving { get; set; }
         public string? MoveError { get; set; }
         public bool MoveErrorUnseen { get; set; }
+        public bool Expanded { get; set; }
 
         public bool Loaded => Detail?.State == JiraDetailState.Loaded;
         public bool NoAccess => Detail?.State == JiraDetailState.NoAccess;
@@ -330,7 +347,10 @@ public sealed class JiraDetailDialog : Grid
     private readonly Border footer = new();
     private Button? noAccessClose;
     private Entry shown;
+    private Entry? rendered;
     private string? keep;
+    private int leastChildren;
+    private int leastLinks;
     private bool opened;
     private bool closing;
 
@@ -580,12 +600,25 @@ public sealed class JiraDetailDialog : Grid
         var host = Within(focused, childrenHost) ? childrenHost : Within(focused, linksHost) ? linksHost : null;
         var inText = focused is Hyperlink;
         var inside = inText || Within(focused, this);
+        var same = ReferenceEquals(rendered, entry);
+        var offset = scroll.VerticalOffset;
         keep = row?.Url;
+        leastChildren = same ? JiraRelated.Drawn(childrenHost.Child) : 0;
+        leastLinks = same ? JiraRelated.Drawn(linksHost.Child) : 0;
         render();
         keep = null;
-        if (!inside || (inText && !whole)) return;
-        if (Within(focused, this) && !(shown.NoAccess && ReferenceEquals(focused, close))) return;
+        leastChildren = 0;
+        leastLinks = 0;
+        if (opened) UpdateLayout();
+        if (inside && (whole || !inText)) Refocus(focused, state, row, host);
+        if (!opened || !same) return;
         UpdateLayout();
+        if (inside || Math.Abs(scroll.VerticalOffset - offset) > 0.5) scroll.ChangeView(null, offset, null, true);
+    }
+
+    private void Refocus(object? focused, FocusState state, JiraRelatedRow? row, Border? host)
+    {
+        if (Within(focused, this) && !(shown.NoAccess && ReferenceEquals(focused, close))) return;
         if (row is not null && host is not null && JiraRelated.Find(host.Child, row.Url) is { } same) same.Focus(state == FocusState.Unfocused ? FocusState.Programmatic : state);
         else if (focused is JiraStatusButton && statusHost.Child is JiraStatusButton status) status.Focus(FocusState.Programmatic);
         else FocusAnchor();
@@ -698,9 +731,11 @@ public sealed class JiraDetailDialog : Grid
 
     private void RenderAll()
     {
-        var issue = shown.Issue;
+        var entry = shown;
+        var issue = entry.Issue;
         AutomationProperties.SetName(dialog, Heading(issue));
         AutomationProperties.SetName(scroll, Heading(issue));
+        rendered = shown;
         noAccessClose = null;
         facts.Children.Clear();
         RenderBack();
@@ -737,11 +772,11 @@ public sealed class JiraDetailDialog : Grid
         facts.Children.Add(statusError);
         var complete = shown.Loaded || issue.Updated is not null;
         if (complete || issue.Assignee is not null || issue.Priority is not null || issue.Reporter is not null) facts.Children.Add(JiraUi.Meta(issue, complete));
-        if (issue.Description.Length > 0) facts.Children.Add(new JiraDescription(issue.Description, Follow));
+        if (issue.Description.Length > 0) facts.Children.Add(new JiraDescription(issue.Description, Follow, entry.Expanded, on => entry.Expanded = on));
         else if (shown.Loading) facts.Children.Add(Placeholder());
         if (shown.Failed) facts.Children.Add(Failure(shown));
 
-        var links = JiraRelated.Links(issue, Go, keep);
+        var links = JiraRelated.Links(issue, Go, keep, leastLinks);
         linksHost.Child = links;
         linksHost.Visibility = links is null ? Visibility.Collapsed : Visibility.Visible;
         RenderChildren();
@@ -764,7 +799,8 @@ public sealed class JiraDetailDialog : Grid
             return;
         }
         var issue = entries.TryGetValue(previous.Url, out var entry) ? entry.Issue : previous;
-        var text = L.F("Jira_BackTo", "Back to {0} {1}", issue.Key, issue.Summary).Trim();
+        var below = !shown.NoAccess && JiraLinks.ParentOf(shown.Issue)?.Url == issue.Url;
+        var text = L.F("Jira_BackTo", "Back to {0} {1}", issue.Key, below ? "" : issue.Summary).Trim();
         var row = Ui.Columns((Ui.Glyph("\uE72B", 12, "link"), Ui.Auto), (Ui.Text(text, 13, "link"), Ui.Star));
         back.Content = row;
         Ui.Tip(back, L.F("Jira_BackTip", "Back to {0} (Esc)", issue.Key));
@@ -795,7 +831,7 @@ public sealed class JiraDetailDialog : Grid
         var entry = shown;
         var section = entry.NoAccess
             ? null
-            : JiraRelated.Children(entry.Children?.Issues ?? entry.Issue.Subtasks ?? Array.Empty<JiraIssue>(), entry.Children, entry.LoadingChildren, Go, () => LoadChildren(entry).Forget(), keep);
+            : JiraRelated.Children(entry.Children?.Issues ?? entry.Issue.Subtasks ?? Array.Empty<JiraIssue>(), entry.Children, entry.LoadingChildren, Go, () => LoadChildren(entry).Forget(), keep, leastChildren);
         childrenHost.Child = section;
         childrenHost.Visibility = section is null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -855,7 +891,7 @@ public sealed class JiraDetailDialog : Grid
         actions.HorizontalAlignment = HorizontalAlignment.Center;
         var panel = Ui.V(12, tile, Ui.V(4, title, detail), actions);
         panel.HorizontalAlignment = HorizontalAlignment.Center;
-        panel.MaxWidth = 460;
+        panel.MaxWidth = 560;
         panel.Margin = new Thickness(0, 24, 0, 24);
         return panel;
     }
