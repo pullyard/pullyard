@@ -192,7 +192,7 @@ impl Trail {
         let address = self.resolve(address);
         let Some(item) = self.items.get_mut(&address).filter(|i| i.children_load == load) else { return false };
         for child in children.issues.iter_mut() {
-            self.changes.apply_since(0, child);
+            self.changes.apply_since(load, child);
         }
         item.children = Some(children);
         true
@@ -371,6 +371,18 @@ mod tests {
             assert!(trail.finish_children(&owner.url, children.id, family(vec![child])));
             assert!(trail.item(first).and_then(|i| i.children.as_ref()).is_some_and(|c| c.issues[0].is_done()));
         }
+    }
+
+    #[test]
+    fn newer_children_reply_wins_over_an_older_change() {
+        let mut trail = Trail::default();
+        let (owner, child) = (item(ACME, "A-1", "To Do"), item(ACME, "A-2", "To Do"));
+        let first = load(&mut trail, owner.clone());
+        load(&mut trail, child.clone());
+        trail.status_changed(&child.url, &StatusChange::new(&child, &done(), None));
+        let children = trail.begin_children(&owner.url).expect("children");
+        assert!(trail.finish_children(&owner.url, children.id, family(vec![child])));
+        assert!(trail.item(first).and_then(|i| i.children.as_ref()).is_some_and(|c| !c.issues[0].is_done()));
     }
 
     #[test]

@@ -915,11 +915,12 @@ pub async fn refresh_all(older_than_secs: i64) {
 }
 
 pub async fn fetch_issue(key: &str, repo: Option<&RepoRef>) -> ApiResult<JiraIssue> {
+    let started = Instant::now();
     if let Some(id) = resolve(key, repo) {
         if let Some(client) = client(Some(&id)).await {
             let k = key.to_string();
             let issue = crate::rt::run(async move { client.issue(&k).await }).await?.with_connection(Some(&id));
-            remember(&issue);
+            remember_reply(&issue, started);
             return Ok(issue);
         }
     }
@@ -934,7 +935,7 @@ pub async fn fetch_issue(key: &str, repo: Option<&RepoRef>) -> ApiResult<JiraIss
                 settings::update(|s| {
                     s.jira_learned.insert(project, c.id.clone());
                 });
-                remember(&issue);
+                remember_reply(&issue, started);
                 return Ok(issue);
             }
             Err(e) => last = e,
@@ -944,6 +945,7 @@ pub async fn fetch_issue(key: &str, repo: Option<&RepoRef>) -> ApiResult<JiraIss
 }
 
 pub async fn load_detail(target: JiraIssue, preferred: Option<String>) -> Detail {
+    let started = Instant::now();
     let tried = candidates(&target, preferred.as_deref(), &connections());
     let host = tried.first().map(JiraConnection::host).unwrap_or_default();
     let mut failures = vec![];
@@ -956,7 +958,7 @@ pub async fn load_detail(target: JiraIssue, preferred: Option<String>) -> Detail
         match crate::rt::run(async move { client.issue(&key).await }).await {
             Ok(issue) => {
                 let issue = issue.with_connection(Some(&c.id));
-                remember(&issue);
+                remember_reply(&issue, started);
                 return Detail::Loaded(Box::new(issue));
             }
             Err(e) => failures.push(e),
@@ -996,14 +998,29 @@ pub fn remember(issue: &JiraIssue) {
     CACHE.with(|c| c.borrow_mut().entry(id).or_default().insert(issue.key.clone(), (issue.clone(), Instant::now())));
 }
 
+fn remember_reply(issue: &JiraIssue, started: Instant) {
+    let Some(id) = issue.connection_id.clone() else { return };
+    if !connection(Some(&id)).is_some_and(|c| on_site(&c, issue)) {
+        return;
+    }
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        let known = c.entry(id).or_default();
+        if !known.get(&issue.key).is_some_and(|(_, at)| *at > started) {
+            known.insert(issue.key.clone(), (issue.clone(), started));
+        }
+    });
+}
+
 pub fn remember_status(change: &StatusChange) {
     let Some(id) = &change.issue.connection_id else { return };
     if change.complete {
         return remember(&change.issue);
     }
     CACHE.with(|c| {
-        if let Some((issue, _)) = c.borrow_mut().get_mut(id).and_then(|m| m.get_mut(&change.issue.key)) {
+        if let Some((issue, at)) = c.borrow_mut().get_mut(id).and_then(|m| m.get_mut(&change.issue.key)) {
             change.mark(issue);
+            *at = Instant::now();
         }
     });
 }
