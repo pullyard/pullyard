@@ -35,7 +35,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>14.5</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_pullyard._tcp</string>
@@ -49,9 +49,9 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PullYard lets your paired iPhone connect to this Mac to start and follow agent fixes.</string>
+	<string>PullYard uses the local network only when you allow another device to connect to this Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>PullYard listens while you dictate a prompt, and turns dictation from your paired iPhone into text. Speech is recognized on this Mac.</string>
+	<string>PullYard listens while you dictate a prompt and turns it into text. Speech is recognized on this Mac.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key>

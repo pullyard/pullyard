@@ -15,20 +15,78 @@ struct PYLinkDevice: Codable, Identifiable, Hashable {
     var lastSeen: Date?
 }
 
+struct PYLinkAccess {
+    static let revealedKey = "link.revealed"
+    static let enabledKey = "link.enabled"
+
+    private let defaults: UserDefaults
+    private(set) var revealed: Bool
+    private(set) var enabled: Bool
+
+    var allowsServer: Bool { revealed && enabled }
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        revealed = defaults.bool(forKey: Self.revealedKey)
+        enabled = revealed && defaults.bool(forKey: Self.enabledKey)
+    }
+
+    mutating func reveal() {
+        guard !revealed else { return }
+        setStoredEnabled(false)
+        revealed = true
+        defaults.set(true, forKey: Self.revealedKey)
+    }
+
+    mutating func hide() {
+        setStoredEnabled(false)
+        revealed = false
+        defaults.set(false, forKey: Self.revealedKey)
+    }
+
+    mutating func setEnabled(_ value: Bool) {
+        guard revealed else { return }
+        setStoredEnabled(value)
+    }
+
+    private mutating func setStoredEnabled(_ value: Bool) {
+        enabled = value
+        defaults.set(value, forKey: Self.enabledKey)
+    }
+}
+
+struct PYLinkRevealClicks {
+    static let needed = 7
+    static let maxGap: TimeInterval = 2
+
+    private var count = 0
+    private var last = Date.distantPast
+
+    mutating func click(at now: Date = .now) -> Bool {
+        count = now.timeIntervalSince(last) <= Self.maxGap ? count + 1 : 1
+        last = now
+        guard count >= Self.needed else { return false }
+        count = 0
+        return true
+    }
+}
+
 @Observable
 @MainActor
 final class PYLinkServer {
     static let shared = PYLinkServer()
 
-    private static let enabledKey = "link.enabled"
     private static let devicesKey = "link.devices"
     private static let desktopIDKey = "link.desktopID"
     private static let internetKey = "link.internet"
 
-    var enabled: Bool = UserDefaults.standard.bool(forKey: PYLinkServer.enabledKey) {
-        didSet {
-            UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
-            enabled ? start() : stop()
+    private var access = PYLinkAccess(defaults: .standard)
+    var revealed: Bool { access.revealed }
+    var enabled: Bool {
+        get { access.enabled }
+        set {
+            access.setEnabled(newValue)
+            access.allowsServer ? start() : stop()
         }
     }
     var internet: Bool = UserDefaults.standard.object(forKey: PYLinkServer.internetKey) as? Bool ?? true {
@@ -38,7 +96,7 @@ final class PYLinkServer {
             internet ? startIroh() : stopIroh()
         }
     }
-    private(set) var devices: [PYLinkDevice] = PYLinkServer.loadDevices()
+    private(set) var devices: [PYLinkDevice] = []
     private(set) var pairing: PYLinkPairing?
     private(set) var pairingExpires: Date?
     private(set) var port: UInt16?
@@ -70,14 +128,29 @@ final class PYLinkServer {
 
     var desktopName: String { Host.current().localizedName ?? "Mac" }
     var isRunning: Bool { listener != nil && port != nil }
+    var isListening: Bool { listener != nil }
 
     func attach(_ app: AppModel) {
         self.app = app
-        if enabled { start() }
+        guard revealed else { return }
+        devices = Self.loadDevices()
+        start()
+    }
+
+    func reveal() {
+        guard !revealed else { return }
+        access.reveal()
+        devices = Self.loadDevices()
+    }
+
+    func hide() {
+        access.hide()
+        cancelPairing()
+        stop()
     }
 
     func start() {
-        guard listener == nil else { return }
+        guard access.allowsServer, listener == nil else { return }
         lastError = nil
         do {
             let parameters = NWParameters.tcp
@@ -91,7 +164,7 @@ final class PYLinkServer {
             listener.service = NWListener.Service(name: desktopName, type: PYLink.serviceType, txtRecord: NWTXTRecord(["id": desktopID, "v": String(PYLink.version)]))
             listener.stateUpdateHandler = { [weak self] state in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.listener === listener else { return }
                     switch state {
                     case .ready: self.port = listener.port?.rawValue
                     case .failed(let error):
@@ -103,7 +176,7 @@ final class PYLinkServer {
             }
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.listener === listener else { return connection.cancel() }
                     self.accept(PYLinkChannel(connection: connection, isServer: true, queue: self.queue))
                 }
             }
@@ -178,6 +251,7 @@ final class PYLinkServer {
     }
 
     func beginPairing() {
+        guard revealed else { return }
         if !enabled { enabled = true }
         let code = String(format: "%06d", Int.random(in: 0..<1_000_000))
         pairing = PYLinkPairing(name: desktopName, id: desktopID, key: PYLinkCrypto.publicKeyString(identity), code: code, hosts: Self.localAddresses(), port: port ?? PYLink.preferredPort, iroh: irohID)
@@ -223,6 +297,7 @@ final class PYLinkServer {
     }
 
     private func handle(_ data: Data, from client: PYLinkClient) {
+        guard clients[ObjectIdentifier(client)] != nil else { return }
         guard client.authenticated else {
             guard !client.greeted else { client.channel.close(nil); return }
             client.greeted = true

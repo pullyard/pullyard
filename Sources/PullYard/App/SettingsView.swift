@@ -20,6 +20,8 @@ struct SettingsView: View {
     @State private var tokenStatus: String?
     @State private var tokenFailed = false
     @State private var refreshingToken = false
+    @State private var link = PYLinkServer.shared
+    @State private var revealClicks = PYLinkRevealClicks()
     @AppStorage("clipboard.watch") private var watchClipboard = true
     @AppStorage(ListDensity.key) private var density: ListDensity = ListDensity.defaultValue
     @AppStorage("settings.tab") private var tab = "general"
@@ -41,7 +43,7 @@ struct SettingsView: View {
                 case "accounts": accountsForm
                 case "agents": AgentSettingsForm()
                 case "integrations": integrationsForm
-                case "iphone": PYLinkSettingsView()
+                case SettingsTab.iphone where link.revealed: PYLinkSettingsView()
                 case "advanced": advancedForm
                 default: generalForm
                 }
@@ -376,7 +378,14 @@ struct SettingsView: View {
                         Text("Version \(Updater.shared.currentVersion)")
                             .font(.syCaption.monospacedDigit())
                             .foregroundStyle(Color.syMuted)
-                            .textSelection(.enabled)
+                            .contentShape(Rectangle())
+                            .onTapGesture { if revealClicks.click() { link.reveal() } }
+                            .contextMenu {
+                                Button("Copy") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString("Version \(Updater.shared.currentVersion)", forType: .string)
+                                }
+                            }
                     }
                     Spacer()
                 }
@@ -641,12 +650,18 @@ struct SavedPromptRow: View {
 }
 
 enum SettingsTab {
+    static let iphone = "iphone"
+
+    static func visible(iphone revealed: Bool) -> [(id: String, title: String, icon: String)] {
+        revealed ? all : all.filter { $0.id != iphone }
+    }
+
     static let all: [(id: String, title: String, icon: String)] = [
         ("general", "General", "gearshape"),
         ("accounts", "Accounts", "person.crop.circle"),
         ("agents", "Agents", "terminal"),
         ("integrations", "Integrations", "puzzlepiece.extension"),
-        ("iphone", "iPhone", "iphone"),
+        (iphone, "iPhone", "iphone"),
         ("advanced", "Advanced", "wrench.and.screwdriver")
     ]
 }
@@ -657,9 +672,10 @@ struct SettingsTabBar: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var ns
+    private var tabs: [(id: String, title: String, icon: String)] { SettingsTab.visible(iphone: PYLinkServer.shared.revealed) }
 
     private func isSelected(_ id: String) -> Bool {
-        selection == id || (id == "general" && !SettingsTab.all.contains { $0.id == selection })
+        selection == id || (id == "general" && !tabs.contains { $0.id == selection })
     }
 
     var body: some View {
@@ -674,7 +690,7 @@ struct SettingsTabBar: View {
     /// capsule selection, like `GlassSegmented`.
     private var glassBar: some View {
         HStack(spacing: 0) {
-            ForEach(SettingsTab.all, id: \.id) { tab in
+            ForEach(tabs, id: \.id) { tab in
                 let selected = isSelected(tab.id)
                 Button {
                     selection = tab.id
@@ -716,7 +732,7 @@ struct SettingsTabBar: View {
 
     private var plainBar: some View {
         HStack(spacing: 2) {
-            ForEach(SettingsTab.all, id: \.id) { tab in
+            ForEach(tabs, id: \.id) { tab in
                 let selected = isSelected(tab.id)
                 Button {
                     selection = tab.id

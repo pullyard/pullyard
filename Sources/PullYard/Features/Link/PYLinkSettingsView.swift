@@ -88,6 +88,14 @@ struct PYLinkSettingsView: View {
             } header: {
                 SettingsHeader(title: "Paired iPhones", icon: "iphone", color: .syIndigo)
             }
+
+            Section {
+                HStack {
+                    Text("Turns the connection off and removes this tab from Settings.").foregroundStyle(Color.syMuted)
+                    Spacer()
+                    Button("Hide this section") { server.hide() }
+                }
+            }
         }
         .settingsFormStyle()
         .surface(.panel)

@@ -19,19 +19,17 @@ protocol LockStore {
 }
 
 struct KeychainLockStore: LockStore {
-    private static let service = "dev.vaache.shipyard.lock"
-
     func load(_ id: String) -> LockRecord? {
-        Keychain.loadData(account: id, service: Self.service).flatMap { try? JSONDecoder().decode(LockRecord.self, from: $0) }
+        Keychain.loadData(account: id, service: Keychain.lockService).flatMap { try? JSONDecoder().decode(LockRecord.self, from: $0) }
     }
 
     func save(_ record: LockRecord, _ id: String) {
         guard let data = try? JSONEncoder().encode(record) else { return }
-        try? Keychain.saveData(data, account: id, service: Self.service)
+        try? Keychain.saveData(data, account: id, service: Keychain.lockService)
     }
 
     func delete(_ id: String) {
-        Keychain.deleteData(account: id, service: Self.service)
+        Keychain.deleteData(account: id, service: Keychain.lockService)
     }
 }
 

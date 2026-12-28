@@ -16,7 +16,7 @@ struct DictationSettingsSection: View {
             }
             .disabled(engine != .whisper)
             modelRow
-            Text("Whisper runs on this Mac, so speech never leaves it. It understands Armenian, Russian and English. PullYard on iPhone sends dictation here too while it is connected.")
+            Text("Whisper runs on this Mac, so speech never leaves it. It understands Armenian, Russian and English.")
                 .font(.syCaption)
                 .foregroundStyle(Color.syMuted)
                 .fixedSize(horizontal: false, vertical: true)

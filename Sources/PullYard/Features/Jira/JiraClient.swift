@@ -112,6 +112,34 @@ struct JiraConnection: Codable, Identifiable, Hashable {
     var host: String { baseURL?.host ?? site }
 }
 
+struct JiraLegacyCopy {
+    private static let ownerKey = "jira.legacyConnection"
+
+    let defaults: UserDefaults
+    let saveToken: (String) throws -> Void
+    let deleteToken: () -> Void
+
+    func link(to id: String) {
+        defaults.set(id, forKey: Self.ownerKey)
+    }
+
+    func update(_ connection: JiraConnection, token: String) {
+        guard defaults.string(forKey: Self.ownerKey) == connection.id else { return }
+        defaults.set(connection.site, forKey: "jira.site")
+        defaults.set(connection.email, forKey: "jira.email")
+        defaults.set(connection.displayName, forKey: "jira.name")
+        try? saveToken(token)
+    }
+
+    func remove(_ id: String) {
+        guard defaults.string(forKey: Self.ownerKey) == id else { return }
+        deleteToken()
+        defaults.set(false, forKey: "jira.hasToken")
+        defaults.removeObject(forKey: "jira.name")
+        defaults.removeObject(forKey: Self.ownerKey)
+    }
+}
+
 struct JiraLinkConnection: Hashable {
     let id: String
     let name: String
@@ -131,12 +159,12 @@ final class JiraConnections {
     private static let orgKey = "jira.overrides.org"
     private static let repoKey = "jira.overrides.repo"
     private static let learnedKey = "jira.learned"
-    private static let legacyKeychainAccount = "jira-token"
 
     private(set) var connections: [JiraConnection]
     private(set) var orgOverrides: [String: String]
     private(set) var repoOverrides: [String: String]
     @ObservationIgnored private var learned: [String: String]
+    @ObservationIgnored private let legacy = JiraLegacyCopy(defaults: .standard, saveToken: { try Keychain.save($0, account: Keychain.legacyJiraAccount) }, deleteToken: { Keychain.delete(account: Keychain.legacyJiraAccount) })
     @ObservationIgnored private var tokens: [String: String] = [:]
     @ObservationIgnored private var issueCache: [String: [String: (issue: JiraIssue, at: Date)]] = [:]
 
@@ -158,14 +186,13 @@ final class JiraConnections {
     private func migrateLegacy() {
         let defaults = UserDefaults.standard
         guard connections.isEmpty, let site = defaults.string(forKey: "jira.site"), !site.isEmpty, defaults.object(forKey: Self.listKey) == nil else { return }
-        guard let token = Keychain.load(account: Self.legacyKeychainAccount) else { return }
+        guard let token = Keychain.load(account: Keychain.legacyJiraAccount) else { return }
         let id = UUID().uuidString.lowercased()
         let name = Self.normalizedSite(site)?.host.map(Self.shortName) ?? "Jira"
         guard (try? Keychain.save(token, account: Self.keychainAccount(id))) != nil else { return }
         connections = [JiraConnection(id: id, name: name, site: site, email: defaults.string(forKey: "jira.email") ?? "", displayName: defaults.string(forKey: "jira.name"))]
         save()
-        Keychain.delete(account: Self.legacyKeychainAccount)
-        defaults.removeObject(forKey: "jira.hasToken")
+        legacy.link(to: id)
         Task { await refreshProjects(id) }
     }
 
@@ -216,6 +243,7 @@ final class JiraConnections {
         updated.projectKeys = connections[index].projectKeys
         updated.projectsUpdated = connections[index].projectsUpdated
         connections[index] = updated
+        legacy.update(updated, token: secret)
         issueCache[id] = nil
         save()
         await refreshProjects(id)
@@ -223,6 +251,7 @@ final class JiraConnections {
 
     func remove(_ id: String) {
         Keychain.delete(account: Self.keychainAccount(id))
+        legacy.remove(id)
         tokens[id] = nil
         issueCache[id] = nil
         connections.removeAll { $0.id == id }
