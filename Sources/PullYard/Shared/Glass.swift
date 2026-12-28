@@ -506,18 +506,27 @@ extension GlassChrome {
 /// the default (radius 10) for rows.
 struct GlassSelection<S: Shape>: View {
     var shape: S
+    var cached = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        if cached {
+            pill
+                .drawingGroup() // one cached bitmap, no live masks while lists scroll
+                .allowsHitTesting(false)
+        } else {
+            pill.allowsHitTesting(false)
+        }
+    }
+
+    private var pill: some View {
         let dark = scheme == .dark
-        shape.fill(GlassChrome.selectionFill(dark: dark))
+        return shape.fill(GlassChrome.selectionFill(dark: dark))
             .overlay {
                 shape.stroke(Color.white.opacity(dark ? 0.22 : 0.9), lineWidth: 1)
                     .mask(VStack(spacing: 0) { Rectangle().frame(height: 0.75); Spacer(minLength: 0) })
                     .clipShape(shape)
             }
-            .drawingGroup() // one cached bitmap, no live masks while lists scroll
-            .allowsHitTesting(false)
     }
 }
 

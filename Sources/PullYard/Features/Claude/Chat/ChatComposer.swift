@@ -6,6 +6,12 @@ final class ChatTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onKey: ((NSEvent) -> Bool)?
     var onPasteImage: ((Data, String) -> Void)?
+    var showsWholeText: (() -> Bool)?
+
+    override func scrollRangeToVisible(_ range: NSRange) {
+        if showsWholeText?() == true { return }
+        super.scrollRangeToVisible(range)
+    }
 
     override func keyDown(with event: NSEvent) {
         if onKey?(event) == true { return }
@@ -63,7 +69,6 @@ final class ChatTextView: NSTextView {
 
 struct ChatInputView: NSViewRepresentable {
     @Binding var text: String
-    @Binding var height: CGFloat
     @Binding var caret: Int
     var focusToken: Int
     var onSubmit: () -> Void
@@ -97,6 +102,7 @@ struct ChatInputView: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.delegate = context.coordinator
+        tv.showsWholeText = { [weak coordinator = context.coordinator] in coordinator?.showsWholeText ?? false }
         tv.onSubmit = { context.coordinator.parent.onSubmit() }
         tv.onKey = { context.coordinator.parent.onKey($0) }
         tv.onPasteImage = { context.coordinator.parent.onPasteImage($0, $1) }
@@ -113,12 +119,10 @@ struct ChatInputView: NSViewRepresentable {
             tv.string = text
             let pos = min(caret, (text as NSString).length)
             tv.setSelectedRange(NSRange(location: pos, length: 0))
-            context.coordinator.recalcHeight()
         }
         let size = TextZoom.shared.size(fontSize)
         if tv.font?.pointSize != size {
             tv.font = .systemFont(ofSize: size)
-            context.coordinator.recalcHeight()
         }
         if context.coordinator.focusToken != focusToken {
             context.coordinator.focusToken = focusToken
@@ -126,7 +130,15 @@ struct ChatInputView: NSViewRepresentable {
         }
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
+        let width = proposal.width ?? scroll.frame.width
+        let measured = width.isFinite && width > 1 ? width : scroll.frame.width
+        return CGSize(width: width, height: context.coordinator.height(width: measured))
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
+        private let measuring = ChatInputMeasure()
         var parent: ChatInputView
         weak var textView: ChatTextView?
         var focusToken = 0
@@ -139,7 +151,6 @@ struct ChatInputView: NSViewRepresentable {
             guard let tv = textView else { return }
             parent.text = tv.string
             parent.caret = tv.selectedRange().location
-            recalcHeight()
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -147,15 +158,56 @@ struct ChatInputView: NSViewRepresentable {
             if parent.caret != tv.selectedRange().location { parent.caret = tv.selectedRange().location }
         }
 
-        func recalcHeight() {
-            guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
-            lm.ensureLayout(for: tc)
-            let used = lm.usedRect(for: tc).height
-            let h = parent.compact ? max(34, min(200, used)) : min(200, max(22, used)) + tv.textContainerInset.height * 2
-            if abs(h - parent.height) > 0.5 {
-                DispatchQueue.main.async { self.parent.height = h }
-            }
+        var showsWholeText: Bool {
+            guard let tv = textView, let scroll = tv.enclosingScrollView else { return false }
+            return textHeight(tv, width: scroll.frame.width) <= ChatInputMetrics.maxText
         }
+
+        func height(width: CGFloat) -> CGFloat {
+            guard let tv = textView else { return ChatInputMetrics.minCompact }
+            return ChatInputMetrics.height(text: textHeight(tv, width: width), compact: parent.compact, inset: tv.textContainerInset.height)
+        }
+
+        private func textHeight(_ tv: NSTextView, width: CGFloat) -> CGFloat {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return 0 }
+            let inner = width - tv.textContainerInset.width * 2
+            guard abs(tc.size.width - inner) > 0.5 else {
+                lm.ensureLayout(for: tc)
+                return lm.usedRect(for: tc).height
+            }
+            return measuring.height(of: tv, width: inner, padding: tc.lineFragmentPadding)
+        }
+    }
+}
+
+enum ChatInputMetrics {
+    static let minCompact: CGFloat = 34
+    static let minText: CGFloat = 22
+    static let maxText: CGFloat = 200
+
+    static func height(text: CGFloat, compact: Bool, inset: CGFloat) -> CGFloat {
+        compact ? max(minCompact, min(maxText, text)) : min(maxText, max(minText, text)) + inset * 2
+    }
+}
+
+@MainActor
+final class ChatInputMeasure {
+    private let storage = NSTextStorage()
+    private let layout = NSLayoutManager()
+    private let container = NSTextContainer(size: .zero)
+
+    init() {
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+    }
+
+    func height(of view: NSTextView, width: CGFloat, padding: CGFloat) -> CGFloat {
+        guard let source = view.textStorage else { return 0 }
+        if !storage.isEqual(to: source) { storage.setAttributedString(source) }
+        container.lineFragmentPadding = padding
+        container.size = NSSize(width: max(1, width), height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container).height
     }
 }
 
@@ -191,7 +243,6 @@ struct ChatComposer: View {
         get { chat.draftFiles }
         nonmutating set { chat.draftFiles = newValue }
     }
-    @State private var height: CGFloat = 34
     @State private var caret = 0
     @State private var completion: CompletionKind?
     @State private var query = ""
@@ -335,10 +386,10 @@ struct ChatComposer: View {
                 .padding(.bottom, floating ? 6 : 0)
             }
             ZStack(alignment: .topLeading) {
-                ChatInputView(text: Binding(get: { chat.draftText }, set: { chat.draftText = $0 }), height: $height, caret: $caret, focusToken: focusToken, onSubmit: submit, onKey: handleKey, onPasteImage: { data, type in
+                ChatInputView(text: Binding(get: { chat.draftText }, set: { chat.draftText = $0 }), caret: $caret, focusToken: focusToken, onSubmit: submit, onKey: handleKey, onPasteImage: { data, type in
                     attach(ChatImage(data: data, mediaType: type))
                 }, fontSize: floating ? 14.5 : 13, compact: floating)
-                .frame(height: height)
+                .fixedSize(horizontal: false, vertical: true)
                 if text.isEmpty {
                     Text(chat.busy ? "Message will be queued…" : "Ask Claude or describe a task…")
                         .font(floating ? .sy(size: 14.5) : nil)
@@ -360,19 +411,15 @@ struct ChatComposer: View {
 
     private var bottomBar: some View {
         HStack(spacing: floating ? 11 : 8) {
-            if floating {
-                // Never wider than the chat column: full labels if they fit, icon-only labels
-                // if not, and as a last resort the left group scrolls sideways. The limits
-                // and the send button on the right always stay visible.
-                ViewThatFits(in: .horizontal) {
-                    leftControls(compact: false)
-                    leftControls(compact: true)
-                    ScrollView(.horizontal, showsIndicators: false) { leftControls(compact: true) }
-                }
-                .layoutPriority(-1)
-            } else {
+            // Never wider than the chat column: full labels if they fit, icon-only labels
+            // if not, and as a last resort the left group scrolls sideways. The limits
+            // and the send button on the right always stay visible.
+            ViewThatFits(in: .horizontal) {
                 leftControls(compact: false)
+                leftControls(compact: true)
+                ScrollView(.horizontal, showsIndicators: false) { leftControls(compact: true) }
             }
+            .layoutPriority(-1)
             Spacer()
             if floating {
                 // Mockup `.usage`: 10pt gap between the limits, the ring and the round button.
@@ -543,6 +590,8 @@ struct ChatComposer: View {
             .foregroundStyle(tint ?? Color.syMuted)
             .contentShape(Rectangle())
             .help(compact ? title : "")
+        } else if compact {
+            Label(title, systemImage: icon).labelStyle(.iconOnly).help(title)
         } else {
             Label(title, systemImage: icon)
         }
@@ -558,6 +607,11 @@ struct ChatComposer: View {
         } else if floating {
             Toggle(isOn: isOn, label: compactLabel)
                 .toggleStyle(ComposerCheckboxStyle())
+                .fixedSize()
+        } else if compact {
+            Toggle(isOn: isOn, label: compactLabel)
+                .toggleStyle(.checkbox)
+                .labelsHidden()
                 .fixedSize()
         } else {
             Toggle(isOn: isOn, label: label)

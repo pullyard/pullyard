@@ -11,6 +11,7 @@ import SwiftUI
 @MainActor
 enum ScrollActivity {
     private(set) static var active = false
+    private(set) static var last = Date.distantPast
     private static var monitor: Any?
     private static var idle: DispatchWorkItem?
 
@@ -24,6 +25,7 @@ enum ScrollActivity {
 
     private static func note(_ event: NSEvent) {
         active = true
+        last = Date()
         idle?.cancel()
         let delay: TimeInterval
         if event.momentumPhase == .ended || event.momentumPhase == .cancelled {

@@ -151,9 +151,7 @@ struct AppShell: View {
     @State private var windowWidth: CGFloat = 0
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    static let compactBelow: CGFloat = 1180
     static let sidebarWidth: CGFloat = 220
-    static let railWidth: CGFloat = 60
     /// Glass layout (docs/ux-overhaul/mockups/liquid-glass/agents.html): the sidebar panel is
     /// 224 wide inside a 12 pt outer margin, the sessions column 300.
     static let glassSidebarWidth: CGFloat = 224
@@ -173,13 +171,20 @@ struct AppShell: View {
     init() { _ = Self.glassSidebarReset }
 
     private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
-    private var compact: Bool { windowWidth > 0 && windowWidth < Self.compactBelow }
     private var showsList: Bool { !(app.section == .overview && app.forge == nil) && app.section != .jira }
     private var storedSidebar: Binding<Double> { glass ? $glassSidebarStored : $sidebarStored }
     private var storedList: Binding<Double> { glass ? $glassListWidth : $listWidth }
-    private var sidebarWidth: CGFloat { compact ? Self.railWidth : CGFloat(storedSidebar.wrappedValue) }
-    private var effectiveListWidth: CGFloat { compact ? min(CGFloat(storedList.wrappedValue), 320) : CGFloat(storedList.wrappedValue) }
-    private var listReset: Double { compact ? 320 : (glass ? Double(Self.glassListWidth) : 360) }
+    private var plan: ShellLayout {
+        ShellLayout.resolve(.init(
+            window: windowWidth,
+            sidebar: CGFloat(storedSidebar.wrappedValue),
+            list: CGFloat(storedList.wrappedValue),
+            showsList: showsList,
+            hidden: hidden,
+            glass: glass,
+            inspector: app.section == .claude && app.claude.showInspector && app.claude.selectedTab != nil
+        ))
+    }
 
     var body: some View {
         // With glass, the columns float as separate panels inside a gutter on the leading,
@@ -187,42 +192,42 @@ struct AppShell: View {
         // screen the sessions list sits bare on the backdrop, flush against the sidebar panel and
         // the chat column, as in the mockup: its own content padding is the only gap there.
         let glass = self.glass
+        let plan = self.plan
+        let compact = plan.compact
+        let listShown = showsList && !plan.listCollapsed
         // The list column never gets a panel: in every section it sits bare on the backdrop,
         // flush between the sidebar panel and the content layer, like the Agents sessions list.
-        let bare = glass
-        let sideGap: CGFloat = glass ? (bare && showsList ? 0 : GlassChrome.gutter) : 1
-        let listGap: CGFloat = glass ? (bare ? 0 : GlassChrome.gutter) : 1
         HStack(spacing: 0) {
             if !hidden {
                 HStack(spacing: 0) {
                     SidebarView(compact: compact)
-                        .frame(width: sidebarWidth)
+                        .frame(width: plan.sidebar)
                         .pyGlassPanel(fallback: .sidebar)
                     if compact {
                         if glass {
-                            Color.clear.frame(width: sideGap)
+                            Color.clear.frame(width: plan.sideGap)
                         } else {
                             Rectangle().fill(Color.syLine).frame(width: 1)
                         }
                     } else {
-                        ColumnResizeHandle(width: storedSidebar, range: 180...320, edge: .leading, reset: Double(glass ? Self.glassSidebarWidth : Self.sidebarWidth), gap: glass ? sideGap : nil)
+                        ColumnResizeHandle(width: Binding(get: { Double(plan.sidebar) }, set: { storedSidebar.wrappedValue = $0 }), range: Double(ShellLayout.sidebarRange.lowerBound)...Double(plan.sidebarLimit), edge: .leading, reset: Double(glass ? Self.glassSidebarWidth : Self.sidebarWidth), gap: glass ? plan.sideGap : nil)
                     }
                     // The list column stays mounted (collapsed to zero width) on sections without
                     // a list (Jira, Overview), so its kept-alive Agents sessions list survives
                     // and switching back is instant. Padding goes inside the fixed width.
                     ContentColumn()
                         .modifier(ListColumnSurface(bare: true, padded: app.section != .claude))
-                        .frame(width: showsList ? effectiveListWidth : 0)
+                        .frame(width: plan.list)
                         .frame(maxHeight: .infinity)
-                        .opacity(showsList ? 1 : 0)
-                        .allowsHitTesting(showsList)
-                        .accessibilityHidden(!showsList)
+                        .opacity(listShown ? 1 : 0)
+                        .allowsHitTesting(listShown)
+                        .accessibilityHidden(!listShown)
                         .clipped()
-                    if showsList {
-                        ColumnResizeHandle(width: storedList, range: 280...(compact ? 320 : 560), edge: .leading, reset: listReset, gap: glass ? listGap : nil)
+                    if listShown {
+                        ColumnResizeHandle(width: Binding(get: { Double(plan.list) }, set: { storedList.wrappedValue = $0 }), range: Double(ShellLayout.listRange.lowerBound)...Double(plan.listLimit), edge: .leading, reset: Double(compact ? ShellLayout.compactListMax : (glass ? Self.glassListWidth : 360)), gap: glass ? plan.listGap : nil)
                     }
                 }
-                .frame(width: sidebarWidth + sideGap + (showsList ? listGap + effectiveListWidth : 0))
+                .frame(width: plan.columns)
             }
             DetailColumn()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -241,7 +246,7 @@ struct AppShell: View {
             }
         }
         .animation(Motion.smooth, value: compact)
-        .edgeReveal(.leading, enabled: hidden, width: showsList ? Self.sidebarWidth + 1 + CGFloat(listWidth) : Self.sidebarWidth) {
+        .edgeReveal(.leading, enabled: hidden || plan.listCollapsed, width: showsList ? Self.sidebarWidth + 1 + CGFloat(listWidth) : Self.sidebarWidth) {
             EdgePanelContent(sidebarWidth: Self.sidebarWidth)
             .environment(app)
             .font(.syBody)
@@ -1055,7 +1060,7 @@ struct GlassSidebarPill: View {
         let dark = scheme == .dark
         let shape = RoundedRectangle(cornerRadius: GlassSidebar.rowRadius, style: .continuous)
         if selected {
-            GlassSelection(shape: shape)
+            GlassSelection(shape: shape, cached: false)
         } else {
             shape.fill(GlassSidebar.hover(dark: dark))
         }

@@ -379,21 +379,40 @@ struct JiraBoardView: View {
                 JiraAccountTabs(selection: model.connectionID) { model.select($0) }
                     .frame(maxWidth: 480, alignment: .leading)
             }
-            HStack(spacing: 10) {
-                boardMenu
-                JiraBoardTabsBar(selection: $tab)
-                if tab == .sprint { sprintMenu }
-                Spacer(minLength: 8)
-                assigneeFilter
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .jiraPill()
-                searchField
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    boardMenu
+                    JiraBoardTabsBar(selection: $tab)
+                    if tab == .sprint { sprintMenu }
+                    Spacer(minLength: 8)
+                    peoplePill
+                    searchField
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        boardMenu
+                        Spacer(minLength: 8)
+                        JiraBoardTabsBar(selection: $tab)
+                    }
+                    HStack(spacing: 10) {
+                        if tab == .sprint { sprintMenu }
+                        Spacer(minLength: 8)
+                        peoplePill
+                        searchField
+                    }
+                }
             }
         }
         .padding(.horizontal, 18)
         .padding(.top, 14)
         .padding(.bottom, 6)
+    }
+
+    private var peoplePill: some View {
+        assigneeFilter
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .jiraPill()
     }
 
     private var sprintProgress: (done: Int, total: Int) {

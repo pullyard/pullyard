@@ -1704,7 +1704,6 @@ struct ClaudeWorkspaceView: View {
     /// (never per scroll frame), and feeds the chat's top inset.
     @State private var chromeHeight: CGFloat = 0
 
-    private static let inspectorMin: Double = 280
     private static let inspectorDefault: Double = 380
 
     static func breadcrumb(_ folder: String) -> String {
@@ -1727,13 +1726,13 @@ struct ClaudeWorkspaceView: View {
                 PipelineComposeView().claudeContentLayer(glass: glass)
             } else if let tab = ws.selectedTab {
                 GeometryReader { geo in
-                    let maxWidth = max(Self.inspectorMin, min(Double(geo.size.width) * 0.6, Double(geo.size.width) - 421))
-                    let width = min(max(inspectorWidth, Self.inspectorMin), maxWidth)
+                    let maxWidth = Double(InspectorLayout.limit(available: geo.size.width, glass: glass))
+                    let width = Double(InspectorLayout.width(stored: CGFloat(inspectorWidth), available: geo.size.width, glass: glass))
                     let expanded = inspectorExpanded && ws.showInspector
                     // Docked inspector span: resize handle + panel. Under glass the handle is the
                     // gutter between the chat's content layer and the floating inspector; the
                     // shell already supplies the outer gutters.
-                    let span = glass ? width + Double(GlassChrome.gutter) : width + 1
+                    let span = width + Double(InspectorLayout.gap(glass: glass))
                     ZStack(alignment: .trailing) {
                         mainColumn(tab: tab, ws: ws, glass: glass)
                             .frame(minWidth: ws.showInspector ? max(0, min(420, geo.size.width - span)) : 0, maxWidth: .infinity)
@@ -1746,7 +1745,7 @@ struct ClaudeWorkspaceView: View {
                                 if !expanded {
                                     ColumnResizeHandle(
                                         width: Binding(get: { width }, set: { inspectorWidth = $0 }),
-                                        range: Self.inspectorMin...maxWidth,
+                                        range: Double(InspectorLayout.minimum)...maxWidth,
                                         edge: .trailing,
                                         reset: Self.inspectorDefault,
                                         gap: glass ? GlassChrome.gutter : nil
@@ -1766,7 +1765,7 @@ struct ClaudeWorkspaceView: View {
                             }
                         }
                     }
-                    .edgeReveal(.trailing, enabled: !ws.showInspector, width: width) {
+                    .edgeReveal(.trailing, enabled: !ws.showInspector, width: width, outset: glass ? GlassChrome.gutter : 0) {
                         ClaudeInspector(tab: tab)
                             .surface(.panel)
                             .environment(app)

@@ -53,7 +53,7 @@ private struct KeepAlive: ViewModifier {
 
     func body(content: Content) -> some View {
         let visible = KeepGroup.of(app.section) == group
-        content
+        WindowRootFrame(minWidth: 0, minHeight: 0) { content.frame(maxWidth: .infinity, maxHeight: .infinity) }
             .environment(\.keepGroup, group)
             .opacity(visible ? 1 : 0)
             // Also moved out of the window: opacity alone leaves AppKit views (web views, text
