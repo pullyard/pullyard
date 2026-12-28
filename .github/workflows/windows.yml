@@ -2,14 +2,18 @@ name: Windows
 
 on:
   push:
-    branches: [windows-port, main]
+    branches: [windows-port, windows-parity, main]
     tags: ['v*']
     paths:
       - 'windows/**'
+      - '.github/tour/**'
+      - 'scripts/check_tour.sh'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
       - 'windows/**'
+      - '.github/tour/**'
+      - 'scripts/check_tour.sh'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
@@ -129,8 +133,18 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "UI smoke test exited with $($p.ExitCode)" }
           Write-Host "Window opened and closed cleanly"
 
-      - name: UI tour with screenshots
+      - name: GitHub API available
+        id: github
         if: matrix.arch == 'x64'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_tour.sh github 100 'migueldeicaza/SwiftTerm#753' 'sharkdp/bat#3918'
+
+      - name: UI tour with screenshots
+        id: tour
+        if: matrix.arch == 'x64' && steps.github.outcome == 'success'
         continue-on-error: true
         shell: pwsh
         env:
@@ -188,8 +202,12 @@ jobs:
           $link = "${{ steps.brand.outputs.scheme }}://github.com/migueldeicaza/SwiftTerm/pull/753"
           $personalize = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
           if (-not (Test-Path $personalize)) { New-Item -Path $personalize -Force | Out-Null }
-          $codes = @{}
-          foreach ($run in @("brand-dark", "brand-light", "system-dark", "system-light")) {
+          $bash = Join-Path $env:ProgramFiles "Git\bin\bash.exe"
+          $failed = @()
+          $retried = $false
+          $queue = [System.Collections.Generic.Queue[string]]::new([string[]]@("brand-dark", "brand-light", "system-dark", "system-light"))
+          while ($queue.Count -gt 0) {
+            $run = $queue.Dequeue()
             $style, $mode = $run -split "-"
             Set-Item "env:${prefix}_TOUR_STYLE" $style
             Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value ([int]($mode -eq "light")) -Type DWord
@@ -197,7 +215,7 @@ jobs:
             $shots = New-Item -ItemType Directory -Force -Path "windows/dist/shots/$run"
             $p = Start-Process -FilePath $exe -ArgumentList @('--smoke-tour', $link) -PassThru
             $seen = 0
-            $deadline = (Get-Date).AddMinutes(4)
+            $deadline = (Get-Date).AddMinutes(6)
             while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
               Start-Sleep -Milliseconds 250
               $lines = @(Get-Content $log -ErrorAction SilentlyContinue)
@@ -209,9 +227,18 @@ jobs:
             $p.WaitForExit()
             foreach ($f in @('tour.log', 'errors.log')) { $path = Join-Path $data $f; if (Test-Path $path) { Write-Host "--- $run $f"; Get-Content $path | Write-Host } }
             Write-Host "Exit code ($run): $($p.ExitCode)"
-            $codes[$run] = $p.ExitCode
+            $extra = if ($run -eq "brand-dark") { 0..11 | ForEach-Object { "logo-{0:00}" -f $_ } } else { @() }
+            & $bash scripts/check_tour.sh shots windows/src/PullYard/Services/SmokeTour.cs "windows/dist/shots/$run" @extra
+            if ($LASTEXITCODE -eq 0 -and $p.ExitCode -eq 0) { continue }
+            if ($retried) { $failed += $run; continue }
+            $retried = $true
+            Write-Host "::warning::UI tour ($run) exited with $($p.ExitCode) or missed screenshots; trying once more"
+            Move-Item "windows/dist/shots/$run" "windows/dist/shots/$run-attempt1"
+            $queue.Enqueue($run)
           }
-          foreach ($run in $codes.Keys) { if ($codes[$run] -ne 0) { throw "UI tour ($run) exited with $($codes[$run])" } }
+          & $bash scripts/check_tour.sh github 1 'migueldeicaza/SwiftTerm#753' 'sharkdp/bat#3918'
+          if ($LASTEXITCODE -ne 0) { throw "GitHub API became unavailable during the UI tour" }
+          if ($failed.Count -gt 0) { throw "UI tour failed or missed screenshots: $($failed -join ', ')" }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.arch == 'x64' && always()
@@ -292,3 +319,10 @@ jobs:
             exit 0
           }
           gh release upload $env:GITHUB_REF_NAME (Get-ChildItem windows/dist/out/*).FullName --clobber --repo $env:GITHUB_REPOSITORY
+
+      - name: UI tour result
+        if: ${{ !cancelled() && (steps.github.outcome == 'failure' || steps.tour.outcome == 'failure') }}
+        shell: bash
+        run: |
+          echo "::error title=UI tour failed::The tour failed or missed screenshots, see the UI tour steps above. The installers were still built."
+          exit 1

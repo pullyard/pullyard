@@ -206,7 +206,7 @@ questions) native where possible.
 ## Web chat is now the default (2026-12-01)
 
 `ChatViews.swift` now renders `WebChatView` unless you set `PULLYARD_EXPERIMENT=tablechat` (or
-`swiftuichat`). See `docs/webchat-morning-report.md` for:
+`swiftuichat`). See `notes/webchat-morning-report.md` for:
 
 - what was verified, which covers questions, permissions, images, file chips and the welcome
   screen;

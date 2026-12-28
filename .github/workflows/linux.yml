@@ -8,6 +8,8 @@ on:
     paths:
       - 'linux/**'
       - 'Resources/Brand/**'
+      - '.github/tour/**'
+      - 'scripts/check_tour.sh'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
 
@@ -153,7 +155,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          sparse-checkout: .github/tour
+          sparse-checkout: |
+            .github/tour
+            linux/src
+            scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -190,8 +195,14 @@ jobs:
             hours=$((hours + 20))
           done
 
+      - name: GitHub API available
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_tour.sh github 100 'migueldeicaza/SwiftTerm#753'
+
       - name: Tour (dark and light)
         env:
+          GH_TOKEN: ${{ github.token }}
           PULLYARD_TOKEN: ${{ github.token }}
           PULLYARD_DEMO_REPO: migueldeicaza/SwiftTerm
           PULLYARD_TOUR_PR: migueldeicaza/SwiftTerm#753
@@ -206,19 +217,35 @@ jobs:
           export PULLYARD_DEMO_FOLDER="$HOME/code/web-app"
           tar -C dist -xzf dist/*.tar.gz
           bin=$(find dist -path '*/bin/*' -type f | head -1)
+          failed=()
           for scheme in dark light; do
-            ADW_DEBUG_COLOR_SCHEME="prefer-${scheme}" timeout 300 xvfb-run -a -s "-screen 0 1600x1000x24" \
-              dbus-run-session -- "$bin" --tour="$PWD/shots/${scheme}" || echo "::warning::tour (${scheme}) exited with $?"
+            for attempt in 1 2; do
+              mkdir -p "shots/${scheme}"
+              code=0
+              ADW_DEBUG_COLOR_SCHEME="prefer-${scheme}" timeout 300 xvfb-run -a -s "-screen 0 1600x1000x24" \
+                dbus-run-session -- "$bin" --tour="$PWD/shots/${scheme}" || code=$?
+              if bash scripts/check_tour.sh shots linux/src/tour.rs "shots/${scheme}" && [ "$code" = 0 ]; then
+                continue 2
+              fi
+              echo "::warning::tour (${scheme}, attempt ${attempt}) exited with ${code} or missed screenshots"
+              [ "$attempt" = 2 ] || mv "shots/${scheme}" "shots/${scheme}-attempt1"
+            done
+            failed+=("$scheme")
           done
           ls -la shots/*
-          test -n "$(find shots -name '*.png' | head -1)"
+          bash scripts/check_tour.sh github 1 'migueldeicaza/SwiftTerm#753'
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error title=UI tour failed::${failed[*]}: the tour failed or missed screenshots twice"
+            exit 1
+          fi
 
       - name: Upload screenshots
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ui-screenshots
           path: shots
-          if-no-files-found: error
+          if-no-files-found: warn
 
   flatpak:
     name: Flatpak (x86_64)
@@ -264,7 +291,7 @@ jobs:
   release:
     name: Attach to release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, flatpak]
+    needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -272,6 +299,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: artifacts
+          pattern: '{tarball,deb}-*'
           merge-multiple: true
 
       - name: Upload assets
@@ -284,5 +312,30 @@ jobs:
             echo "::notice::Release $TAG does not exist yet; nothing attached. Re-run this workflow after the release is created."
             exit 0
           fi
-          files=$(find artifacts -maxdepth 2 -type f \( -name '*.tar.gz' -o -name '*.deb' -o -name '*.flatpak' \))
-          gh release upload "$TAG" $files --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" artifacts/*.tar.gz artifacts/*.deb --clobber --repo "$GITHUB_REPOSITORY"
+
+  release-flatpak:
+    name: Attach Flatpak to release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+          pattern: '*.flatpak'
+          merge-multiple: true
+
+      - name: Upload Flatpak
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -laR artifacts
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG does not exist yet; nothing attached. Re-run this workflow after the release is created."
+            exit 0
+          fi
+          gh release upload "$TAG" artifacts/*.flatpak --clobber --repo "$GITHUB_REPOSITORY"

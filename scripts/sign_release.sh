@@ -27,3 +27,4 @@ done
 if [ ${#MISSING[@]} -gt 0 ]; then
     echo "warning: not on the release yet: ${MISSING[*]}. Run this again once they are attached." >&2
 fi
+echo "Next: scripts/promote_release.sh ${TAG#v} --check"
