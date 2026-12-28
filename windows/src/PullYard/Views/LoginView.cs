@@ -96,7 +96,14 @@ public sealed class LoginView : Grid
         RenderProvider();
 
         if (!embedded && !ThemeService.IsHighContrast) Children.Add(Backdrop());
-        Children.Add(new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        FrameworkElement page = stack;
+        if (embedded)
+        {
+            var host = new Grid();
+            host.Children.Add(stack);
+            page = host;
+        }
+        Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Unloaded += (_, _) => deviceCts?.Cancel();
     }
 

@@ -182,9 +182,11 @@ public sealed class OverviewView : Grid
         page.HorizontalAlignment = HorizontalAlignment.Stretch;
         page.SizeChanged += (_, e) => LayoutTiles(e.NewSize.Width);
 
+        var host = new Grid();
+        host.Children.Add(page);
         Children.Add(new ScrollViewer
         {
-            Content = page,
+            Content = host,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled

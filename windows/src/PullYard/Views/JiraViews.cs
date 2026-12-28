@@ -521,7 +521,15 @@ public sealed class JiraTab : Grid
         content.MaxWidth = 860;
         content.Padding = new Thickness(20);
         content.HorizontalAlignment = HorizontalAlignment.Stretch;
-        Children.Add(new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var page = new Grid();
+        page.Children.Add(content);
+        Children.Add(new ScrollViewer
+        {
+            Content = page,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Disabled
+        });
         linkButton = Ui.Button(L.T("Jira_Link", "Link"), Link, accent: true);
         linkButton.IsEnabled = false;
         manual.TextChanged += (_, _) => linkButton.IsEnabled = JiraKeys.Normalize(manual.Text) is not null;
@@ -930,6 +938,8 @@ public static class JiraMove
 
     public static event Action<string>? Changed;
 
+    public static event Action<JiraIssue>? Moved;
+
     public static bool IsRunning(JiraIssue issue) => running.Contains(issue.Url);
 
     public static JiraClient? Client(JiraIssue issue) =>
@@ -957,6 +967,7 @@ public static class JiraMove
             running.Remove(issue.Url);
             Changed?.Invoke(issue.Url);
         }
+        if (updated is not null) Moved?.Invoke(updated);
         return (updated, null);
     }
 
@@ -1110,10 +1121,13 @@ public sealed class JiraMergeFollowUp : Grid
     private readonly JiraConnections account = JiraService.Connections;
     private readonly StackPanel body = Ui.V(6);
     private List<JiraIssue> issues = new();
-    private readonly Dictionary<string, JiraTransition> moves = new();
+    private Dictionary<string, JiraTransition> moves = new();
     private string? working;
     private string? error;
     private bool dismissed;
+    private bool subscribed;
+    private int generation;
+    private string signature = "";
 
     public JiraMergeFollowUp(PullRequestDetail pr, RepoRef repo)
     {
@@ -1127,15 +1141,67 @@ public sealed class JiraMergeFollowUp : Grid
             Child = body
         });
         Visibility = Visibility.Collapsed;
-        Load().Forget();
+        Loaded += (_, _) =>
+        {
+            if (!subscribed)
+            {
+                subscribed = true;
+                account.Changed += OnAccount;
+                JiraMove.Moved += OnMoved;
+            }
+            Reload();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (IsLoaded || !subscribed) return;
+            subscribed = false;
+            account.Changed -= OnAccount;
+            JiraMove.Moved -= OnMoved;
+        };
     }
 
-    private async Task Load()
+    private void OnMoved(JiraIssue updated)
     {
+        if (working is not null || !account.Keys(pr).Contains(updated.Key)) return;
+        account.Remember(updated);
+        signature = "";
+        Reload();
+    }
+
+    private void OnAccount() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (subscribed) Reload();
+    });
+
+    private string Signature(List<string> keys)
+    {
+        if (keys.Count == 0) return "";
+        var (repoRule, orgRule) = account.Override(repo);
+        var sites = account.Connections.Select(c => $"{c.Id} {c.Site} {c.Email} {account.Token(c.Id)?.GetHashCode()}");
+        return string.Join("\n", sites.Prepend($"{string.Join(",", keys)} {repoRule} {orgRule}"));
+    }
+
+    private bool Reload()
+    {
+        if (!pr.Merged || dismissed || working is not null) return false;
         dismissed = JiraFollowUp.IsDismissed(Settings.Shared, pr.Url);
-        if (!pr.Merged || dismissed || !account.IsConfigured) return;
+        var keys = dismissed || !account.IsConfigured ? new List<string>() : account.Keys(pr).Take(5).ToList();
+        var next = Signature(keys);
+        if (next == signature) return false;
+        signature = next;
+        generation++;
+        issues = new();
+        moves = new();
+        error = null;
+        Render();
+        if (keys.Count > 0) Load(keys, generation).Forget();
+        return true;
+    }
+
+    private async Task Load(List<string> keys, int mine)
+    {
         var found = new List<JiraIssue>();
-        foreach (var key in account.Keys(pr).Take(5))
+        foreach (var key in keys)
         {
             try
             {
@@ -1144,19 +1210,23 @@ public sealed class JiraMergeFollowUp : Grid
             catch (Exception)
             {
             }
+            if (mine != generation) return;
         }
+        var targets = new Dictionary<string, JiraTransition>();
         foreach (var issue in JiraFollowUp.Open(found))
         {
             if (JiraMove.Client(issue) is not { } client) continue;
             try
             {
-                if (JiraFollowUp.DoneTransition(await client.Transitions(issue.Key)) is { } t) moves[issue.Key] = t;
+                if (JiraFollowUp.DoneTransition(await client.Transitions(issue.Key)) is { } t) targets[issue.Key] = t;
             }
             catch (Exception)
             {
             }
+            if (mine != generation) return;
         }
         issues = found;
+        moves = targets;
         Render();
     }
 
@@ -1195,6 +1265,7 @@ public sealed class JiraMergeFollowUp : Grid
     {
         JiraFollowUp.Dismiss(Settings.Shared, pr.Url);
         dismissed = true;
+        generation++;
         Render();
     }
 
@@ -1213,6 +1284,7 @@ public sealed class JiraMergeFollowUp : Grid
         }
         error = failure;
         working = null;
-        Render();
+        if (Reload()) JiraMove.Toast(issue, failure);
+        else Render();
     }
 }
