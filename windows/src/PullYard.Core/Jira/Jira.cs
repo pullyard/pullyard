@@ -29,11 +29,16 @@ public sealed record JiraIssue(
     JiraIssue? Parent = null,
     IReadOnlyList<JiraIssue>? Subtasks = null,
     IReadOnlyList<JiraIssueLink>? Links = null,
-    bool IsSubtask = false)
+    bool IsSubtask = false,
+    string? StatusId = null,
+    IReadOnlyList<string>? Labels = null,
+    JiraPerson? AssigneePerson = null)
 {
     public string SiteBase => Url.IndexOf("/browse/", StringComparison.Ordinal) is var i && i >= 0 ? Url[..i] : Url;
 
     public bool IsDone => StatusCategory == "done";
+
+    public JiraIssue After(JiraTransition transition) => this with { Status = transition.To, StatusCategory = transition.ToCategory, StatusId = transition.ToId };
 
     public JiraIssue WithConnection(string? id) => this with
     {
@@ -78,7 +83,7 @@ public sealed class JiraConnection
 
 public enum JiraRouteSource { RepoOverride, OrgOverride, Project, Learned, Only }
 
-public sealed record JiraTransition(string Id, string Name, string To, string ToCategory)
+public sealed record JiraTransition(string Id, string Name, string To, string ToCategory, string? ToId = null, IReadOnlyList<JiraField>? Fields = null)
 {
     public string Title => Name == To ? Name : $"{Name} → {To}";
 }
@@ -332,7 +337,7 @@ public static class JiraAuth
     public static string BaseString(Uri url) => url.GetLeftPart(UriPartial.Path).TrimEnd('/');
 }
 
-public sealed class JiraClient
+public sealed partial class JiraClient
 {
     private const int ChildPages = 5;
     private const int ChildPageSize = 100;
@@ -350,11 +355,14 @@ public sealed class JiraClient
         this.http = http ?? SharedHttp;
     }
 
-    private async Task<byte[]> Request(string path, HttpMethod? method = null, JsonObject? body = null, CancellationToken ct = default)
+    private async Task<byte[]> Request(string path, CancellationToken ct = default) =>
+        (await Send(path, HttpMethod.Get, null, true, ct).ConfigureAwait(false)).Data;
+
+    private async Task<(int Status, byte[] Data)> Send(string path, HttpMethod method, JsonObject? body, bool hint, CancellationToken ct)
     {
         if (!Uri.TryCreate(JiraAuth.BaseString(Base) + path, UriKind.Absolute, out var url) || url.Host != Base.Host || url.Scheme != Uri.UriSchemeHttps)
             throw new ApiException("Invalid Jira address");
-        using var req = new HttpRequestMessage(method ?? HttpMethod.Get, url);
+        using var req = new HttpRequestMessage(method, url);
         req.Headers.TryAddWithoutValidation("Authorization", Authorization);
         req.Headers.Accept.ParseAdd("application/json");
         req.Headers.TryAddWithoutValidation("X-Atlassian-Token", "no-check");
@@ -363,11 +371,11 @@ public sealed class JiraClient
         using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
         var data = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         var status = (int)response.StatusCode;
-        if (status is >= 200 and < 300) return data;
-        throw Failure(status, data, response.ReasonPhrase);
+        if (status is >= 200 and < 300) return (status, data);
+        throw Failure(status, data, response.ReasonPhrase, hint);
     }
 
-    public static ApiException Failure(int status, byte[] data, string? reason = null)
+    public static ApiException Failure(int status, byte[] data, string? reason = null, bool hint = true)
     {
         string? message = null;
         string? missing = null;
@@ -377,7 +385,7 @@ public sealed class JiraClient
             {
                 message = Texts(o.Arr("errorMessages")).FirstOrDefault();
                 var fields = string.Join(" ", Texts(o.Obj("errors")?.Select(e => e.Value)));
-                if (message is null && fields.Length > 0) missing = fields + " Finish this change in Jira.";
+                if (message is null && fields.Length > 0) missing = hint ? fields + " Finish this change in Jira." : fields;
                 message ??= o.Str("message");
             }
         }
@@ -411,14 +419,14 @@ public sealed class JiraClient
 
     public async Task<string> Myself(CancellationToken ct = default)
     {
-        var o = Parse(await Request("/rest/api/2/myself", ct: ct).ConfigureAwait(false));
+        var o = Parse(await Request("/rest/api/2/myself", ct).ConfigureAwait(false));
         return o.Str("displayName") ?? o.Str("name") ?? "Jira";
     }
 
     public async Task<JiraIssue> Issue(string key, CancellationToken ct = default)
     {
-        const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,subtasks,issuelinks";
-        var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}?fields={fields}&expand=renderedFields", ct: ct).ConfigureAwait(false));
+        const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,labels,parent,subtasks,issuelinks";
+        var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}?fields={fields}&expand=renderedFields", ct).ConfigureAwait(false));
         if (string.IsNullOrEmpty(o.Str("key")) || o.Obj("fields") is null) throw ApiException.Unreadable("Jira", new JsonException("The work item has no key or fields"));
         return ParseIssue(o, Base);
     }
@@ -437,7 +445,7 @@ public sealed class JiraClient
             try
             {
                 var next = token is null ? "" : "&nextPageToken=" + Uri.EscapeDataString(token);
-                o = Parse(await Request($"/rest/api/3/search/jql?{query}{next}", ct: ct).ConfigureAwait(false));
+                o = Parse(await Request($"/rest/api/3/search/jql?{query}{next}", ct).ConfigureAwait(false));
             }
             catch (ApiException e) when (page == 0 && e.Status is 404 or 405 or 410)
             {
@@ -458,7 +466,7 @@ public sealed class JiraClient
         for (var page = 0; page < ChildPages; page++)
         {
             var from = start == 0 ? "" : $"&startAt={start}";
-            var o = Parse(await Request($"/rest/api/2/search?{query}{from}", ct: ct).ConfigureAwait(false));
+            var o = Parse(await Request($"/rest/api/2/search?{query}{from}", ct).ConfigureAwait(false));
             var values = o.Arr("issues");
             var count = values?.Count ?? 0;
             issues.AddRange(ParseIssues(values, Base));
@@ -470,7 +478,7 @@ public sealed class JiraClient
 
     public async Task<List<JiraTransition>> Transitions(string key, CancellationToken ct = default)
     {
-        var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}/transitions", ct: ct).ConfigureAwait(false));
+        var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}/transitions?expand=transitions.fields", ct).ConfigureAwait(false));
         return ParseTransitions(o);
     }
 
@@ -482,7 +490,7 @@ public sealed class JiraClient
         {
             while (true)
             {
-                var o = Parse(await Request($"/rest/api/3/project/search?startAt={start}&maxResults=50", ct: ct).ConfigureAwait(false));
+                var o = Parse(await Request($"/rest/api/3/project/search?startAt={start}&maxResults=50", ct).ConfigureAwait(false));
                 var values = o.Arr("values").Objects().ToList();
                 keys.AddRange(values.Select(v => v.Str("key")).OfType<string>());
                 var total = o.Int("total") ?? keys.Count;
@@ -493,7 +501,7 @@ public sealed class JiraClient
         }
         catch (ApiException e) when (e.Status == 404)
         {
-            var data = await Request("/rest/api/2/project", ct: ct).ConfigureAwait(false);
+            var data = await Request("/rest/api/2/project", ct).ConfigureAwait(false);
             try
             {
                 return JsonNode.Parse(data) is JsonArray list ? list.OfType<JsonObject>().Select(v => v.Str("key")).OfType<string>().ToList() : new List<string>();
@@ -505,10 +513,11 @@ public sealed class JiraClient
         }
     }
 
-    public async Task Transition(string key, string id, CancellationToken ct = default)
+    public Task Transition(string key, string id, JsonObject? fields = null, CancellationToken ct = default)
     {
-        var reply = await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}/transitions", HttpMethod.Post, new JsonObject { ["transition"] = new JsonObject { ["id"] = id } }, ct).ConfigureAwait(false);
-        if (reply.Length > 0) throw new ApiException(WebPage);
+        var body = new JsonObject { ["transition"] = new JsonObject { ["id"] = id } };
+        if (fields is { Count: > 0 }) body["fields"] = fields.DeepClone();
+        return Write($"/rest/api/2/issue/{Uri.EscapeDataString(key)}/transitions", HttpMethod.Post, body, hint: fields is not { Count: > 0 }, ct: ct);
     }
 
     public static List<JiraTransition> ParseTransitions(JsonObject o)
@@ -516,9 +525,9 @@ public sealed class JiraClient
         var output = new List<JiraTransition>();
         foreach (var t in o.Arr("transitions").Objects())
         {
-            if (t.Str("id") is not { } id || t.Str("name") is not { } name) continue;
+            if (Id(t, "id") is not { } id || t.Str("name") is not { } name) continue;
             var to = t.Obj("to");
-            output.Add(new JiraTransition(id, name, to.Str("name") ?? name, to.Obj("statusCategory").Str("key") ?? ""));
+            output.Add(new JiraTransition(id, name, to.Str("name") ?? name, to.Obj("statusCategory").Str("key") ?? "", Id(to, "id"), ParseFields(t.Obj("fields"))));
         }
         return output;
     }
@@ -550,7 +559,10 @@ public sealed class JiraClient
             Parent: ParseRelated(parent, baseUrl),
             Subtasks: ParseIssues(f.Arr("subtasks"), baseUrl),
             Links: ParseLinks(f.Arr("issuelinks"), baseUrl),
-            IsSubtask: type.Bool("subtask") ?? type.Str("name")?.Contains("sub", StringComparison.OrdinalIgnoreCase) == true);
+            IsSubtask: type.Bool("subtask") ?? type.Str("name")?.Contains("sub", StringComparison.OrdinalIgnoreCase) == true,
+            StatusId: Id(status, "id"),
+            Labels: f.Arr("labels") is { } labels ? labels.Strings().ToList() : null,
+            AssigneePerson: ParsePerson(assignee));
     }
 
     private static JiraIssue? ParseRelated(JsonObject? o, Uri baseUrl) =>
@@ -603,6 +615,8 @@ public sealed class JiraConnections
     private readonly Dictionary<string, Dictionary<string, (JiraIssue Issue, DateTimeOffset At)>> cache = new();
 
     public event Action? Changed;
+
+    public event Action<string>? Forgotten;
 
     public JiraConnections(Settings settings, ICredentialVault vault, HttpClient? http = null, Func<DateTimeOffset>? now = null)
     {
@@ -749,6 +763,7 @@ public sealed class JiraConnections
             connections[index] = updated;
             cache.Remove(id);
         }
+        if (updated.Site != existing.Site || updated.Email != existing.Email) Forgotten?.Invoke(id);
         Save();
         await RefreshProjects(id, ct).ConfigureAwait(false);
     }
@@ -765,6 +780,7 @@ public sealed class JiraConnections
             repoOverrides = repoOverrides.Where(kv => kv.Value != id).ToDictionary(kv => kv.Key, kv => kv.Value);
             learned = learned.Where(kv => kv.Value != id).ToDictionary(kv => kv.Key, kv => kv.Value);
         }
+        Forgotten?.Invoke(id);
         Save();
     }
 
@@ -945,6 +961,7 @@ public sealed class JiraConnections
         ApiException { Status: 429 } => "Jira rate limit reached. Try again in a minute.",
         ApiException { Status: >= 500 } => "Jira isn’t responding properly right now. Try again in a minute.",
         ApiException e => e.Message,
+        JiraUnansweredException => error.Message,
         HttpRequestException or OperationCanceledException or IOException => $"Couldn’t reach {host}. Check your connection and try again.",
         _ => ApiException.Unreadable("Jira", error).Message
     };

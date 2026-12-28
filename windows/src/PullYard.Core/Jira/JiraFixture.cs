@@ -14,6 +14,9 @@ public sealed partial class JiraFixture : HttpMessageHandler
     [GeneratedRegex(@"[?&]jql=([^&]*)")]
     private static partial Regex Jql();
 
+    [GeneratedRegex(@"[?&]state=([^&]*)")]
+    private static partial Regex State();
+
     [GeneratedRegex(@"^parent = ""([^""]+)""")]
     private static partial Regex ParentClause();
 
@@ -24,18 +27,31 @@ public sealed partial class JiraFixture : HttpMessageHandler
     internal JiraFixture(JsonObject entries)
     {
         foreach (var (key, entry) in entries)
-            replies[key] = (entry.Int("status") ?? 200, entry.Obj("body")?.ToJsonString() ?? "{}");
+            replies[key.Contains(' ') ? key : "GET " + key] = (entry.Int("status") ?? 200, Body(entry as JsonObject));
     }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var reply = request.Method == HttpMethod.Get && request.RequestUri is { } url && replies.TryGetValue(Key(url), out var known) ? known : (Status: 404, Body: "{}");
+        var reply = request.RequestUri is { } url ? Reply(request.Method.Method, url) : (Status: 404, Body: "{}");
         return Task.FromResult(new HttpResponseMessage((HttpStatusCode)reply.Status)
         {
             RequestMessage = request,
             Content = new StringContent(reply.Body, Encoding.UTF8, "application/json")
         });
+    }
+
+    private static string Body(JsonObject? entry)
+    {
+        if (entry is null || !entry.TryGetPropertyValue("body", out var body)) return "{}";
+        return body?.ToJsonString() ?? "";
+    }
+
+    private (int Status, string Body) Reply(string method, Uri url)
+    {
+        var state = State().Match(Uri.UnescapeDataString(url.Query));
+        if (state.Success && replies.TryGetValue($"{method} {url.AbsolutePath}?state={state.Groups[1].Value}", out var filtered)) return filtered;
+        return replies.TryGetValue($"{method} {Key(url)}", out var known) ? known : (404, "{}");
     }
 
     private static string Key(Uri url)
