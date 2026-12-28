@@ -201,6 +201,17 @@ pub fn run(_app: Rc<App>) {
         crate::settings::update(|s| {
             s.jira_connections = vec![crate::jira::JiraConnection { id: "smoke".into(), name: "Smoke".into(), site: "https://smoke.invalid".into(), display_name: Some("Smoke".into()), project_keys: vec!["SMOKE".into()], ..Default::default() }];
         });
+        let related = |key: &str, summary: &str, category: &str| crate::jira::JiraIssue {
+            key: key.into(),
+            summary: summary.into(),
+            status: "Smoke status".into(),
+            status_category: category.into(),
+            kind: Some("Sub-task".into()),
+            url: format!("https://smoke.invalid/browse/{key}"),
+            connection_id: Some("smoke".into()),
+            is_subtask: true,
+            ..Default::default()
+        };
         crate::jira::remember(&crate::jira::JiraIssue {
             key: "SMOKE-1".into(),
             summary: "Smoke ticket".into(),
@@ -217,6 +228,9 @@ pub fn run(_app: Rc<App>) {
             parent_key: Some("SMOKE-0".into()),
             parent_summary: Some("Smoke epic".into()),
             connection_id: Some("smoke".into()),
+            subtasks: vec![related("SMOKE-3", "Smoke subtask", "done"), related("SMOKE-4", "Open smoke subtask", "new")],
+            links: vec![crate::jira::JiraIssueLink { relation: "blocks".into(), issue: related("SMOKE-5", "Linked smoke ticket", "new") }],
+            ..Default::default()
         });
         crate::jira::remember(&crate::jira::JiraIssue {
             key: "SMOKE-2".into(),
@@ -234,9 +248,19 @@ pub fn run(_app: Rc<App>) {
             parent_key: None,
             parent_summary: None,
             connection_id: Some("smoke".into()),
+            ..Default::default()
         });
         crate::jira::set_linked(&url, vec!["SMOKE-1".into(), "SMOKE-2".into()]);
         crate::jira::changed();
+    });
+    step(next(400), "jira work item window", || {
+        if let (Some(t), Some(issue)) = (crate::ui::jira::last(), crate::jira::cached("SMOKE-1", None)) {
+            t.open_item(issue);
+        }
+    });
+    step(next(800), "jira work item window close", || {
+        println!("smoke: jira window reports the missing token: {}", crate::tour::jira_page_shows("SMOKE-1", "Smoke has no token"));
+        crate::tour::close_dialog();
     });
     step(next(400), "jira cleanup", move || {
         let url = pr().pr.borrow().as_ref().map(|p| p.url.clone()).unwrap_or_default();

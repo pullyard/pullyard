@@ -10,10 +10,23 @@ use super::menu::{context_menu, Menu};
 use super::pr::model::{Change, PrModel};
 use super::widgets::*;
 use crate::api::ApiError;
-use crate::jira::{self, JiraIssue, JiraTransition};
+use crate::jira::{self, Changes, JiraIssue, JiraIssueLink, JiraTransition, StatusChange, TextPart};
 use crate::{rt, util};
 
+mod detail;
+
+pub use detail::{close_open, is_open};
+
 const DESCRIPTION_LINES: i32 = 6;
+const FOCUS_PREFIX: &str = "jira:";
+
+thread_local! {
+    static LAST: RefCell<std::rc::Weak<JiraTab>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+pub fn last() -> Option<Rc<JiraTab>> {
+    LAST.with(|l| l.borrow().upgrade())
+}
 
 fn panel() -> gtk::Box {
     let c = vbox(10);
@@ -79,7 +92,7 @@ fn status_pill(status: &str, category: &str, chevron: bool) -> Pill {
     busy.set_visible(false);
     widget.append(&dot);
     widget.append(&busy);
-    widget.append(&gtk::Label::new(Some(&status.to_uppercase())));
+    widget.append(&ellipsized(&status.to_uppercase(), &[]));
     if chevron {
         widget.append(&icon("pan-down-symbolic", 10));
     }
@@ -122,7 +135,7 @@ fn link_field() -> (gtk::Box, gtk::Entry, gtk::Button) {
     glyph.set_valign(gtk::Align::Center);
     row.append(&glyph);
     let entry = gtk::Entry::new();
-    entry.set_placeholder_text(Some("Ticket key, e.g. ABC-123"));
+    entry.set_placeholder_text(Some("Work item key, like ABC-123"));
     entry.set_width_chars(22);
     entry.set_max_width_chars(22);
     entry.set_valign(gtk::Align::Center);
@@ -551,6 +564,8 @@ pub struct JiraTab {
     linking: Cell<bool>,
     open: RefCell<HashSet<String>>,
     expanded: RefCell<HashSet<String>>,
+    generation: Cell<u64>,
+    changes: RefCell<Changes>,
 }
 
 pub fn keys(model: &PrModel) -> Vec<String> {
@@ -583,6 +598,8 @@ impl JiraTab {
             linking: Cell::new(false),
             open: RefCell::new(HashSet::new()),
             expanded: RefCell::new(HashSet::new()),
+            generation: Cell::new(0),
+            changes: RefCell::new(Changes::default()),
         });
         let w = Rc::downgrade(&me);
         link_go.connect_clicked(move |_| {
@@ -611,8 +628,7 @@ impl JiraTab {
         let w = Rc::downgrade(&me);
         jira::on_change(move |_| match w.upgrade() {
             Some(me) => {
-                me.issues.borrow_mut().clear();
-                me.errors.borrow_mut().clear();
+                me.forget();
                 me.signature.borrow_mut().clear();
                 me.update();
                 true
@@ -620,7 +636,90 @@ impl JiraTab {
             None => false,
         });
         me.update();
+        LAST.with(|l| *l.borrow_mut() = Rc::downgrade(&me));
         me
+    }
+
+    pub fn open_item(self: &Rc<Self>, issue: JiraIssue) {
+        self.show_item(issue, None);
+    }
+
+    pub fn open_link(self: &Rc<Self>, url: &str) {
+        self.follow(url, None);
+    }
+
+    fn follow(self: &Rc<Self>, url: &str, preferred: Option<String>) {
+        match jira::link_target(url, &jira::connections()) {
+            Some(target) => self.show_item(jira::placeholder(&target), preferred),
+            None => util::open_url(url),
+        }
+    }
+
+    fn show_item(self: &Rc<Self>, issue: JiraIssue, preferred: Option<String>) {
+        let known = self.issues.borrow().values().find(|i| i.url == issue.url).cloned();
+        let complete = known.is_some();
+        let issue = known.unwrap_or(issue);
+        let from = named_focus(&self.content);
+        let (changed, closed) = (Rc::downgrade(self), Rc::downgrade(self));
+        let on_change: Rc<dyn Fn(&StatusChange)> = Rc::new(move |change: &StatusChange| {
+            if let Some(me) = changed.upgrade() {
+                me.adopt(change);
+            }
+        });
+        let on_closed = Box::new(move || {
+            if let Some(me) = closed.upgrade() {
+                me.return_focus(from.clone());
+            }
+        });
+        detail::open(issue, preferred, complete, on_change, on_closed);
+    }
+
+    fn opener(self: &Rc<Self>) -> Rc<dyn Fn(JiraIssue)> {
+        let w = Rc::downgrade(self);
+        Rc::new(move |issue: JiraIssue| {
+            if let Some(me) = w.upgrade() {
+                me.open_item(issue);
+            }
+        })
+    }
+
+    fn adopt(self: &Rc<Self>, change: &StatusChange) {
+        self.changes.borrow_mut().push(change.clone());
+        let changed = {
+            let mut issues = self.issues.borrow_mut();
+            let mut changed = false;
+            for issue in issues.values_mut() {
+                let before = issue.clone();
+                change.apply(issue);
+                changed |= *issue != before;
+            }
+            changed
+        };
+        if changed {
+            self.render();
+        }
+    }
+
+    fn return_focus(self: &Rc<Self>, name: Option<String>) {
+        let w = Rc::downgrade(self);
+        rt::spawn_local(async move {
+            for wait in [1, 300] {
+                rt::sleep(Duration::from_millis(wait)).await;
+                let Some(me) = w.upgrade() else { return };
+                if !me.content.is_mapped() {
+                    return;
+                }
+                if named_focus(&me.content).is_none() {
+                    if let Some(name) = &name {
+                        focus_named(&me.content, name);
+                    }
+                }
+                let focus = me.content.root().and_then(|r| r.focus()).filter(|f| f.is_ancestor(&me.content));
+                if let Some(label) = focus.and_downcast::<gtk::Label>() {
+                    label.select_region(0, 0);
+                }
+            }
+        });
     }
 
     fn pr_url(&self) -> String {
@@ -642,9 +741,15 @@ impl JiraTab {
         self.update();
     }
 
-    fn reload(self: &Rc<Self>) {
+    fn forget(&self) {
+        self.generation.set(self.generation.get() + 1);
+        self.pending.set(0);
         self.issues.borrow_mut().clear();
         self.errors.borrow_mut().clear();
+    }
+
+    fn reload(self: &Rc<Self>) {
+        self.forget();
         jira::clear_cache();
         self.refresh();
     }
@@ -715,16 +820,19 @@ impl JiraTab {
         }
         let weak = Rc::downgrade(self);
         let repo = self.model.r.repo.clone();
+        let (generation, started) = (self.generation.get(), self.changes.borrow_mut().tick());
         rt::spawn_local(async move {
             for key in missing {
                 let weak = weak.clone();
                 let repo = repo.clone();
                 rt::spawn_local(async move {
                     let result = jira::fetch_issue(&key, Some(&repo)).await;
-                    let Some(me) = weak.upgrade() else { return };
+                    let Some(me) = weak.upgrade().filter(|me| me.generation.get() == generation) else { return };
                     me.pending.set(me.pending.get().saturating_sub(1));
                     match result {
-                        Ok(issue) => {
+                        Ok(mut issue) => {
+                            me.changes.borrow().apply_since(started, &mut issue);
+                            jira::remember(&issue);
                             me.errors.borrow_mut().remove(&key);
                             me.issues.borrow_mut().insert(key, issue);
                         }
@@ -739,6 +847,14 @@ impl JiraTab {
     }
 
     fn render(self: &Rc<Self>) {
+        let focus = named_focus(&self.content);
+        self.fill();
+        if let Some(name) = focus {
+            focus_named(&self.content, &name);
+        }
+    }
+
+    fn fill(self: &Rc<Self>) {
         clear(&self.content);
         if !jira::is_configured() {
             let p = panel();
@@ -760,8 +876,8 @@ impl JiraTab {
             let issue = self.issues.borrow().get(key).cloned();
             let error = self.errors.borrow().get(key).cloned();
             let entry: gtk::Widget = match (issue, error) {
-                (Some(issue), _) if index == 0 || self.open.borrow().contains(key) => self.issue_card(issue, manual, index != 0).upcast(),
-                (Some(issue), _) => self.issue_row(&issue, manual).upcast(),
+                (Some(issue), _) if index == 0 || self.open.borrow().contains(key) => self.issue_card(key, issue, manual, index != 0).upcast(),
+                (Some(issue), _) => self.issue_row(key, &issue, manual).upcast(),
                 (None, Some(e)) => self.error_panel(key, &e, manual).upcast(),
                 (None, None) => loading_panel(key).upcast(),
             };
@@ -769,7 +885,7 @@ impl JiraTab {
         }
         let hidden = jira::hidden(&self.pr_url()).len();
         if hidden > 0 {
-            let show = link_button(&if hidden == 1 { "Show 1 hidden ticket".to_string() } else { format!("Show {hidden} hidden tickets") });
+            let show = link_button(&if hidden == 1 { "Show 1 hidden work item".to_string() } else { format!("Show {hidden} hidden work items") });
             show.add_css_class("sy-small");
             show.set_halign(gtk::Align::Start);
             let w = Rc::downgrade(self);
@@ -788,7 +904,7 @@ impl JiraTab {
         let texts = vbox(1);
         texts.set_hexpand(true);
         texts.set_valign(gtk::Align::Center);
-        let title = if count == 1 { "1 linked ticket".to_string() } else { format!("{count} linked tickets") };
+        let title = if count == 1 { "1 linked work item".to_string() } else { format!("{count} linked work items") };
         texts.append(&ellipsized(&title, &["sy-heading", "sy-text"]));
         let loaded: Vec<JiraIssue> = keys(&self.model).iter().filter_map(|k| self.issues.borrow().get(k).cloned()).collect();
         let subtitle = jira::header_subtitle(&loaded);
@@ -803,7 +919,7 @@ impl JiraTab {
         if self.linking.get() {
             toggle.set_label("Cancel");
         } else {
-            toggle.set_child(Some(&icon_label_content("list-add-symbolic", "Link ticket")));
+            toggle.set_child(Some(&icon_label_content("list-add-symbolic", "Link work item")));
         }
         toggle.set_active(self.linking.get());
         toggle.set_valign(gtk::Align::Center);
@@ -833,7 +949,7 @@ impl JiraTab {
         let glyph = icon("sy-ticket-symbolic", 30);
         glyph.add_css_class("sy-dim");
         b.append(&glyph);
-        let title = label_with("No Jira ticket on this pull request", &["sy-heading", "sy-text"]);
+        let title = label_with("No Jira work item on this pull request", &["sy-heading", "sy-text"]);
         title.set_xalign(0.5);
         b.append(&title);
         let note = wrap_label("PullYard looks for keys like ABC-123 in the title, branch name and description.", &["sy-muted"]);
@@ -841,7 +957,7 @@ impl JiraTab {
         note.set_justify(gtk::Justification::Center);
         b.append(&note);
         if !self.linking.get() {
-            let go = button("Link a ticket");
+            let go = button("Link a work item");
             go.set_halign(gtk::Align::Center);
             let w = Rc::downgrade(self);
             go.connect_clicked(move |_| {
@@ -887,14 +1003,14 @@ impl JiraTab {
         p
     }
 
-    fn issue_row(self: &Rc<Self>, issue: &JiraIssue, manual: bool) -> gtk::Button {
+    fn issue_row(self: &Rc<Self>, key: &str, issue: &JiraIssue, manual: bool) -> gtk::Button {
         let b = gtk::Button::new();
         b.add_css_class("jira-row");
         b.set_tooltip_text(Some("Show details"));
         let row = hbox(10);
-        let (icon_name, color) = type_icon(issue.kind.as_deref());
+        let (icon_name, color) = issue_icon(issue);
         row.append(&colored_icon(icon_name, 14, color));
-        row.append(&label_with(&issue.key, &["sy-mono", "sy-bold", "sy-text"]));
+        row.append(&key_label(&issue.key, &["sy-mono", "sy-bold", "sy-text"]));
         let summary = ellipsized(&issue.summary, &["sy-muted"]);
         summary.set_hexpand(true);
         row.append(&summary);
@@ -904,14 +1020,14 @@ impl JiraTab {
         row.append(&chevron);
         b.set_child(Some(&row));
         let w = Rc::downgrade(self);
-        let key = issue.key.clone();
+        let (key, hidden_key) = (key.to_string(), key.to_string());
         b.connect_clicked(move |_| {
             if let Some(me) = w.upgrade() {
                 me.open.borrow_mut().insert(key.clone());
                 me.render();
             }
         });
-        let (w, key, url) = (Rc::downgrade(self), issue.key.clone(), issue.url.clone());
+        let (w, key, url) = (Rc::downgrade(self), hidden_key, issue.url.clone());
         context_menu(&b, move || {
             let menu = Menu::ctx();
             let url = url.clone();
@@ -929,64 +1045,35 @@ impl JiraTab {
         b
     }
 
-    fn issue_card(self: &Rc<Self>, issue: JiraIssue, manual: bool, collapsible: bool) -> gtk::Box {
+    fn issue_card(self: &Rc<Self>, key: &str, issue: JiraIssue, manual: bool, collapsible: bool) -> gtk::Box {
         let c = vbox(14);
         c.add_css_class("jira-card");
         c.set_hexpand(true);
-        if let Some(parent) = &issue.parent_key {
-            let line = hbox(5);
-            line.append(&label_with("↑", &["sy-small"]));
-            line.append(&label_with(parent, &["sy-mono", "sy-bold", "sy-small"]));
-            if let Some(summary) = &issue.parent_summary {
-                line.append(&ellipsized(summary, &["sy-small"]));
+        let open_issue = self.opener();
+        if let Some(parent) = parent_button(&issue, &open_issue) {
+            c.append(&parent);
+        }
+        let (error_row, show_error) = error_line();
+        let head = issue_head(&issue, true);
+        let w = Rc::downgrade(self);
+        let moved = Rc::new(move |change: StatusChange| {
+            if let Some(me) = w.upgrade() {
+                me.adopt(&change);
             }
-            let b = gtk::Button::new();
-            b.add_css_class("flat");
-            b.add_css_class("jira-parent");
-            b.add_css_class("sy-muted");
-            b.set_halign(gtk::Align::Start);
-            b.set_tooltip_text(Some("Parent ticket — open in Jira"));
-            b.set_child(Some(&line));
-            let url = format!("{}/browse/{parent}", issue.site_base());
-            b.connect_clicked(move |_| util::open_url(&url));
-            c.append(&b);
-        }
-        let error_label = wrap_label("", &["fg-red", "sy-small"]);
-        error_label.set_selectable(true);
-        error_label.set_hexpand(true);
-        let error_row = hbox(6);
-        let warn = colored_icon("sy-attention-symbolic", 12, "red");
-        warn.set_valign(gtk::Align::Start);
-        error_row.append(&warn);
-        error_row.append(&error_label);
-        error_row.set_visible(false);
-        let show_error: Rc<dyn Fn(Option<String>)> = {
-            let (row, label) = (error_row.clone(), error_label.clone());
-            Rc::new(move |e: Option<String>| {
-                label.set_text(e.as_deref().unwrap_or_default());
-                row.set_visible(e.is_some());
-            })
-        };
-        let head = hbox(10);
-        let (icon_name, color) = type_icon(issue.kind.as_deref());
-        head.append(&icon_tile(icon_name, color, 24));
-        head.append(&label_with(&issue.key, &["sy-mono", "sy-bold", "sy-text"]));
-        if let Some(t) = &issue.kind {
-            head.append(&ellipsized(t, &["sy-muted", "sy-small"]));
-        }
-        if let Some(c) = jira::connection(issue.connection_id.as_deref()).filter(|_| jira::has_several()) {
-            let tag = chip(&c.name, "sky", None, false);
-            tag.set_tooltip_text(Some(&format!("From {}", c.host())));
-            head.append(&tag);
-        }
-        head.append(&spacer());
-        head.append(&self.status_menu(&issue, show_error));
+        });
+        head.append(&status_menu(&issue, show_error, moved));
+        let open = icon_button("view-fullscreen-symbolic", "Open work item");
+        open.set_valign(gtk::Align::Center);
+        open.set_widget_name(&focus_name("open", key));
+        let (f, target) = (open_issue.clone(), issue.clone());
+        open.connect_clicked(move |_| f(target.clone()));
+        head.append(&open);
         if collapsible {
             let collapse = icon_button("pan-up-symbolic", "Collapse");
             set_expanded(&collapse, true);
             collapse.set_valign(gtk::Align::Center);
             let w = Rc::downgrade(self);
-            let key = issue.key.clone();
+            let key = key.to_string();
             collapse.connect_clicked(move |_| {
                 if let Some(me) = w.upgrade() {
                     me.open.borrow_mut().remove(&key);
@@ -997,41 +1084,36 @@ impl JiraTab {
         }
         c.append(&head);
         let summary = wrap_label(&issue.summary, &["sy-text", "jira-summary"]);
-        summary.set_selectable(true);
+        summary.set_tooltip_text(Some("Open work item"));
+        let button = open.downgrade();
+        on_click_widget(&summary, move || {
+            if let Some(b) = button.upgrade() {
+                b.grab_focus();
+                b.emit_clicked();
+            }
+        });
         c.append(&summary);
         c.append(&meta(&issue));
         if !issue.description.is_empty() {
-            c.append(&self.description(&issue));
+            c.append(&self.description(key, &issue));
+        }
+        if let Some(links) = links_section(&issue.links, &open_issue) {
+            c.append(&links);
         }
         c.append(&error_row);
         c.append(&line());
         let foot = hbox(8);
-        let open = icon_text_button("sy-external-symbolic", "Open in Jira");
-        let url = issue.url.clone();
-        open.connect_clicked(move |_| util::open_url(&url));
-        foot.append(&open);
-        let copy = icon_text_button("edit-copy-symbolic", "Copy link");
-        let url = issue.url.clone();
-        copy.connect_clicked(move |b| {
-            util::copy(&url);
-            b.set_child(Some(&icon_label_content("sy-check-symbolic", "Copied")));
-            let weak = b.downgrade();
-            glib::timeout_add_local_once(Duration::from_millis(1200), move || {
-                if let Some(b) = weak.upgrade() {
-                    b.set_child(Some(&icon_label_content("edit-copy-symbolic", "Copy link")));
-                }
-            });
-        });
-        foot.append(&copy);
+        foot.append(&open_in_jira_button(&issue.url));
+        foot.append(&copy_button("Copy link", &issue.url));
         foot.append(&spacer());
         if manual {
-            foot.append(&self.unlink_button(&issue.key));
+            foot.append(&self.unlink_button(key));
         } else {
             let hide = icon_text_button("sy-eye-symbolic", "Hide");
             hide.add_css_class("flat");
-            hide.set_tooltip_text(Some("Hide this ticket on this pull request"));
+            hide.set_tooltip_text(Some("Hide this work item on this pull request"));
             let w = Rc::downgrade(self);
-            let key = issue.key.clone();
+            let key = key.to_string();
             hide.connect_clicked(move |_| {
                 if let Some(me) = w.upgrade() {
                     me.hide(&key);
@@ -1043,125 +1125,25 @@ impl JiraTab {
         c
     }
 
-    fn description(self: &Rc<Self>, issue: &JiraIssue) -> gtk::Box {
-        let b = vbox(6);
-        b.add_css_class("jira-desc");
-        b.append(&label_with("Description", &["sy-dim", "sy-small", "sy-bold"]));
-        let text = wrap_label(&issue.description, &["sy-text"]);
-        text.set_selectable(true);
-        text.set_opacity(0.9);
-        b.append(&text);
-        if is_long_description(&issue.description) {
-            let expanded = self.expanded.borrow().contains(&issue.key);
-            clamp_lines(&text, !expanded);
-            let more = link_button(if expanded { "Show less" } else { "Show more" });
-            more.add_css_class("sy-small");
-            more.set_halign(gtk::Align::Start);
-            let w = Rc::downgrade(self);
-            let key = issue.key.clone();
-            more.connect_clicked(move |b| {
-                let Some(me) = w.upgrade() else { return };
-                let now = {
-                    let mut set = me.expanded.borrow_mut();
-                    if set.remove(&key) {
-                        false
-                    } else {
-                        set.insert(key.clone());
-                        true
-                    }
-                };
-                clamp_lines(&text, !now);
-                b.set_label(if now { "Show less" } else { "Show more" });
-            });
-            b.append(&more);
-        }
-        b
-    }
-
-    fn status_menu(self: &Rc<Self>, issue: &JiraIssue, show_error: Rc<dyn Fn(Option<String>)>) -> gtk::MenuButton {
-        let mb = gtk::MenuButton::new();
-        mb.add_css_class("flat");
-        mb.add_css_class("jira-status-menu");
-        mb.set_valign(gtk::Align::Center);
-        mb.set_tooltip_text(Some("Change status"));
-        set_label(&mb, &format!("Status: {}, change status", issue.status));
-        mb.set_always_show_arrow(false);
-        let pill = Rc::new(status_pill(&issue.status, &issue.status_category, true));
-        mb.set_child(Some(&pill.widget));
-        let placeholder = Menu::new();
-        placeholder.disabled("Loading…");
-        let popover = gtk::PopoverMenu::from_model(Some(&placeholder.model));
-        placeholder.attach(&mb);
-        mb.set_popover(Some(&popover));
-        let mover: Rc<dyn Fn(String)> = {
-            let (key, weak, mb_weak, conn) = (issue.key.clone(), Rc::downgrade(self), mb.downgrade(), issue.connection_id.clone());
-            Rc::new(move |id: String| {
-                let Some(mb) = mb_weak.upgrade() else { return };
-                mb.set_sensitive(false);
-                pill.dot.set_visible(false);
-                pill.busy.set_visible(true);
-                show_error(None);
-                let (key, weak, mb_weak, pill, show_error, conn) = (key.clone(), weak.clone(), mb_weak.clone(), pill.clone(), show_error.clone(), conn.clone());
-                rt::spawn_local(async move {
-                    let result = match jira::client(conn.as_deref()).await {
-                        Some(client) => {
-                            let k = key.clone();
-                            rt::run(async move {
-                                client.transition(&k, &id).await?;
-                                client.issue(&k).await
-                            })
-                            .await
-                        }
-                        None => Err(ApiError::new("Jira isn't connected")),
-                    };
-                    if let Some(mb) = mb_weak.upgrade() {
-                        mb.set_sensitive(true);
-                    }
-                    pill.busy.set_visible(false);
-                    pill.dot.set_visible(true);
-                    match result {
-                        Ok(mut issue) => {
-                            issue.connection_id = conn;
-                            jira::remember(&issue);
-                            if let Some(me) = weak.upgrade() {
-                                me.issues.borrow_mut().insert(issue.key.clone(), issue);
-                                me.render();
-                            }
-                        }
-                        Err(e) => show_error(Some(e.message)),
-                    }
-                });
-            })
-        };
-        let state = Rc::new(Cell::new(false));
-        let (key, mb_weak, conn) = (issue.key.clone(), mb.downgrade(), issue.connection_id.clone());
-        popover.connect_show(move |p| {
-            if state.replace(true) {
-                return;
+    fn description(self: &Rc<Self>, key: &str, issue: &JiraIssue) -> gtk::Box {
+        let expanded = self.expanded.borrow().contains(key);
+        let (toggled, linked) = (Rc::downgrade(self), Rc::downgrade(self));
+        let (key, connection) = (key.to_string(), issue.connection_id.clone());
+        let on_toggle = move |open: bool| {
+            let Some(me) = toggled.upgrade() else { return };
+            let mut set = me.expanded.borrow_mut();
+            if open {
+                set.insert(key.clone());
+            } else {
+                set.remove(&key);
             }
-            let (key, mb_weak, popover, mover, state, conn) = (key.clone(), mb_weak.clone(), p.clone(), mover.clone(), state.clone(), conn.clone());
-            rt::spawn_local(async move {
-                let transitions = match jira::client(conn.as_deref()).await {
-                    Some(client) => rt::run(async move { client.transitions(&key).await }).await.unwrap_or_default(),
-                    None => vec![],
-                };
-                let Some(mb) = mb_weak.upgrade() else { return };
-                let mut menu = Menu::new();
-                if transitions.is_empty() {
-                    menu.disabled("No transitions available");
-                    state.set(false);
-                } else {
-                    menu.section(Some("Move to"));
-                    for t in transitions {
-                        let (mover, id) = (mover.clone(), t.id.clone());
-                        menu.item(&t.title(), move || mover(id.clone()));
-                    }
-                }
-                popover.set_menu_model(Some(&menu.model));
-                menu.attach(&mb);
-            });
-        });
-        mb
+        };
+        let on_link = move |url: &str| {
+            if let Some(me) = linked.upgrade() {
+                me.follow(url, connection.clone());
+            }
+        };
+        description_view(issue, expanded, on_toggle, on_link)
     }
 }
 
@@ -1234,7 +1216,7 @@ impl MergeFollowUp {
             }
             let mut moves = HashMap::new();
             for issue in jira::open_issues(&found) {
-                let Some(client) = jira::client(issue.connection_id.as_deref()).await else { continue };
+                let Ok(client) = jira::client_for(&issue).await else { continue };
                 let key = issue.key.clone();
                 let transitions = rt::run(async move { client.transitions(&key).await }).await.unwrap_or_default();
                 if let Some(t) = jira::done_transition(&transitions) {
@@ -1314,10 +1296,10 @@ impl MergeFollowUp {
         *self.working.borrow_mut() = Some(issue.key.clone());
         *self.error.borrow_mut() = None;
         self.render();
-        let (weak, key, id, target, generation, conn) = (Rc::downgrade(self), issue.key.clone(), t.id.clone(), t.to.clone(), self.generation.get(), issue.connection_id.clone());
+        let (weak, issue, key, id, target, generation) = (Rc::downgrade(self), issue.clone(), issue.key.clone(), t.id.clone(), t.to.clone(), self.generation.get());
         rt::spawn_local(async move {
-            let result = match jira::client(conn.as_deref()).await {
-                Some(client) => {
+            let result = match jira::client_for(&issue).await {
+                Ok(client) => {
                     let k = key.clone();
                     rt::run(async move {
                         client.transition(&k, &id).await?;
@@ -1325,14 +1307,9 @@ impl MergeFollowUp {
                     })
                     .await
                 }
-                None => Err(ApiError::new("Jira isn't connected")),
+                Err(e) => Err(e),
             };
-            let result = result.map(|fresh| {
-                fresh.map(|mut fresh| {
-                    fresh.connection_id = conn;
-                    fresh
-                })
-            });
+            let result = result.map(|fresh| fresh.map(|fresh| fresh.with_connection(issue.connection_id.as_deref())));
             if let Ok(Some(fresh)) = &result {
                 jira::remember(fresh);
             }
@@ -1352,14 +1329,14 @@ impl MergeFollowUp {
                     }
                 }
                 Ok(None) => {}
-                Err(e) => *me.error.borrow_mut() = Some(e.message),
+                Err(e) => *me.error.borrow_mut() = Some(jira::failure_text(&e, &issue.host())),
             }
             me.render();
         });
     }
 }
 
-fn meta(issue: &JiraIssue) -> gtk::FlowBox {
+fn flow() -> gtk::FlowBox {
     let f = gtk::FlowBox::new();
     f.add_css_class("jira-meta");
     f.set_selection_mode(gtk::SelectionMode::None);
@@ -1368,6 +1345,19 @@ fn meta(issue: &JiraIssue) -> gtk::FlowBox {
     f.set_row_spacing(6);
     f.set_max_children_per_line(12);
     f.set_halign(gtk::Align::Start);
+    f
+}
+
+fn skip_cell_focus(f: &gtk::FlowBox) {
+    let mut child = f.first_child();
+    while let Some(c) = child {
+        c.set_focusable(false);
+        child = c.next_sibling();
+    }
+}
+
+fn meta(issue: &JiraIssue) -> gtk::FlowBox {
+    let f = flow();
     match &issue.assignee {
         Some(a) => f.append(&meta_chip(&avatar(issue.assignee_avatar.as_deref(), 16, Some(a)), a, "Assignee")),
         None => f.append(&meta_chip(&icon("sy-person-symbolic", 12), "Unassigned", "Assignee")),
@@ -1381,12 +1371,413 @@ fn meta(issue: &JiraIssue) -> gtk::FlowBox {
     if issue.updated.is_some() {
         f.append(&meta_chip(&icon("sy-clock-symbolic", 12), &util::rel(issue.updated), "Updated"));
     }
-    let mut child = f.first_child();
+    skip_cell_focus(&f);
+    f
+}
+
+fn status_menu(issue: &JiraIssue, show_error: Rc<dyn Fn(Option<String>)>, moved: Rc<dyn Fn(StatusChange)>) -> gtk::MenuButton {
+    let mb = gtk::MenuButton::new();
+    mb.add_css_class("flat");
+    mb.add_css_class("jira-status-menu");
+    mb.set_valign(gtk::Align::Center);
+    mb.set_tooltip_text(Some("Change status"));
+    set_label(&mb, &format!("Status: {}, change status", issue.status));
+    mb.set_always_show_arrow(false);
+    mb.set_widget_name(&focus_name("status", &issue.url));
+    let pill = Rc::new(status_pill(&issue.status, &issue.status_category, true));
+    mb.set_child(Some(&pill.widget));
+    let placeholder = Menu::new();
+    placeholder.disabled("Loading…");
+    let popover = gtk::PopoverMenu::from_model(Some(&placeholder.model));
+    placeholder.attach(&mb);
+    mb.set_popover(Some(&popover));
+    let mover: Rc<dyn Fn(JiraTransition)> = {
+        let (issue, mb_weak) = (issue.clone(), mb.downgrade());
+        Rc::new(move |to: JiraTransition| {
+            let Some(mb) = mb_weak.upgrade() else { return };
+            mb.set_sensitive(false);
+            pill.dot.set_visible(false);
+            pill.busy.set_visible(true);
+            show_error(None);
+            let (issue, moved, mb_weak, pill, show_error) = (issue.clone(), moved.clone(), mb_weak.clone(), pill.clone(), show_error.clone());
+            rt::spawn_local(async move {
+                let result = match jira::client_for(&issue).await {
+                    Ok(client) => {
+                        let (key, id) = (issue.key.clone(), to.id.clone());
+                        rt::run(async move {
+                            client.transition(&key, &id).await?;
+                            Ok::<_, ApiError>(client.issue(&key).await.ok())
+                        })
+                        .await
+                    }
+                    Err(e) => Err(e),
+                };
+                if let Some(mb) = mb_weak.upgrade() {
+                    mb.set_sensitive(true);
+                    if mb.is_mapped() && mb.root().is_some_and(|r| r.focus().is_none()) {
+                        mb.grab_focus();
+                    }
+                }
+                pill.busy.set_visible(false);
+                pill.dot.set_visible(true);
+                match result {
+                    Ok(reread) => {
+                        let reread = reread.map(|fresh| fresh.with_connection(issue.connection_id.as_deref()));
+                        let change = StatusChange::new(&issue, &to, reread);
+                        jira::remember_status(&change);
+                        moved(change);
+                    }
+                    Err(e) => show_error(Some(jira::failure_text(&e, &issue.host()))),
+                }
+            });
+        })
+    };
+    let state = Rc::new(Cell::new(false));
+    let (issue, mb_weak) = (issue.clone(), mb.downgrade());
+    popover.connect_show(move |p| {
+        if state.replace(true) {
+            return;
+        }
+        let (issue, mb_weak, popover, mover, state) = (issue.clone(), mb_weak.clone(), p.clone(), mover.clone(), state.clone());
+        rt::spawn_local(async move {
+            let transitions = match jira::client_for(&issue).await {
+                Ok(client) => rt::run(async move { client.transitions(&issue.key).await }).await.unwrap_or_default(),
+                Err(_) => vec![],
+            };
+            let Some(mb) = mb_weak.upgrade() else { return };
+            let mut menu = Menu::new();
+            if transitions.is_empty() {
+                menu.disabled("No transitions available");
+                state.set(false);
+            } else {
+                menu.section(Some("Move to"));
+                for t in transitions {
+                    let mover = mover.clone();
+                    menu.item(&t.title(), move || mover(t.clone()));
+                }
+            }
+            popover.set_menu_model(Some(&menu.model));
+            menu.attach(&mb);
+        });
+    });
+    mb
+}
+
+fn focus_name(kind: &str, id: &str) -> String {
+    format!("{FOCUS_PREFIX}{kind}:{id}")
+}
+
+fn named_focus<W: IsA<gtk::Widget>>(within: &W) -> Option<String> {
+    let within = within.upcast_ref::<gtk::Widget>();
+    let mut widget = within.root()?.focus()?;
+    while widget != *within {
+        let name = widget.widget_name();
+        if name.starts_with(FOCUS_PREFIX) {
+            return widget.is_ancestor(within).then(|| name.to_string());
+        }
+        widget = widget.parent()?;
+    }
+    None
+}
+
+fn focus_named<W: IsA<gtk::Widget>>(within: &W, name: &str) -> bool {
+    let mut child = within.upcast_ref::<gtk::Widget>().first_child();
     while let Some(c) = child {
-        c.set_focusable(false);
+        if (c.widget_name().as_str() == name && c.grab_focus()) || focus_named(&c, name) {
+            return true;
+        }
         child = c.next_sibling();
     }
-    f
+    false
+}
+
+fn issue_icon(issue: &JiraIssue) -> (&'static str, &'static str) {
+    match type_icon(issue.kind.as_deref()) {
+        ("sy-check-circle-symbolic", _) if issue.is_subtask => ("sy-checklist-symbolic", "sky"),
+        found => found,
+    }
+}
+
+fn key_label(key: &str, classes: &[&str]) -> gtk::Label {
+    let l = label_with(key, classes);
+    l.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    l
+}
+
+fn section_title(text: &str, classes: &[&str]) -> gtk::Label {
+    let l = ellipsized(text, classes);
+    l.set_accessible_role(gtk::AccessibleRole::Heading);
+    l
+}
+
+fn error_line() -> (gtk::Box, Rc<dyn Fn(Option<String>)>) {
+    let label = wrap_label("", &["fg-red", "sy-small"]);
+    label.set_selectable(true);
+    label.set_hexpand(true);
+    let row = hbox(6);
+    let warn = colored_icon("sy-attention-symbolic", 12, "red");
+    warn.set_valign(gtk::Align::Start);
+    row.append(&warn);
+    row.append(&label);
+    row.set_visible(false);
+    let line = row.clone();
+    let show: Rc<dyn Fn(Option<String>)> = Rc::new(move |e: Option<String>| {
+        label.set_text(e.as_deref().unwrap_or_default());
+        line.set_visible(e.is_some());
+        if let Some(message) = e.filter(|_| !line.parent().is_some_and(|p| p.is_mapped())) {
+            crate::app::toast_error(&message);
+        }
+    });
+    (row, show)
+}
+
+fn open_in_jira_button(url: &str) -> gtk::Button {
+    let b = icon_text_button("sy-external-symbolic", "Open in Jira");
+    let url = url.to_string();
+    b.connect_clicked(move |_| util::open_url(&url));
+    b
+}
+
+fn copy_button(text: &str, value: &str) -> gtk::Button {
+    let b = icon_text_button("edit-copy-symbolic", text);
+    let (text, value) = (text.to_string(), value.to_string());
+    b.connect_clicked(move |b| {
+        util::copy(&value);
+        b.set_child(Some(&icon_label_content("sy-check-symbolic", "Copied")));
+        let (weak, text) = (b.downgrade(), text.clone());
+        glib::timeout_add_local_once(Duration::from_millis(1200), move || {
+            if let Some(b) = weak.upgrade() {
+                b.set_child(Some(&icon_label_content("edit-copy-symbolic", &text)));
+            }
+        });
+    });
+    b
+}
+
+fn parent_button(issue: &JiraIssue, open: &Rc<dyn Fn(JiraIssue)>) -> Option<gtk::Button> {
+    let parent = jira::parent_of(issue)?;
+    let line = hbox(5);
+    line.append(&icon("sy-up-symbolic", 12));
+    let (icon_name, color) = issue_icon(&parent);
+    line.append(&colored_icon(icon_name, 12, color));
+    line.append(&key_label(&parent.key, &["sy-mono", "sy-bold", "sy-small"]));
+    if !parent.summary.is_empty() {
+        line.append(&ellipsized(&parent.summary, &["sy-small"]));
+    }
+    let b = gtk::Button::new();
+    b.add_css_class("flat");
+    b.add_css_class("jira-parent");
+    b.add_css_class("sy-muted");
+    b.set_halign(gtk::Align::Start);
+    b.set_child(Some(&line));
+    b.set_widget_name(&focus_name("parent", &issue.url));
+    let tip = match parent.kind.as_deref().filter(|k| !k.is_empty()) {
+        Some(kind) => format!("Open the parent {}", kind.to_lowercase()),
+        None => "Open the parent work item".to_string(),
+    };
+    b.set_tooltip_text(Some(&tip));
+    let name = spoken_list(&[&format!("Parent {}", parent.key), &parent.summary]);
+    b.update_property(&[gtk::accessible::Property::Label(&name)]);
+    let open = open.clone();
+    b.connect_clicked(move |_| open(parent.clone()));
+    Some(b)
+}
+
+fn spoken_list(parts: &[&str]) -> String {
+    parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(", ")
+}
+
+fn issue_head(issue: &JiraIssue, with_key: bool) -> gtk::Box {
+    let head = hbox(10);
+    let (icon_name, color) = issue_icon(issue);
+    head.append(&icon_tile(icon_name, color, 24));
+    if with_key {
+        head.append(&key_label(&issue.key, &["sy-mono", "sy-bold", "sy-text"]));
+    }
+    if let Some(kind) = &issue.kind {
+        head.append(&ellipsized(kind, &["sy-muted", "sy-small"]));
+    }
+    if let Some(c) = jira::connection(issue.connection_id.as_deref()).filter(|_| jira::has_several()) {
+        let tag = chip(&c.name, "sky", None, false);
+        tag.set_tooltip_text(Some(&format!("From {}", c.host())));
+        head.append(&tag);
+    }
+    head.append(&spacer());
+    head
+}
+
+fn link_markup(parts: &[TextPart]) -> String {
+    parts
+        .iter()
+        .map(|p| {
+            let text = util::markup_esc(&p.text);
+            match &p.url {
+                Some(url) => {
+                    let address = util::markup_esc(url);
+                    format!("<a href=\"{address}\" title=\"{}\">{text}</a>", util::markup_esc(&address))
+                }
+                None => text,
+            }
+        })
+        .collect()
+}
+
+fn visible_text(parts: &[TextPart]) -> String {
+    parts.iter().map(|p| p.text.as_str()).collect()
+}
+
+fn first_lines(parts: &[TextPart], limit: usize) -> Vec<TextPart> {
+    let mut out: Vec<TextPart> = vec![];
+    let (mut lines, mut filled) = (0, false);
+    for part in parts {
+        if part.url.is_some() {
+            filled = true;
+            out.push(part.clone());
+            continue;
+        }
+        for (i, c) in part.text.char_indices() {
+            if c != '\n' {
+                filled |= !c.is_whitespace();
+                continue;
+            }
+            if filled {
+                lines += 1;
+                filled = false;
+            }
+            if lines == limit {
+                out.push(TextPart { text: format!("{}…", part.text[..i].trim_end()), url: None });
+                return out;
+            }
+        }
+        out.push(part.clone());
+    }
+    out
+}
+
+fn show_parts(l: &gtk::Label, parts: &[TextPart]) {
+    l.set_markup(&link_markup(parts));
+    if l.text().is_empty() {
+        l.set_text(&visible_text(parts));
+    }
+}
+
+fn description_view(issue: &JiraIssue, expanded: bool, on_toggle: impl Fn(bool) + 'static, on_link: impl Fn(&str) + 'static) -> gtk::Box {
+    let b = vbox(6);
+    b.add_css_class("jira-desc");
+    b.append(&section_title("Description", &["sy-dim", "sy-small", "sy-bold"]));
+    let parts = jira::text_parts(&issue.description);
+    let text = wrap_label("", &["sy-text"]);
+    text.set_selectable(true);
+    text.set_opacity(0.9);
+    text.set_widget_name(&focus_name("description", &issue.url));
+    text.connect_activate_link(move |_, url| {
+        on_link(url);
+        glib::Propagation::Stop
+    });
+    b.append(&text);
+    if !is_long_description(&visible_text(&parts)) {
+        show_parts(&text, &parts);
+        return b;
+    }
+    let short = first_lines(&parts, DESCRIPTION_LINES as usize);
+    let more = link_button("");
+    more.add_css_class("sy-small");
+    more.set_halign(gtk::Align::Start);
+    more.set_widget_name(&focus_name("more", &issue.url));
+    let show = move |more: &gtk::Button, open: bool| {
+        show_parts(&text, if open { &parts } else { &short });
+        clamp_lines(&text, !open);
+        more.set_label(if open { "Show less" } else { "Show more" });
+        set_expanded(more, open);
+    };
+    show(&more, expanded);
+    let state = Cell::new(expanded);
+    more.connect_clicked(move |b| {
+        let open = !state.get();
+        state.set(open);
+        show(b, open);
+        on_toggle(open);
+    });
+    b.append(&more);
+    b
+}
+
+fn issue_button(issue: &JiraIssue, open: &Rc<dyn Fn(JiraIssue)>) -> gtk::Button {
+    let b = gtk::Button::new();
+    b.add_css_class("flat");
+    b.add_css_class("jira-child");
+    b.set_tooltip_text(Some(&format!("Open {}", issue.key)));
+    b.set_widget_name(&focus_name("row", &issue.url));
+    let name = spoken_list(&[&issue.key, &issue.summary, &issue.status]);
+    b.update_property(&[gtk::accessible::Property::Label(&name)]);
+    let done = issue.is_done();
+    let row = hbox(10);
+    let (icon_name, color) = issue_icon(issue);
+    row.append(&colored_icon(icon_name, 14, color));
+    let key = key_label(&issue.key, &["sy-mono", if done { "sy-dim" } else { "sy-text" }]);
+    if done {
+        let attrs = gtk::pango::AttrList::new();
+        attrs.insert(gtk::pango::AttrInt::new_strikethrough(true));
+        key.set_attributes(Some(&attrs));
+    }
+    row.append(&key);
+    let summary = ellipsized(&issue.summary, &[if done { "sy-muted" } else { "sy-text" }]);
+    summary.set_hexpand(true);
+    row.append(&summary);
+    if let Some(name) = &issue.assignee {
+        row.append(&tooltip(avatar(issue.assignee_avatar.as_deref(), 16, Some(name)), name));
+    }
+    if !issue.status.is_empty() {
+        row.append(&status_pill(&issue.status, &issue.status_category, false).widget);
+    }
+    let chevron = icon("pan-end-symbolic", 12);
+    chevron.add_css_class("sy-dim");
+    row.append(&chevron);
+    b.set_child(Some(&row));
+    let (open, target) = (open.clone(), issue.clone());
+    b.connect_clicked(move |_| open(target.clone()));
+    let (url, key) = (issue.url.clone(), issue.key.clone());
+    context_menu(&b, move || {
+        let menu = Menu::ctx();
+        let (url, key) = (url.clone(), key.clone());
+        menu.item("Open in Jira", move || util::open_url(&url));
+        menu.item("Copy Key", move || util::copy(&key));
+        menu
+    });
+    b
+}
+
+fn family_section() -> (gtk::Box, gtk::Box) {
+    let section = vbox(6);
+    section.add_css_class("jira-family");
+    let title = hbox(8);
+    margins(&title, 0, 8, 0, 8);
+    section.append(&title);
+    (section, title)
+}
+
+fn issue_rows(issues: &[JiraIssue], open: &Rc<dyn Fn(JiraIssue)>) -> gtk::Box {
+    let rows = vbox(0);
+    for issue in issues {
+        rows.append(&issue_button(issue, open));
+    }
+    rows
+}
+
+fn links_section(links: &[JiraIssueLink], open: &Rc<dyn Fn(JiraIssue)>) -> Option<gtk::Box> {
+    if links.is_empty() {
+        return None;
+    }
+    let (section, title) = family_section();
+    title.append(&section_title("Linked work items", &["sy-dim", "sy-small", "sy-bold"]));
+    title.append(&label_with(&links.len().to_string(), &["sy-dim", "sy-small", "sy-meta-num"]));
+    for group in jira::link_groups(links) {
+        let relation = section_title(&group.title, &["sy-muted", "sy-small"]);
+        margins(&relation, 4, 8, 0, 8);
+        section.append(&relation);
+        section.append(&issue_rows(&group.issues, open));
+    }
+    Some(section)
 }
 
 #[cfg(test)]
@@ -1411,6 +1802,34 @@ mod tests {
         assert_eq!(type_icon(Some("Story")).1, "green");
         assert_eq!(type_icon(Some("Sub-task")).0, "sy-checklist-symbolic");
         assert_eq!(type_icon(None).0, "sy-check-circle-symbolic");
+    }
+
+    fn part(text: &str, url: Option<&str>) -> TextPart {
+        TextPart { text: text.into(), url: url.map(str::to_string) }
+    }
+
+    #[test]
+    fn descriptions_are_escaped_before_drawing() {
+        assert_eq!(link_markup(&[part("a <b> & snake_case", None)]), "a &lt;b&gt; &amp; snake_case");
+        assert_eq!(
+            link_markup(&[part("<i>x</i>", Some("https://a.example/?a=1&b=\"2\""))]),
+            "<a href=\"https://a.example/?a=1&amp;b=&quot;2&quot;\" title=\"https://a.example/?a=1&amp;amp;b=&amp;quot;2&amp;quot;\">&lt;i&gt;x&lt;/i&gt;</a>"
+        );
+    }
+
+    #[test]
+    fn short_view_keeps_the_first_filled_lines() {
+        let parts = [part("one\n\ntwo ", None), part("link", Some("https://a.example")), part("\nthree\nfour", None)];
+        assert_eq!(visible_text(&first_lines(&parts, 2)), "one\n\ntwo link…");
+        assert_eq!(visible_text(&first_lines(&parts, 3)), "one\n\ntwo link\nthree…");
+        assert_eq!(first_lines(&parts, 4), parts);
+    }
+
+    #[test]
+    fn subtasks_with_a_translated_type_keep_their_icon() {
+        let issue = JiraIssue { kind: Some("Подзадача".into()), is_subtask: true, ..Default::default() };
+        assert_eq!(issue_icon(&issue).0, "sy-checklist-symbolic");
+        assert_eq!(issue_icon(&JiraIssue::default()).0, "sy-check-circle-symbolic");
     }
 
     #[test]

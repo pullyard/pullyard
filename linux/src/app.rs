@@ -582,8 +582,14 @@ pub fn sync_actions() {
     if let Some(action) = a.gtk_app.lookup_action("copy-short-link").and_downcast::<gio::SimpleAction>() {
         action.set_enabled(visible_route().and_then(|r| r.short_link()).is_some());
     }
+    let window = ui::jira::is_open();
+    if let Some(action) = a.gtk_app.lookup_action("back").and_downcast::<gio::SimpleAction>() {
+        if let Ok(s) = a.state.try_borrow() {
+            action.set_enabled(s.phase == Phase::LoggedIn && !window);
+        }
+    }
     if let Some(action) = a.gtk_app.lookup_action("forward").and_downcast::<gio::SimpleAction>() {
-        let can = a.state.try_borrow().is_ok_and(|s| s.phase == Phase::LoggedIn && s.section != Section::Claude) && a.main.try_borrow().ok().and_then(|m| m.clone()).is_some_and(|m| m.can_forward());
+        let can = !window && a.state.try_borrow().is_ok_and(|s| s.phase == Phase::LoggedIn && s.section != Section::Claude) && a.main.try_borrow().ok().and_then(|m| m.clone()).is_some_and(|m| m.can_forward());
         action.set_enabled(can);
     }
 }
@@ -772,6 +778,9 @@ impl App {
     fn set_phase(self: &Rc<Self>, phase: Phase) {
         let entering = phase == Phase::LoggedIn && self.state.borrow().phase != Phase::LoggedIn;
         self.state.borrow_mut().phase = phase;
+        if phase != Phase::LoggedIn {
+            ui::jira::close_open();
+        }
         if entering {
             self.restore_route();
         }
@@ -849,6 +858,7 @@ impl App {
         for name in PHASE_ACTIONS {
             enable(name, logged_in);
         }
+        enable("back", logged_in && !ui::jira::is_open());
         enable("open-link", logged_in && github_links());
         if !logged_in {
             enable("forward", false);

@@ -474,6 +474,12 @@ button.jira-row { padding: 11px 14px; border-radius: 10px; background-color: alp
 button.jira-row:hover { background-color: alpha(@sy_text, 0.06); }
 button.jira-parent { padding: 0 2px; min-height: 0; }
 menubutton.jira-status-menu > button { padding: 0; min-height: 0; background: none; box-shadow: none; }
+.jira-family { background-color: @sy_sunken; border-radius: 12px; padding: 12px 10px; }
+button.jira-child { padding: 7px 8px; border-radius: 8px; background: none; box-shadow: none; }
+button.jira-child:hover { background-color: alpha(@sy_text, 0.06); }
+.jira-progress trough, .jira-progress progress { min-height: 5px; border-radius: 3px; }
+.jira-progress trough { min-width: 120px; }
+.jira-progress progress { background-color: @sy_green; }
 .sy-status { min-width: 220px; }
 .sy-unread-dot { background-color: @sy_sky; border-radius: 999px; min-width: 7px; min-height: 7px; }
 .sy-status-title { font-weight: 600; color: @sy_text; }

@@ -1,22 +1,77 @@
 use std::cell::RefCell;
+use std::os::unix::fs::{symlink, DirBuilderExt};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use crate::api::models::*;
 use crate::app::{self, App, IssueFilter, PrFilter, Section};
 use crate::ci_fix::{self, Details, Failure};
 use crate::ui::pr::model::{Change, PrModel, PrTab};
+use crate::{jira, rt};
+
+const APPEAR_LIMIT: Duration = Duration::from_secs(10);
+const JIRA_SITE: &str = "https://acme.atlassian.net";
+const JIRA_NAME: &str = "Acme";
+const JIRA_KEY: &str = "WEB-42";
 
 thread_local! {
     static DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static JIRA: RefCell<Option<Result<PathBuf, String>>> = const { RefCell::new(None) };
 }
 
 pub fn set_dir(dir: PathBuf) {
     DIR.with(|d| *d.borrow_mut() = Some(dir));
+    if let Some(file) = crate::brand::env_var("TOUR_JIRA") {
+        JIRA.with(|j| *j.borrow_mut() = Some(prepare_jira(&file)));
+    }
+}
+
+fn prepare_jira(file: &str) -> Result<PathBuf, String> {
+    let json = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    if !serde_json::from_str::<serde_json::Value>(&json).is_ok_and(|v| v.is_object()) {
+        return Err(format!("{file} is not a JSON object"));
+    }
+    let config = private_config().map_err(|e| format!("could not make a private settings folder: {e}"))?;
+    jira::set_fixture(&json);
+    Ok(config)
+}
+
+fn private_config() -> std::io::Result<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let real = var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")));
+    let private = std::env::temp_dir().join(format!("{}-tour-{}", crate::brand::BIN_NAME, uuid::Uuid::new_v4()));
+    std::fs::DirBuilder::new().mode(0o700).create(&private)?;
+    for entry in real.and_then(|r| std::fs::read_dir(r).ok()).into_iter().flatten().flatten() {
+        if entry.file_name() != crate::brand::BIN_NAME {
+            symlink(entry.path(), private.join(entry.file_name()))?;
+        }
+    }
+    std::env::set_var("XDG_CONFIG_HOME", &private);
+    Ok(private)
+}
+
+fn keyring_reachable() -> bool {
+    if crate::util::is_flatpak() {
+        return true;
+    }
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return false };
+    ["ListNames", "ListActivatableNames"].iter().any(|method| {
+        bus.call_sync(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", "org.freedesktop.DBus", method, None, None, gio::DBusCallFlags::NONE, 2000, gio::Cancellable::NONE)
+            .ok()
+            .and_then(|reply| reply.get::<(Vec<String>,)>())
+            .is_none_or(|(names,)| names.iter().any(|n| n == "org.freedesktop.secrets"))
+    })
+}
+
+fn finish(code: i32) {
+    if let Some(Ok(config)) = JIRA.with(|j| j.borrow_mut().take()) {
+        let _ = std::fs::remove_dir_all(config);
+    }
+    app::finish_smoke(code);
 }
 
 pub fn active() -> bool {
@@ -55,7 +110,7 @@ pub fn capture(name: &str) {
     }
 }
 
-fn close_dialog() {
+pub fn close_dialog() {
     if let Some(w) = app::main_window().and_then(|w| w.downcast::<adw::ApplicationWindow>().ok()) {
         if let Some(d) = w.visible_dialog() {
             d.force_close();
@@ -70,25 +125,203 @@ fn item_ref(var: &str, number: u32) -> ItemRef {
     ItemRef { repo: RepoRef::new(owner, name), number: number.parse().unwrap_or(1) }
 }
 
+enum Step {
+    Wait(u64),
+    Act(Box<dyn FnOnce()>),
+    Until(&'static str, Box<dyn Fn() -> bool>),
+    Shot(&'static str),
+}
+
 struct Plan {
-    at: u64,
-    steps: Vec<(u64, Box<dyn FnOnce()>)>,
+    steps: Vec<Step>,
 }
 
 impl Plan {
     fn wait(&mut self, ms: u64) -> &mut Self {
-        self.at += ms;
+        self.steps.push(Step::Wait(ms));
         self
     }
 
     fn act(&mut self, f: impl FnOnce() + 'static) -> &mut Self {
-        self.steps.push((self.at, Box::new(f)));
+        self.steps.push(Step::Act(Box::new(f)));
+        self
+    }
+
+    fn until(&mut self, what: &'static str, ready: impl Fn() -> bool + 'static) -> &mut Self {
+        self.steps.push(Step::Until(what, Box::new(ready)));
         self
     }
 
     fn shot(&mut self, name: &'static str) -> &mut Self {
-        self.act(move || capture(name))
+        self.steps.push(Step::Shot(name));
+        self
     }
+
+    async fn play(self) -> bool {
+        let mut complete = true;
+        let mut missing: Option<&'static str> = None;
+        for step in self.steps {
+            match step {
+                Step::Wait(ms) => rt::sleep(Duration::from_millis(ms)).await,
+                Step::Act(f) => f(),
+                Step::Until(what, ready) => {
+                    let started = Instant::now();
+                    while !ready() {
+                        if started.elapsed() > APPEAR_LIMIT {
+                            missing = Some(what);
+                            break;
+                        }
+                        rt::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                Step::Shot(name) => match missing.take() {
+                    Some(what) => {
+                        eprintln!("tour: {name}: {what} did not appear within {} s", APPEAR_LIMIT.as_secs());
+                        capture(&format!("{name}-failed"));
+                        complete = false;
+                    }
+                    None => capture(name),
+                },
+            }
+        }
+        complete
+    }
+}
+
+fn find(within: &gtk::Widget, test: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    if !within.is_mapped() {
+        return None;
+    }
+    if test(within) {
+        return Some(within.clone());
+    }
+    let mut child = within.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find(&c, test) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+fn shows(within: &gtk::Widget, text: &str) -> bool {
+    find(within, &|w| w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text().contains(text))).is_some()
+}
+
+fn has_class(within: &gtk::Widget, class: &str) -> bool {
+    find(within, &|w| w.has_css_class(class)).is_some()
+}
+
+fn jira_page(key: &str) -> Option<gtk::Widget> {
+    let window = app::main_window()?.downcast::<adw::ApplicationWindow>().ok()?;
+    let nav = window.visible_dialog()?.child().and_downcast::<adw::NavigationView>()?;
+    nav.visible_page().filter(|p| p.title().as_str() == key).map(|p| p.upcast())
+}
+
+pub fn jira_page_shows(key: &str, text: &str) -> bool {
+    jira_page(key).is_some_and(|p| shows(&p, text))
+}
+
+fn jira_tab() -> Option<Rc<crate::ui::jira::JiraTab>> {
+    let tab = crate::ui::jira::last();
+    if tab.is_none() {
+        eprintln!("tour: the Jira tab is not open");
+    }
+    tab
+}
+
+fn connect_jira(m: Rc<PrModel>) {
+    if keyring_reachable() {
+        eprintln!("tour: a keyring is reachable, so the demo Jira connection was not added. Run the tour under dbus-run-session on a machine without a Secret Service.");
+        return;
+    }
+    rt::spawn_local(async move {
+        if let Err(e) = jira::add(JIRA_NAME, "acme.atlassian.net", crate::demo::EMAIL, "demo").await {
+            eprintln!("tour: could not add the demo Jira connection: {}", e.message);
+            return;
+        }
+        let url = m.pr.borrow().as_ref().map(|p| p.url.clone()).unwrap_or_default();
+        jira::link(&url, JIRA_KEY);
+        m.emit(Change::Pr);
+        m.set_tab(PrTab::Jira);
+    });
+}
+
+fn disconnect_jira(m: &PrModel) {
+    let url = m.pr.borrow().as_ref().map(|p| p.url.clone()).unwrap_or_default();
+    jira::unlink(&url, JIRA_KEY);
+    for c in jira::connections().iter().filter(|c| c.name == JIRA_NAME) {
+        jira::remove(&c.id);
+    }
+    m.emit(Change::Pr);
+    m.set_tab(PrTab::Conversation);
+}
+
+fn open_jira_item(key: &str) {
+    if let Some(t) = jira_tab() {
+        t.open_item(jira::placeholder(&jira::LinkTarget { site: JIRA_SITE.into(), key: key.into() }));
+    }
+}
+
+fn open_jira_link(url: &str) {
+    if let Some(t) = jira_tab() {
+        t.open_link(url);
+    }
+}
+
+fn click_jira_row(page: &str, key: &str) {
+    let name = format!("jira:row:{JIRA_SITE}/browse/{key}");
+    match jira_page(page).and_then(|p| find(&p, &|w| w.widget_name().as_str() == name)).and_downcast::<gtk::Button>() {
+        Some(row) => row.emit_clicked(),
+        None => eprintln!("tour: {page} has no row for {key}"),
+    }
+}
+
+fn jira_screens(p: &mut Plan, model: impl Fn() -> Option<Rc<PrModel>> + Clone + 'static) {
+    let m = model.clone();
+    p.act(move || {
+        if let Some(m) = m() {
+            connect_jira(m);
+        }
+    })
+    .until("the card of WEB-42", || crate::ui::jira::last().is_some_and(|t| shows(t.widget.upcast_ref(), "Linked work items")))
+    .wait(1200)
+    .shot("06j-jira-card");
+    p.act(|| open_jira_item(JIRA_KEY))
+        .until("WEB-42 with its subtasks and links", || jira_page_shows(JIRA_KEY, "1 of 2 done") && jira_page_shows(JIRA_KEY, "Linked work items"))
+        .wait(1200)
+        .shot("06k-jira-item");
+    p.act(|| click_jira_row(JIRA_KEY, "WEB-43"))
+        .until("WEB-43 with its parent", || jira_page("WEB-43").is_some_and(|p| has_class(&p, "jira-chip") && has_class(&p, "jira-parent")))
+        .wait(1200)
+        .shot("06l-jira-subtask")
+        .act(close_dialog)
+        .wait(800);
+    p.act(|| open_jira_item("WEB-50"))
+        .until("WEB-50", || jira_page("WEB-50").is_some_and(|p| has_class(&p, "jira-chip")))
+        .wait(1200)
+        .shot("06m-jira-empty")
+        .act(close_dialog)
+        .wait(800);
+    p.act(|| open_jira_link("https://acme.atlassian.net/browse/WEB-60"))
+        .until("the error of WEB-60", || jira_page_shows("WEB-60", "Jira isn’t responding properly") && jira_page_shows("WEB-60", "Try again"))
+        .wait(1200)
+        .shot("06n-jira-failed")
+        .act(close_dialog)
+        .wait(800);
+    p.act(|| open_jira_link("https://other.atlassian.net/browse/X1-2"))
+        .until("the no access view of X1-2", || jira_page_shows("X1-2", "You don’t have access to X1-2"))
+        .wait(1200)
+        .shot("06o-jira-no-access")
+        .act(close_dialog)
+        .wait(800);
+    p.act(move || {
+        if let Some(m) = model() {
+            disconnect_jira(&m);
+        }
+    })
+    .wait(800);
 }
 
 fn inject_failing_checks(m: &PrModel) {
@@ -129,7 +362,7 @@ pub fn run(_app: Rc<App>) {
     let r = item_ref("TOUR_PR", 753);
     let issue = item_ref("TOUR_ISSUE", 757);
     let repo = r.repo.clone();
-    let mut p = Plan { at: 0, steps: vec![] };
+    let mut p = Plan { steps: vec![] };
     p.wait(9000).shot("01-review-requests");
     p.act(|| app::set_section(Section::Prs(PrFilter::Mine))).wait(4000).shot("02-created-by-me");
     let rr = r.clone();
@@ -240,6 +473,17 @@ pub fn run(_app: Rc<App>) {
     .shot("06g-text-zoom-120")
     .act(crate::text_zoom::reset)
     .wait(800);
+    let jira_ready = match JIRA.with(|j| j.borrow().clone()) {
+        Some(Ok(_)) => {
+            jira_screens(&mut p, model.clone());
+            true
+        }
+        Some(Err(e)) => {
+            eprintln!("tour: no Jira screens: {e}");
+            false
+        }
+        None => true,
+    };
     let m = model.clone();
     p.act(move || {
         if let Some(m) = m() {
@@ -334,15 +578,14 @@ pub fn run(_app: Rc<App>) {
     p.act(app::set_smoke_logged_out).wait(2000).shot("18-login");
     p.act(|| crate::ui::login::select_provider(crate::git_accounts::GitProvider::Gitlab)).wait(800).shot("18b-login-gitlab");
     p.act(|| crate::ui::login::select_provider(crate::git_accounts::GitProvider::Bitbucket)).wait(800).shot("18c-login-bitbucket");
-    p.wait(1000).act(|| {
+    p.wait(1000);
+    rt::spawn_local(async move {
+        let complete = p.play().await;
         println!("tour: done");
-        app::finish_smoke(0);
+        finish(if complete && jira_ready { 0 } else { 1 });
     });
-    for (at, f) in p.steps.drain(..) {
-        glib::timeout_add_local_once(Duration::from_millis(at), f);
-    }
-    glib::timeout_add_local_once(Duration::from_secs(260), || {
+    glib::timeout_add_local_once(Duration::from_secs(300), || {
         eprintln!("tour: timed out");
-        app::finish_smoke(3);
+        finish(3);
     });
 }

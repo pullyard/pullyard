@@ -1,0 +1,265 @@
+{
+  "/rest/api/2/myself": {
+    "status": 200,
+    "body": {
+      "displayName": "Alex Rivera"
+    }
+  },
+  "/rest/api/3/project/search": {
+    "status": 200,
+    "body": {
+      "values": [
+        {
+          "key": "WEB"
+        },
+        {
+          "key": "OPS"
+        }
+      ],
+      "isLast": true,
+      "total": 2
+    }
+  },
+  "/rest/api/2/issue/WEB-42": {
+    "status": 200,
+    "body": {
+      "key": "WEB-42",
+      "fields": {
+        "summary": "Search shows results for an older query",
+        "status": {
+          "name": "In Progress",
+          "id": "3",
+          "statusCategory": {
+            "key": "indeterminate"
+          }
+        },
+        "issuetype": {
+          "name": "Story",
+          "subtask": false
+        },
+        "priority": {
+          "name": "High"
+        },
+        "assignee": {
+          "displayName": "Alex Rivera"
+        },
+        "reporter": {
+          "displayName": "Sam Lee"
+        },
+        "updated": "2026-12-20T09:15:00.000+0200",
+        "parent": {
+          "key": "WEB-1",
+          "fields": {
+            "summary": "Faster search",
+            "status": {
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Epic",
+              "subtask": false
+            }
+          }
+        },
+        "subtasks": [
+          {
+            "key": "WEB-43",
+            "fields": {
+              "summary": "Cancel stale requests",
+              "status": {
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "issuetype": {
+                "name": "Sub-task",
+                "subtask": true
+              }
+            }
+          },
+          {
+            "key": "WEB-44",
+            "fields": {
+              "summary": "Debounce typing",
+              "status": {
+                "name": "To Do",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "issuetype": {
+                "name": "Sub-task",
+                "subtask": true
+              }
+            }
+          }
+        ],
+        "issuelinks": [
+          {
+            "type": {
+              "name": "Blocks",
+              "inward": "is blocked by",
+              "outward": "blocks"
+            },
+            "outwardIssue": {
+              "key": "WEB-50",
+              "fields": {
+                "summary": "Release notes",
+                "status": {
+                  "name": "To Do",
+                  "statusCategory": {
+                    "key": "new"
+                  }
+                },
+                "issuetype": {
+                  "name": "Task",
+                  "subtask": false
+                }
+              }
+            }
+          },
+          {
+            "type": {
+              "name": "Blocks",
+              "inward": "is blocked by",
+              "outward": "blocks"
+            },
+            "inwardIssue": {
+              "key": "OPS-7",
+              "fields": {
+                "summary": "Index rebuild",
+                "status": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                },
+                "issuetype": {
+                  "name": "Task",
+                  "subtask": false
+                }
+              }
+            }
+          }
+        ]
+      },
+      "renderedFields": {
+        "description": "<p>Typing fast shows old results. See <a href=\"https://acme.atlassian.net/browse/WEB-60\">WEB-60</a> and <a href=\"https://other.atlassian.net/browse/X1-2\">the partner report</a>.</p>"
+      }
+    }
+  },
+  "children:WEB-42": {
+    "status": 200,
+    "body": {
+      "issues": [],
+      "isLast": true
+    }
+  },
+  "/rest/api/2/issue/WEB-43": {
+    "status": 200,
+    "body": {
+      "key": "WEB-43",
+      "fields": {
+        "summary": "Cancel stale requests",
+        "status": {
+          "name": "Done",
+          "statusCategory": {
+            "key": "done"
+          }
+        },
+        "issuetype": {
+          "name": "Sub-task",
+          "subtask": true
+        },
+        "priority": {
+          "name": "Medium"
+        },
+        "assignee": {
+          "displayName": "Alex Rivera"
+        },
+        "reporter": {
+          "displayName": "Sam Lee"
+        },
+        "updated": "2026-12-19T16:40:00.000+0200",
+        "parent": {
+          "key": "WEB-42",
+          "fields": {
+            "summary": "Search shows results for an older query",
+            "status": {
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            }
+          }
+        },
+        "subtasks": [],
+        "issuelinks": []
+      },
+      "renderedFields": {
+        "description": "<p>Abort the request in flight when a new query starts, and ignore answers that arrive late.</p>"
+      }
+    }
+  },
+  "children:WEB-43": {
+    "status": 200,
+    "body": {
+      "issues": [],
+      "isLast": true
+    }
+  },
+  "/rest/api/2/issue/WEB-50": {
+    "status": 200,
+    "body": {
+      "key": "WEB-50",
+      "fields": {
+        "summary": "Release notes",
+        "status": {
+          "name": "To Do",
+          "statusCategory": {
+            "key": "new"
+          }
+        },
+        "issuetype": {
+          "name": "Task",
+          "subtask": false
+        }
+      }
+    }
+  },
+  "children:WEB-50": {
+    "status": 200,
+    "body": {
+      "issues": [],
+      "isLast": true
+    }
+  },
+  "/rest/api/2/issue/WEB-60": {
+    "status": 503,
+    "body": {}
+  },
+  "/rest/api/2/issue/WEB-42/transitions": {
+    "status": 200,
+    "body": {
+      "transitions": [
+        {
+          "id": "31",
+          "name": "Done",
+          "to": {
+            "name": "Done",
+            "statusCategory": {
+              "key": "done"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

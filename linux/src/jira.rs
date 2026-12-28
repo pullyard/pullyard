@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::future::Future;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -10,15 +11,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::api::models::RepoRef;
-use crate::api::{http_client, probed_get, ApiError, ApiResult};
+use crate::api::{http_client, probed_get, ApiError, ApiResult, ErrorKind};
 use crate::signal::Signal;
 use crate::{secret, settings};
+
+mod family;
+mod links;
+mod trail;
+
+pub use family::*;
+pub use links::*;
+pub use trail::*;
 
 pub const LEGACY_TOKEN_KEY: &str = "jira-token";
 pub const TOKEN_URL: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const CACHE_TTL: Duration = Duration::from_secs(60);
+const CHILDREN_PAGE: usize = 100;
+const CHILDREN_PAGES: usize = 5;
+const ISSUE_FIELDS: &str = "summary,status,issuetype,priority,assignee,reporter,description,updated,parent,subtasks,issuelinks";
+const CHILD_FIELDS: &str = "summary,status,issuetype,priority,assignee,updated,parent";
+const CHILD_SEARCH: &str = "/rest/api/3/search/jql";
+const CHILD_SEARCH_LEGACY: &str = "/rest/api/2/search";
+const ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
-#[derive(Clone, Debug, PartialEq)]
+static FIXTURE: OnceLock<Value> = OnceLock::new();
+
+pub fn set_fixture(json: &str) {
+    let _ = FIXTURE.set(serde_json::from_str(json).unwrap_or(Value::Null));
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct JiraIssue {
     pub key: String,
     pub summary: String,
@@ -35,14 +57,72 @@ pub struct JiraIssue {
     pub parent_key: Option<String>,
     pub parent_summary: Option<String>,
     pub connection_id: Option<String>,
+    pub parent: Option<Box<JiraIssue>>,
+    pub subtasks: Vec<JiraIssue>,
+    pub links: Vec<JiraIssueLink>,
+    pub is_subtask: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct JiraIssueLink {
+    pub relation: String,
+    pub issue: JiraIssue,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkTarget {
+    pub site: String,
+    pub key: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkGroup {
+    pub title: String,
+    pub issues: Vec<JiraIssue>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Children {
+    pub issues: Vec<JiraIssue>,
+    pub truncated: bool,
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextPart {
+    pub text: String,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Detail {
+    Loaded(Box<JiraIssue>),
+    NoAccess { site_connected: bool },
+    Failed(String),
 }
 
 impl JiraIssue {
+    pub fn is_done(&self) -> bool {
+        self.status_category.eq_ignore_ascii_case("done")
+    }
+
+    pub fn with_connection(mut self, id: Option<&str>) -> JiraIssue {
+        self.connection_id = id.map(str::to_string);
+        self.parent = self.parent.map(|p| Box::new(p.with_connection(id)));
+        self.subtasks = self.subtasks.into_iter().map(|i| i.with_connection(id)).collect();
+        self.links = self.links.into_iter().map(|l| JiraIssueLink { relation: l.relation, issue: l.issue.with_connection(id) }).collect();
+        self
+    }
+
     pub fn site_base(&self) -> String {
         match self.url.find("/browse/") {
             Some(i) => self.url[..i].to_string(),
             None => self.url.clone(),
         }
+    }
+
+    pub fn host(&self) -> String {
+        url::Url::parse(&self.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| self.site_base())
     }
 }
 
@@ -257,6 +337,97 @@ pub fn plain_text(html: &str) -> String {
     out.join("\n").replace('\u{1}', "\n").trim().to_string()
 }
 
+pub fn rich_text(html: &str, base: &str) -> String {
+    static ANCHOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<a(\s(?:[^>"']|"[^"]*"|'[^']*')*)?>(.*?)</a\s*>"#).expect("anchor regex"));
+    let mut links: Vec<String> = vec![];
+    let clean = html.replace(['\u{2}', '\u{3}'], "");
+    let marked = ANCHOR.replace_all(&clean, |c: &regex::Captures| {
+        let inner = c.get(2).map(|m| m.as_str()).unwrap_or_default();
+        let Some(url) = c.get(1).and_then(|m| href(m.as_str())).and_then(|raw| link_address(&raw, base)) else { return inner.to_string() };
+        let title = plain_text(inner).replace('\n', " ");
+        let title = if title.is_empty() { url.clone() } else { title };
+        links.push(format!("[{}]({url})", title.replace('[', "(").replace(']', ")")));
+        let space = |edge: bool| if edge { " " } else { "" };
+        format!("{}\u{2}{}\u{3}{}", space(inner.starts_with(char::is_whitespace)), links.len() - 1, space(inner.ends_with(char::is_whitespace)))
+    });
+    let mut out = plain_text(&marked);
+    for (i, link) in links.iter().enumerate() {
+        out = out.replace(&format!("\u{2}{i}\u{3}"), link);
+    }
+    out
+}
+
+fn href(attributes: &str) -> Option<String> {
+    static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?"#).expect("attribute regex"));
+    let found = ATTRIBUTE.captures_iter(attributes).find(|c| c[1].eq_ignore_ascii_case("href"))?;
+    let mut raw = found.get(2).or(found.get(3)).or(found.get(4))?.as_str().trim().to_string();
+    for (entity, c) in [("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")] {
+        raw = raw.replace(entity, c);
+    }
+    Some(raw).filter(|r| !r.is_empty())
+}
+
+fn link_address(raw: &str, base: &str) -> Option<String> {
+    let (url, text) = match url::Url::parse(raw) {
+        Ok(url) => {
+            let text = if raw.contains("://") || url.scheme() == "mailto" { raw.to_string() } else { url.to_string() };
+            (url, text)
+        }
+        Err(url::ParseError::RelativeUrlWithoutBase) => {
+            let url = url::Url::parse(base).ok()?.join("/").ok()?.join(raw).ok()?;
+            let text = url.to_string();
+            (url, text)
+        }
+        Err(_) => return None,
+    };
+    if !matches!(url.scheme(), "http" | "https" | "mailto") {
+        return None;
+    }
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    Some(text.replace(char::is_whitespace, "%20").replace('(', "%28").replace(')', "%29"))
+}
+
+pub fn text_parts(text: &str) -> Vec<TextPart> {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\[([^\[\]\n]+)\]\(((?:https?://|mailto:)[^\s()]+)\)|https?://[^\s<>"]+"#).expect("link regex"));
+    let plain = |s: &str| TextPart { text: s.to_string(), url: None };
+    let mut out: Vec<TextPart> = vec![];
+    let mut last = 0;
+    for c in LINK.captures_iter(text) {
+        let whole = c.get(0).expect("whole match");
+        let (title, address, end) = match (c.get(1), c.get(2)) {
+            (Some(t), Some(u)) => (t.as_str(), u.as_str(), whole.end()),
+            _ => {
+                let bare = trim_address(whole.as_str());
+                (bare, bare, whole.start() + bare.len())
+            }
+        };
+        if url::Url::parse(address).is_err() {
+            continue;
+        }
+        if whole.start() > last {
+            out.push(plain(&text[last..whole.start()]));
+        }
+        out.push(TextPart { text: title.to_string(), url: Some(address.to_string()) });
+        last = end;
+    }
+    if last < text.len() {
+        out.push(plain(&text[last..]));
+    }
+    out
+}
+
+fn trim_address(raw: &str) -> &str {
+    let mut s = raw;
+    loop {
+        let next = s.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let next = if next.contains('(') { next } else { next.trim_end_matches(')') };
+        if next.len() == s.len() {
+            return s;
+        }
+        s = next;
+    }
+}
+
 fn is_inline_space(c: char) -> bool {
     c == '\t' || (c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'))
 }
@@ -291,23 +462,127 @@ pub fn parse_issue(o: &Value, base: &str) -> JiraIssue {
     let key = s(o, &["key"]).unwrap_or_default();
     let f = o.get("fields").cloned().unwrap_or(Value::Null);
     let rendered = s(o, &["renderedFields", "description"]);
+    let kind = s(&f, &["issuetype", "name"]);
+    let parent = f.get("parent").and_then(|p| parse_related(p, base));
     JiraIssue {
         summary: s(&f, &["summary"]).unwrap_or_default(),
         status: s(&f, &["status", "name"]).unwrap_or_default(),
         status_category: s(&f, &["status", "statusCategory", "key"]).unwrap_or_default(),
-        kind: s(&f, &["issuetype", "name"]),
+        is_subtask: f.get("issuetype").and_then(|t| t.get("subtask")).and_then(|v| v.as_bool()).unwrap_or_else(|| kind.as_deref().is_some_and(|k| k.to_lowercase().contains("sub"))),
+        kind,
         priority: s(&f, &["priority", "name"]),
         assignee: s(&f, &["assignee", "displayName"]),
         assignee_avatar: s(&f, &["assignee", "avatarUrls", "48x48"]),
         reporter: s(&f, &["reporter", "displayName"]),
-        description: rendered.map(|h| plain_text(&h)).unwrap_or_else(|| s(&f, &["description"]).unwrap_or_default()),
+        description: rendered.map(|h| rich_text(&h, base)).unwrap_or_else(|| s(&f, &["description"]).unwrap_or_default()),
         url: format!("{base}/browse/{key}"),
         updated: s(&f, &["updated"]).and_then(|u| parse_date(&u)),
         parent_key: s(&f, &["parent", "key"]),
         parent_summary: s(&f, &["parent", "fields", "summary"]),
         connection_id: None,
+        parent: parent.map(Box::new),
+        subtasks: f.get("subtasks").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|i| parse_related(i, base)).collect()).unwrap_or_default(),
+        links: f.get("issuelinks").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|l| parse_link(l, base)).collect()).unwrap_or_default(),
         key,
     }
+}
+
+fn parse_related(o: &Value, base: &str) -> Option<JiraIssue> {
+    s(o, &["key"]).filter(|k| !k.is_empty())?;
+    Some(parse_issue(o, base))
+}
+
+fn parse_link(o: &Value, base: &str) -> Option<JiraIssueLink> {
+    let related = |field: &str| o.get(field).and_then(|i| parse_related(i, base));
+    let (issue, direction) = match related("outwardIssue") {
+        Some(issue) => (issue, "outward"),
+        None => (related("inwardIssue")?, "inward"),
+    };
+    let text = |field: &str| s(o, &["type", field]).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    Some(JiraIssueLink { relation: text(direction).or_else(|| text("name")).unwrap_or_else(|| "relates to".into()), issue })
+}
+
+pub fn parse_children(page: &Value, base: &str) -> (Vec<JiraIssue>, Option<String>) {
+    let issues = page.get("issues").and_then(|v| v.as_array()).map(|list| list.iter().filter_map(|i| parse_related(i, base)).collect()).unwrap_or_default();
+    let last = page.get("isLast").and_then(|l| l.as_bool()) == Some(true);
+    (issues, s(page, &["nextPageToken"]).filter(|t| !last && !t.is_empty()))
+}
+
+fn escape(raw: &str) -> String {
+    percent_encoding::utf8_percent_encode(raw, ESCAPED).to_string()
+}
+
+fn path_key(key: &str) -> ApiResult<String> {
+    if is_issue_key(key) {
+        Ok(escape(key))
+    } else {
+        Err(ApiError::new("Invalid Jira work item key"))
+    }
+}
+
+fn children_path(endpoint: &str, key: &str) -> String {
+    format!("{endpoint}?jql={}&fields={CHILD_FIELDS}&maxResults={CHILDREN_PAGE}", escape(&format!("parent = \"{key}\" ORDER BY created ASC")))
+}
+
+async fn collect_children<F, R>(key: &str, base: &str, get: F) -> ApiResult<Children>
+where
+    F: Fn(String) -> R,
+    R: Future<Output = ApiResult<Value>>,
+{
+    path_key(key)?;
+    let first = children_path(CHILD_SEARCH, key);
+    let mut page = match get(first.clone()).await {
+        Ok(page) => page,
+        Err(e) if matches!(e.status, 404 | 405 | 410) => return collect_children_legacy(key, base, get).await,
+        Err(e) => return Err(e),
+    };
+    let mut issues = vec![];
+    let mut pages = 1;
+    loop {
+        let (found, next) = parse_children(&page, base);
+        issues.extend(found);
+        let Some(token) = next else { return Ok(Children { issues, truncated: false, failed: false }) };
+        if pages == CHILDREN_PAGES {
+            return Ok(Children { issues, truncated: true, failed: false });
+        }
+        page = get(format!("{first}&nextPageToken={}", escape(&token))).await?;
+        pages += 1;
+    }
+}
+
+async fn collect_children_legacy<F, R>(key: &str, base: &str, get: F) -> ApiResult<Children>
+where
+    F: Fn(String) -> R,
+    R: Future<Output = ApiResult<Value>>,
+{
+    let path = children_path(CHILD_SEARCH_LEGACY, key);
+    let mut issues = vec![];
+    let mut start = 0;
+    let mut more = true;
+    for _ in 0..CHILDREN_PAGES {
+        let page = get(if start == 0 { path.clone() } else { format!("{path}&startAt={start}") }).await?;
+        issues.extend(parse_children(&page, base).0);
+        let count = page.get("issues").and_then(|v| v.as_array()).map_or(0, Vec::len);
+        start += count;
+        more = count > 0 && page.get("total").and_then(|t| t.as_u64()).is_some_and(|total| (start as u64) < total);
+        if !more {
+            break;
+        }
+    }
+    Ok(Children { issues, truncated: more, failed: false })
+}
+
+fn fixture_reply(fixture: &Value, path: &str) -> (u16, Vec<u8>) {
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let name = if route == CHILD_SEARCH || route == CHILD_SEARCH_LEGACY {
+        let jql = url::form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "jql").map(|(_, v)| v.into_owned()).unwrap_or_default();
+        format!("children:{}", jql.split('"').nth(1).unwrap_or_default())
+    } else {
+        route.to_string()
+    };
+    let Some(entry) = fixture.get(&name) else { return (404, b"{}".to_vec()) };
+    let status = entry.get("status").and_then(|v| v.as_u64()).and_then(|v| u16::try_from(v).ok()).unwrap_or(200);
+    (status, entry.get("body").map(|b| b.to_string().into_bytes()).unwrap_or_default())
 }
 
 pub fn parse_transitions(o: &Value) -> Vec<JiraTransition> {
@@ -354,6 +629,13 @@ impl Client {
         if parsed.scheme() != "https" || parsed.host_str().map(str::to_string) != base_host {
             return Err(ApiError::new("Invalid Jira address"));
         }
+        if let Some(fixture) = FIXTURE.get() {
+            let (status, bytes) = fixture_reply(fixture, path);
+            if !(200..300).contains(&status) {
+                return Err(ApiError::with_status(error_message(status, &bytes), status));
+            }
+            return Ok(bytes);
+        }
         let mut probe = crate::diagnostics::begin_rest(method.as_str(), &full);
         let mut req = http_client()
             .request(method, parsed)
@@ -364,7 +646,7 @@ impl Client {
         if let Some(body) = body {
             req = req.json(&body);
         }
-        let (status, bytes) = probed_get(&mut probe, req).await?;
+        let (status, bytes) = probed_get(&mut probe, req).await.map_err(|e| e.with_kind(ErrorKind::Network))?;
         if !status.is_success() {
             return probe.track(Err(ApiError::with_status(error_message(status.as_u16(), &bytes), status.as_u16())));
         }
@@ -406,17 +688,25 @@ impl Client {
     }
 
     pub async fn issue(&self, key: &str) -> ApiResult<JiraIssue> {
-        let o = self.json(&format!("/rest/api/2/issue/{key}?fields=summary,status,issuetype,priority,assignee,reporter,description,updated,parent&expand=renderedFields")).await?;
+        let o = self.json(&format!("/rest/api/2/issue/{}?fields={ISSUE_FIELDS}&expand=renderedFields", path_key(key)?)).await?;
         Ok(parse_issue(&o, &self.base))
     }
 
+    pub async fn children(&self, key: &str) -> ApiResult<Children> {
+        collect_children(key, &self.base, |path| {
+            let client = self.clone();
+            async move { client.json(&path).await }
+        })
+        .await
+    }
+
     pub async fn transitions(&self, key: &str) -> ApiResult<Vec<JiraTransition>> {
-        let o = self.json(&format!("/rest/api/2/issue/{key}/transitions")).await?;
+        let o = self.json(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?)).await?;
         Ok(parse_transitions(&o))
     }
 
     pub async fn transition(&self, key: &str, id: &str) -> ApiResult<()> {
-        self.request(&format!("/rest/api/2/issue/{key}/transitions"), reqwest::Method::POST, Some(json!({ "transition": { "id": id } }))).await.map(|_| ())
+        self.request(&format!("/rest/api/2/issue/{}/transitions", path_key(key)?), reqwest::Method::POST, Some(json!({ "transition": { "id": id } }))).await.map(|_| ())
     }
 }
 
@@ -525,6 +815,12 @@ pub async fn client(id: Option<&str>) -> Option<Client> {
     Some(Client::new(base, authorization(&c.email, &token)))
 }
 
+pub async fn client_for(issue: &JiraIssue) -> ApiResult<Client> {
+    let missing = || ApiError::new("Jira isn't connected");
+    let c = connection(issue.connection_id.as_deref()).filter(|c| on_site(c, issue)).ok_or_else(missing)?;
+    client(Some(&c.id)).await.ok_or_else(|| missing_token(&c)).and_then(|client| if c.base().as_ref() == Some(&client.base) { Ok(client) } else { Err(missing()) })
+}
+
 async fn validated(id: &str, name: &str, site: &str, email: &str, token: &str) -> ApiResult<JiraConnection> {
     let site = site.trim().to_string();
     let email = email.trim().to_string();
@@ -622,8 +918,7 @@ pub async fn fetch_issue(key: &str, repo: Option<&RepoRef>) -> ApiResult<JiraIss
     if let Some(id) = resolve(key, repo) {
         if let Some(client) = client(Some(&id)).await {
             let k = key.to_string();
-            let mut issue = crate::rt::run(async move { client.issue(&k).await }).await?;
-            issue.connection_id = Some(id);
+            let issue = crate::rt::run(async move { client.issue(&k).await }).await?.with_connection(Some(&id));
             remember(&issue);
             return Ok(issue);
         }
@@ -633,8 +928,8 @@ pub async fn fetch_issue(key: &str, repo: Option<&RepoRef>) -> ApiResult<JiraIss
         let Some(client) = client(Some(&c.id)).await else { continue };
         let k = key.to_string();
         match crate::rt::run(async move { client.issue(&k).await }).await {
-            Ok(mut issue) => {
-                issue.connection_id = Some(c.id.clone());
+            Ok(issue) => {
+                let issue = issue.with_connection(Some(&c.id));
                 let project = project_key(key);
                 settings::update(|s| {
                     s.jira_learned.insert(project, c.id.clone());
@@ -646,6 +941,39 @@ pub async fn fetch_issue(key: &str, repo: Option<&RepoRef>) -> ApiResult<JiraIss
         }
     }
     Err(last)
+}
+
+pub async fn load_detail(target: JiraIssue, preferred: Option<String>) -> Detail {
+    let tried = candidates(&target, preferred.as_deref(), &connections());
+    let host = tried.first().map(JiraConnection::host).unwrap_or_default();
+    let mut failures = vec![];
+    for c in &tried {
+        let Some(client) = client(Some(&c.id)).await else {
+            failures.push(missing_token(c));
+            continue;
+        };
+        let key = target.key.clone();
+        match crate::rt::run(async move { client.issue(&key).await }).await {
+            Ok(issue) => {
+                let issue = issue.with_connection(Some(&c.id));
+                remember(&issue);
+                return Detail::Loaded(Box::new(issue));
+            }
+            Err(e) => failures.push(e),
+        }
+    }
+    detail_outcome(&failures, &host, !tried.is_empty())
+}
+
+pub async fn load_children(issue: JiraIssue) -> Children {
+    let found = match client_for(&issue).await {
+        Ok(client) => {
+            let key = issue.key.clone();
+            crate::rt::run(async move { client.children(&key).await }).await.ok()
+        }
+        Err(_) => None,
+    };
+    family_of(found, &issue)
 }
 
 pub fn cached(key: &str, repo: Option<&RepoRef>) -> Option<JiraIssue> {
@@ -666,6 +994,18 @@ pub fn clear_cache() {
 pub fn remember(issue: &JiraIssue) {
     let Some(id) = issue.connection_id.clone() else { return };
     CACHE.with(|c| c.borrow_mut().entry(id).or_default().insert(issue.key.clone(), (issue.clone(), Instant::now())));
+}
+
+pub fn remember_status(change: &StatusChange) {
+    let Some(id) = &change.issue.connection_id else { return };
+    if change.complete {
+        return remember(&change.issue);
+    }
+    CACHE.with(|c| {
+        if let Some((issue, _)) = c.borrow_mut().get_mut(id).and_then(|m| m.get_mut(&change.issue.key)) {
+            change.mark(issue);
+        }
+    });
 }
 
 pub fn header_subtitle(issues: &[JiraIssue]) -> String {
@@ -842,6 +1182,7 @@ mod tests {
             parent_key: None,
             parent_summary: None,
             connection_id: None,
+            ..Default::default()
         }
     }
 
@@ -1009,5 +1350,215 @@ mod tests {
         assert!(error_message(401, b"{}").contains("credentials"));
         assert_eq!(error_message(404, br#"{"errorMessages":["Issue does not exist"]}"#), "Issue does not exist");
         assert_eq!(error_message(500, b""), "Jira 500: Internal Server Error");
+    }
+
+    const ACME: &str = "https://acme.atlassian.net";
+
+    const FA: &str = r#"{"key":"WEB-42","fields":{
+        "summary":"Search shows results for an older query",
+        "status":{"name":"In Progress","id":"3","statusCategory":{"key":"indeterminate"}},
+        "issuetype":{"name":"Story","subtask":false},
+        "priority":{"name":"High"},
+        "assignee":{"displayName":"Alex Rivera"},
+        "reporter":{"displayName":"Sam Lee"},
+        "updated":"2026-12-20T09:15:00.000+0200",
+        "parent":{"key":"WEB-1","fields":{"summary":"Faster search","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"issuetype":{"name":"Epic","subtask":false}}},
+        "subtasks":[
+            {"key":"WEB-43","fields":{"summary":"Cancel stale requests","status":{"name":"Done","statusCategory":{"key":"done"}},"issuetype":{"name":"Sub-task","subtask":true}}},
+            {"key":"WEB-44","fields":{"summary":"Debounce typing","status":{"name":"To Do","statusCategory":{"key":"new"}},"issuetype":{"name":"Sub-task","subtask":true}}}],
+        "issuelinks":[
+            {"type":{"name":"Blocks","inward":"is blocked by","outward":"blocks"},"outwardIssue":{"key":"WEB-50","fields":{"summary":"Release notes","status":{"name":"To Do","statusCategory":{"key":"new"}},"issuetype":{"name":"Task","subtask":false}}}},
+            {"type":{"name":"Blocks","inward":"is blocked by","outward":"blocks"},"inwardIssue":{"key":"OPS-7","fields":{"summary":"Index rebuild","status":{"name":"Done","statusCategory":{"key":"done"}},"issuetype":{"name":"Task","subtask":false}}}}]},
+        "renderedFields":{"description":"<p>Typing fast shows old results. See <a href=\"https://acme.atlassian.net/browse/WEB-60\">WEB-60</a> and <a href=\"https://other.atlassian.net/browse/X1-2\">the partner report</a>.</p>"}}"#;
+
+    fn full_issue() -> JiraIssue {
+        parse_issue(&serde_json::from_str(FA).expect("fixture"), ACME)
+    }
+
+    fn with_fields(fields: Value) -> JiraIssue {
+        parse_issue(&json!({ "key": "A-1", "fields": fields }), ACME)
+    }
+
+    fn relations(issue: &JiraIssue) -> Vec<(&str, &str)> {
+        issue.links.iter().map(|l| (l.relation.as_str(), l.issue.key.as_str())).collect()
+    }
+
+    fn issue_keys(list: &[JiraIssue]) -> Vec<&str> {
+        list.iter().map(|i| i.key.as_str()).collect()
+    }
+
+    fn block_on<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().build().expect("runtime").block_on(future)
+    }
+
+    fn collect(reply: impl Fn(&str, usize) -> ApiResult<Value>) -> (ApiResult<Children>, Vec<String>) {
+        let asked = RefCell::new(vec![]);
+        let result = block_on(collect_children("WEB-42", ACME, |path| {
+            let n = asked.borrow().len();
+            let answer = reply(&path, n);
+            asked.borrow_mut().push(path);
+            async move { answer }
+        }));
+        (result, asked.into_inner())
+    }
+
+    #[test]
+    fn parses_parent_subtasks_and_links() {
+        let i = full_issue();
+        let parent = i.parent.as_deref().expect("parent");
+        assert_eq!((parent.key.as_str(), parent.summary.as_str(), parent.kind.as_deref()), ("WEB-1", "Faster search", Some("Epic")));
+        assert_eq!(issue_keys(&i.subtasks), vec!["WEB-43", "WEB-44"]);
+        assert!(i.subtasks[0].is_done() && !i.subtasks[1].is_done());
+        assert!(i.subtasks[0].is_subtask && !i.is_subtask);
+        assert_eq!(relations(&i), vec![("blocks", "WEB-50"), ("is blocked by", "OPS-7")]);
+        assert_eq!(i.description, "Typing fast shows old results. See [WEB-60](https://acme.atlassian.net/browse/WEB-60) and [the partner report](https://other.atlassian.net/browse/X1-2).");
+    }
+
+    #[test]
+    fn links_use_the_direction_and_skip_empty_entries() {
+        let kind = json!({ "inward": "is blocked by", "outward": "blocks" });
+        let i = with_fields(json!({ "issuelinks": [{ "type": kind, "outwardIssue": { "key": "A-101" } }, { "type": kind, "inwardIssue": { "key": "A-102" } }, { "type": { "outward": "blocks" } }] }));
+        assert_eq!(relations(&i), vec![("blocks", "A-101"), ("is blocked by", "A-102")]);
+        assert_eq!(i.links[0].issue.url, "https://acme.atlassian.net/browse/A-101");
+        let i = with_fields(json!({ "issuelinks": [{ "type": { "name": "Relates" }, "outwardIssue": { "key": "A-2" } }, { "inwardIssue": { "key": "A-3" } }] }));
+        assert_eq!(relations(&i), vec![("Relates", "A-2"), ("relates to", "A-3")]);
+    }
+
+    #[test]
+    fn missing_or_bad_family_fields_are_absent() {
+        for fields in [json!({ "summary": "x" }), json!({ "summary": "x", "subtasks": null, "issuelinks": {}, "parent": "A-1" })] {
+            let i = with_fields(fields);
+            assert_eq!(i.summary, "x");
+            assert!(i.parent.is_none() && i.parent_key.is_none() && i.subtasks.is_empty() && i.links.is_empty());
+        }
+    }
+
+    #[test]
+    fn subtask_flag_wins_over_the_type_name() {
+        let flag = |kind: Value| with_fields(json!({ "issuetype": kind })).is_subtask;
+        assert!(flag(json!({ "name": "Подзадача", "subtask": true })));
+        assert!(flag(json!({ "name": "Sub-task" })));
+        assert!(!flag(json!({ "name": "Submission", "subtask": false })));
+    }
+
+    #[test]
+    fn related_items_carry_the_connection() {
+        let i = full_issue().with_connection(Some("c1"));
+        let related = i.parent.as_deref().into_iter().chain(&i.subtasks).chain(i.links.iter().map(|l| &l.issue));
+        assert_eq!(related.map(|r| (r.key.as_str(), r.connection_id.as_deref())).collect::<Vec<_>>(), ["WEB-1", "WEB-43", "WEB-44", "WEB-50", "OPS-7"].map(|k| (k, Some("c1"))));
+        assert_eq!(i.connection_id.as_deref(), Some("c1"));
+    }
+
+    #[test]
+    fn updated_subtask_changes_only_its_row() {
+        let mut owner = full_issue();
+        let before = owner.clone();
+        let updated = JiraIssue { status: "Done".into(), status_category: "done".into(), ..owner.subtasks[1].clone() };
+        replace_related(&mut owner, &updated);
+        assert_eq!(owner.subtasks[1], updated);
+        assert_eq!((&owner.subtasks[0], &owner.links, &owner.parent), (&before.subtasks[0], &before.links, &before.parent));
+    }
+
+    #[test]
+    fn children_follow_page_tokens() {
+        let page = json!({ "issues": [{ "key": "A-2" }], "nextPageToken": "t2", "isLast": false });
+        assert_eq!(parse_children(&page, ACME).1.as_deref(), Some("t2"));
+        assert_eq!(parse_children(&json!({ "issues": [], "nextPageToken": "t2", "isLast": true }), ACME).1, None);
+        let (result, asked) = collect(|_, n| Ok(if n == 0 { page.clone() } else { json!({ "issues": [{ "key": "A-3" }], "isLast": true }) }));
+        let found = result.expect("children");
+        assert_eq!(issue_keys(&found.issues), vec!["A-2", "A-3"]);
+        assert!(!found.truncated);
+        assert_eq!(asked.len(), 2);
+        assert!(!asked[0].contains("nextPageToken") && asked[1].ends_with("&nextPageToken=t2"));
+        let url = url::Url::parse(&format!("{ACME}{}", asked[0])).expect("address");
+        assert_eq!(url.path(), "/rest/api/3/search/jql");
+        assert_eq!(url.query_pairs().find(|(k, _)| k == "jql").map(|(_, v)| v.into_owned()).as_deref(), Some("parent = \"WEB-42\" ORDER BY created ASC"));
+    }
+
+    #[test]
+    fn children_stop_after_five_pages() {
+        let (result, asked) = collect(|_, n| Ok(json!({ "issues": [{ "key": format!("A-{n}") }], "nextPageToken": format!("t{n}") })));
+        let found = result.expect("children");
+        assert_eq!((asked.len(), found.issues.len(), found.truncated), (5, 5, true));
+    }
+
+    #[test]
+    fn children_use_the_old_search_only_when_the_new_one_is_missing() {
+        let (result, asked) = collect(|path, _| if path.starts_with(CHILD_SEARCH) { Err(ApiError::with_status("gone", 404)) } else { Ok(json!({ "issues": [{ "key": "A-2" }], "total": 1 })) });
+        assert_eq!(result.map(|c| (issue_keys(&c.issues).join(","), c.truncated)).expect("children"), ("A-2".to_string(), false));
+        assert_eq!(asked.iter().map(|p| p.split('?').next().unwrap_or_default()).collect::<Vec<_>>(), vec![CHILD_SEARCH, CHILD_SEARCH_LEGACY]);
+        let (result, asked) = collect(|_, _| Err(ApiError::with_status("no", 401)));
+        assert_eq!((result.map_err(|e| e.status).err(), asked.len()), (Some(401), 1));
+    }
+
+    #[test]
+    fn old_search_pages_by_offset() {
+        let (result, asked) = collect(|path, n| if path.starts_with(CHILD_SEARCH) { Err(ApiError::with_status("gone", 410)) } else { Ok(json!({ "issues": [{ "key": format!("A-{n}") }], "total": 2 })) });
+        let found = result.expect("children");
+        assert_eq!((issue_keys(&found.issues), found.truncated), (vec!["A-1", "A-2"], false));
+        assert!(asked[2].ends_with("&startAt=1"));
+        let (result, asked) = collect(|path, _| if path.starts_with(CHILD_SEARCH) { Err(ApiError::with_status("gone", 405)) } else { Ok(json!({ "issues": [{ "key": "A-1" }], "total": 9 })) });
+        assert_eq!((result.expect("children").truncated, asked.len()), (true, 6));
+    }
+
+    #[test]
+    fn only_real_keys_reach_a_request() {
+        assert_eq!(path_key("WEB-42").ok().as_deref(), Some("WEB-42"));
+        for key in ["", "WEB", "WEB-1/..", "WEB-1\n", "WEB-1\" OR key = \"X-1", "web-1"] {
+            assert!(path_key(key).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn moved_items_use_the_returned_key() {
+        let i = parse_issue(&json!({ "key": "NEW-9", "fields": {} }), ACME);
+        assert_eq!((i.key.as_str(), i.url.as_str()), ("NEW-9", "https://acme.atlassian.net/browse/NEW-9"));
+    }
+
+    #[test]
+    fn fixture_answers_by_path_and_children_key() {
+        let fixture = json!({ "/rest/api/2/issue/WEB-42": { "status": 200, "body": { "key": "WEB-42" } }, "children:WEB-42": { "status": 200, "body": { "issues": [] } }, "/rest/api/2/issue/WEB-60": { "status": 503, "body": {} } });
+        assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-42?fields=summary"), (200, br#"{"key":"WEB-42"}"#.to_vec()));
+        assert_eq!(fixture_reply(&fixture, &children_path(CHILD_SEARCH, "WEB-42")), (200, br#"{"issues":[]}"#.to_vec()));
+        assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-60").0, 503);
+        assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-61").0, 404);
+        assert_eq!(fixture_reply(&Value::Null, "/rest/api/2/myself").0, 404);
+    }
+
+    #[test]
+    fn description_links_keep_their_address() {
+        for (html, base, expected) in [
+            (r#"<a href="https://a.example/x?a=1&amp;b=2">Docs</a>"#, ACME, "[Docs](https://a.example/x?a=1&b=2)"),
+            (r#"<a href="/browse/A-1">A-1</a>"#, ACME, "[A-1](https://acme.atlassian.net/browse/A-1)"),
+            (r#"<a href="/jira/browse/A-1">A-1</a>"#, "https://tools.example.com/jira", "[A-1](https://tools.example.com/jira/browse/A-1)"),
+            (r#"<a href="javascript:alert(1)">x</a>"#, ACME, "x"),
+            (r#"<a href="https://a.example/w_(x)">[a]</a>"#, ACME, "[(a)](https://a.example/w_%28x%29)"),
+            (r#"<a href="https://a.example"><img src="i"></a>"#, ACME, "[https://a.example](https://a.example)"),
+            (r#"<a href="/browse/A-1">A-1</a>"#, "", "A-1"),
+            (r#"<a name="top"></a>Title"#, ACME, "Title"),
+            (r#"<a title="a > b href='https://evil.example'" href='https://a.example/a b'>one<b> two</b></a>"#, ACME, "[one two](https://a.example/a%20b)"),
+            (r#"see<a href="https://a.example"> this </a>now"#, ACME, "see [this](https://a.example) now"),
+            ("<abbr>AB</abbr> <address>x</address>", ACME, "AB x"),
+        ] {
+            assert_eq!(rich_text(html, base), expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn rich_text_matches_plain_text_without_links() {
+        for html in ["<p>Webhooks fail &amp; never retry.</p><ul><li>Add backoff</li></ul>", "<p>Run   this:</p><pre>cargo   build\ncargo test</pre><p>Done</p>", "<table><tr><td>a</td><td>b</td></tr></table>"] {
+            assert_eq!(rich_text(html, ACME), plain_text(html));
+        }
+    }
+
+    #[test]
+    fn splits_text_into_plain_parts_and_links() {
+        let parts = |text: &str| text_parts(text).into_iter().map(|p| (p.text, p.url.unwrap_or_default())).collect::<Vec<_>>();
+        let v = |list: &[(&str, &str)]| list.iter().map(|(t, u)| (t.to_string(), u.to_string())).collect::<Vec<_>>();
+        assert_eq!(parts("See [A](https://a.example) or https://b.example."), v(&[("See ", ""), ("A", "https://a.example"), (" or ", ""), ("https://b.example", "https://b.example"), (".", "")]));
+        assert_eq!(parts("a <b> & snake_case *x*"), v(&[("a <b> & snake_case *x*", "")]));
+        assert_eq!(parts("[x](javascript:alert(1)) https://"), v(&[("[x](javascript:alert(1)) https://", "")]));
+        assert_eq!(parts("(https://b.example/w_(x)) (https://b.example)."), v(&[("(", ""), ("https://b.example/w_(x))", "https://b.example/w_(x))"), (" (", ""), ("https://b.example", "https://b.example"), (").", "")]));
+        assert!(parts("").is_empty());
     }
 }
