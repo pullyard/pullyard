@@ -29,41 +29,42 @@ public static class ThemeTokens
 
     private static readonly Dictionary<string, Row> Table = new()
     {
-        ["window"] = Solid(0xF7F5F0, 0x0C1220, 0xF3F3F3, 0x202020),
-        ["sidebar"] = new(0xFFEFECE5, 0xFF0A0F1B, 0x00FFFFFF, 0x00000000),
-        ["list"] = new(0xFFF3F1EC, 0xFF0E1526, 0x80FFFFFF, 0x4C3A3A3A),
-        ["panel"] = new(0xFFFDFCFA, 0xFF101828, 0xB3FFFFFF, 0x0DFFFFFF),
-        ["raised"] = new(0xFFFFFFFF, 0xFF152036, 0xB3FFFFFF, 0x0DFFFFFF),
-        ["overlay"] = Solid(0xFFFFFF, 0x152036, 0xF9F9F9, 0x2C2C2C),
-        ["sunken"] = new(0xFFF1EEE8, 0xFF0A101C, 0x0A000000, 0x40000000),
-        ["bar"] = new(0xFFF5F3EE, 0xFF111A2C, 0x00FFFFFF, 0x00000000),
-        ["sub"] = new(0xFFF3F1EC, 0xFF111A2C, 0x0A000000, 0x40000000),
-        ["code"] = Solid(0xF7F5F0, 0x0A101C, 0xF5F5F5, 0x1E1E1E),
-        ["button"] = new(0xFFF3F1EC, 0xFF1B2740, 0xCCFFFFFF, 0x0FFFFFFF),
-        ["line"] = new(WithOpacity(0x1A2333, 0.12), WithOpacity(0xA0AEC4, 0.14), 0x0F000000, 0x15FFFFFF),
-        ["lineStrong"] = new(WithOpacity(0x1A2333, 0.20), WithOpacity(0xA0AEC4, 0.22), 0x1F000000, 0x28FFFFFF),
-        ["cardLine"] = new(WithOpacity(0x1A2333, 0.08), WithOpacity(0xA0AEC4, 0.10), 0x0F000000, 0x19000000),
-        ["text"] = new(0xFF1A2333, 0xFFE6EBF2, 0xE4000000, 0xFFFFFFFF),
-        ["muted"] = new(0xFF5F6B7E, 0xFF8693A8, 0x9E000000, 0xC5FFFFFF),
-        ["dim"] = new(0xFF646C80, 0xFF7D899F, 0x9E000000, 0x87FFFFFF),
-        ["gutter"] = new(0xFF687084, 0xFF7D899F, 0x9E000000, 0x87FFFFFF),
-        ["accent"] = Solid(0x2A8BC8, 0x5BB8EC),
-        ["link"] = Solid(0x1F6FA3, 0x5BB8EC),
+        ["window"] = Solid(0xF5F6F8, 0x0F1116, 0xF3F3F3, 0x202020),
+        ["sidebar"] = new(0xFFEEF0F3, 0xFF0B0C10, 0x00FFFFFF, 0x00000000),
+        ["list"] = new(0xFFFAFBFC, 0xFF0F1116, 0x80FFFFFF, 0x4C3A3A3A),
+        ["panel"] = new(0xFFFFFFFF, 0xFF121419, 0xB3FFFFFF, 0x0DFFFFFF),
+        ["raised"] = new(0xFFFFFFFF, 0xFF191C22, 0xB3FFFFFF, 0x0DFFFFFF),
+        ["overlay"] = Solid(0xFFFFFF, 0x191C22, 0xF9F9F9, 0x2C2C2C),
+        ["sunken"] = new(0xFFF0F2F5, 0xFF0B0C10, 0x0A000000, 0x40000000),
+        ["bar"] = new(0xFFF3F4F7, 0xFF121419, 0x00FFFFFF, 0x00000000),
+        ["sub"] = new(0xFFF3F4F7, 0xFF121419, 0x0A000000, 0x40000000),
+        ["code"] = Solid(0xF0F2F5, 0x0B0C10, 0xF5F5F5, 0x1E1E1E),
+        ["button"] = new(0xFFF3F4F7, 0xFF22262E, 0xCCFFFFFF, 0x0FFFFFFF),
+        ["line"] = new(WithOpacity(0x14171F, 0.09), WithOpacity(0xE8EAF0, 0.08), 0x0F000000, 0x15FFFFFF),
+        ["lineStrong"] = new(WithOpacity(0x14171F, 0.16), WithOpacity(0xE8EAF0, 0.15), 0x1F000000, 0x28FFFFFF),
+        ["cardLine"] = new(WithOpacity(0x14171F, 0.06), WithOpacity(0xE8EAF0, 0.06), 0x0F000000, 0x19000000),
+        ["text"] = new(0xFF14171F, 0xFFECEEF2, 0xE4000000, 0xFFFFFFFF),
+        ["muted"] = new(0xFF4E5563, 0xFFA3A8B4, 0x9E000000, 0xC5FFFFFF),
+        ["dim"] = new(0xFF5B6375, 0xFF8E94A7, 0x9E000000, 0x87FFFFFF),
+        ["gutter"] = new(0xFF5B6375, 0xFF8E94A7, 0x9E000000, 0x87FFFFFF),
+        ["accent"] = Solid(0x1F6FA3, 0x5BB8EC, 0x2A8BC8, 0x5BB8EC),
+        ["link"] = Solid(0x1C6594, 0x5BB8EC, 0x1F6FA3, 0x5BB8EC),
         ["green"] = Solid(0x2E8A57, 0x5DBE8A, 0x0F7B0F, 0x6CCB5F),
         ["red"] = Solid(0xC2412F, 0xE8746A, 0xC42B1C, 0xFF99A4),
         ["amber"] = Solid(0xB7791F, 0xE8B44C, 0x9D5D00, 0xFCE100),
-        ["violet"] = Solid(0x6B55D6, 0x9D8CF0),
+        ["violet"] = Solid(0x6250B8, 0x9C8FE0, 0x6B55D6, 0x9D8CF0),
         ["coral"] = Solid(0xD8513F, 0xEE6F5F),
         ["teal"] = Solid(0x23877A, 0x56C2B0),
         ["indigo"] = Solid(0x4E5BC4, 0x8C97E8),
-        ["slate"] = Solid(0x6B7486, 0x939CB0),
+        ["slate"] = Solid(0x5B616D, 0x959AA8, 0x6B7486, 0x939CB0),
         ["orange"] = Solid(0xC7651A, 0xF0954A),
-        ["amberText"] = Solid(0x9A6416, 0xE8B44C, 0x9D5D00, 0xFCE100),
-        ["amberInk"] = Solid(0x9A6416, 0xE8B44C, 0x9D5D00, 0xFCE100),
-        ["greenText"] = Solid(0x23703F, 0x5DBE8A, 0x0F7B0F, 0x6CCB5F),
-        ["coralText"] = Solid(0xB8412F, 0xEE6F5F),
-        ["coralInk"] = Solid(0xB8412F, 0xEE6F5F),
-        ["todoInk"] = new(0xFF465062, 0xFF8693A8, 0x9E000000, 0xC5FFFFFF),
+        ["amberText"] = Solid(0x845613, 0xE8B44C, 0x9D5D00, 0xFCE100),
+        ["amberInk"] = Solid(0x845613, 0xE8B44C, 0x9D5D00, 0xFCE100),
+        ["greenText"] = Solid(0x226D3D, 0x5DBE8A, 0x0F7B0F, 0x6CCB5F),
+        ["coralText"] = Solid(0xA73B2B, 0xF07A6B, 0xB8412F, 0xEE6F5F),
+        ["coralInk"] = Solid(0xA73B2B, 0xF07A6B, 0xB8412F, 0xEE6F5F),
+        ["redInk"] = Solid(0xA93929, 0xEA7D73, 0xC42B1C, 0xFF99A4),
+        ["todoInk"] = new(0xFF465062, 0xFFA3A8B4, 0x9E000000, 0xC5FFFFFF),
         ["progressInk"] = Solid(0x195A87, 0x5BB8EC),
         ["doneInk"] = Solid(0x1E6136, 0x5DBE8A, 0x0B5E0B, 0x6CCB5F),
         ["harborLine"] = new(WithOpacity(0x1F6FA3, 0.22), WithOpacity(0x7DD3FC, 0.20), 0x33005FB8, 0x3360CDFF),
@@ -78,16 +79,23 @@ public static class ThemeTokens
         ["coralFill"] = Same(0xC24533),
         ["onCoral"] = Same(0xFFFFFF),
         ["onFill"] = Same(0xFFFFFF),
-        ["hover"] = new(WithOpacity(0x1A2333, 0.04), WithOpacity(0xE6EBF2, 0.05), 0x09000000, 0x0FFFFFFF),
-        ["selected"] = new(WithOpacity(0x1A2333, 0.07), WithOpacity(0xE6EBF2, 0.08), 0x0F000000, 0x15FFFFFF)
+        ["hover"] = new(WithOpacity(0x14171F, 0.04), WithOpacity(0xECEEF2, 0.045), 0x09000000, 0x0FFFFFFF),
+        ["selected"] = new(WithOpacity(0x14171F, 0.065), WithOpacity(0xECEEF2, 0.075), 0x0F000000, 0x15FFFFFF)
     };
 
     public static IReadOnlyCollection<string> Keys => Table.Keys;
+
+    private const string DecorPrefix = "decor.";
+
+    public static string Decor(string key) => key.StartsWith(DecorPrefix, StringComparison.Ordinal) ? key : DecorPrefix + key;
+
+    public static string Undecorated(string key) => key.StartsWith(DecorPrefix, StringComparison.Ordinal) ? key[DecorPrefix.Length..] : key;
 
     public static bool Has(string key) => key == "sky" || Table.ContainsKey(key);
 
     public static uint Resolve(string key, bool system, bool dark, SystemAccent? accent = null)
     {
+        if (key.StartsWith(DecorPrefix, StringComparison.Ordinal)) key = system ? Undecorated(key) : "muted";
         if (key == "sky") key = "link";
         if (system)
         {
@@ -119,6 +127,7 @@ public static class ThemeTokens
         "amber" => "amberInk",
         "green" => "greenText",
         "coral" => "coralInk",
+        "red" => "redInk",
         "sky" => "link",
         _ => key
     };
@@ -210,7 +219,7 @@ public static class ThemeTokens
         Tint("coralbg", "coral", dark ? 0.08 : 0.06);
         Tint("pending", "amber", 0.25);
         Add("page", opaquePage ? Css(resolve("panel")) : "transparent");
-        Add("onaccent", dark ? "#0c1220" : "#ffffff");
+        Add("onaccent", dark ? (opaquePage ? "#0f1116" : "#0c1220") : "#ffffff");
         sb.Append("color-scheme:").Append(dark ? "dark" : "light").Append(";}");
         return sb.ToString();
     }

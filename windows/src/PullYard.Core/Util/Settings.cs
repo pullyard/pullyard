@@ -198,6 +198,13 @@ public static class Keys
     public const string ListSortPrefix = "list.sort.";
     public const string FilesShowList = "pr.files.showList";
     public const string SidebarWidth = "shell.sidebarWidth";
+    public const string SidebarOrder = "sidebar.order";
+    public const string SidebarNames = "sidebar.names";
+    public const string SidebarSectionOrder = "sidebar.groupOrder";
+    public const string SidebarHidden = "sidebar.hidden";
+    public const string SidebarHiddenSections = "sidebar.hiddenGroups";
+    public const string SidebarExpanded = "sidebar.expanded";
+    public const string SidebarRail = "sidebar.rail";
     public const string TrayShow = "tray.show";
     public const string ClipboardWatch = "clipboard.watch";
 }

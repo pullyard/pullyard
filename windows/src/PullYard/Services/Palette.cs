@@ -114,6 +114,7 @@ public static class Palette
 
     private static Color HighContrast(string key, byte alpha)
     {
+        key = ThemeTokens.Undecorated(key);
         if (key == "hover") return SystemColor(UIElementType.Window, 0);
         var type = key switch
         {

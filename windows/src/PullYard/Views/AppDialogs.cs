@@ -8,6 +8,7 @@ using PullYard.Core;
 using PullYard.Core.Api;
 using PullYard.Core.Auth;
 using PullYard.Core.Claude;
+using PullYard.Core.Theming;
 using PullYard.Core.Update;
 using PullYard.Core.Util;
 using PullYard.Services;
@@ -194,7 +195,7 @@ public static class SettingsDialog
         {
             if ((zoom.SelectedItem as ComboBoxItem)?.Tag is double v) TextZoom.Set(v);
         };
-        panel.Children.Add(Group(L.T("Settings_Appearance", "Appearance"), "", "violet", Row(L.T("Settings_Theme", "Theme"), style), Row(L.T("Settings_Mode", "Mode"), mode), Row(L.T("Settings_TextSize", "Text size"), zoom)));
+        panel.Children.Add(Group(L.T("Settings_Appearance", "Appearance"), "", "violet", Row(L.T("Settings_Theme", "Theme"), style), Row(L.T("Settings_Mode", "Mode"), mode), Row(L.T("Settings_TextSize", "Text size"), zoom), Row(L.T("Sidebar_Title", "Sidebar"), CustomizeSidebar())));
 
         var account = Ui.V(8);
         if (app.User is { } u)
@@ -309,6 +310,18 @@ public static class SettingsDialog
         panel.Children.Add(Group(L.F("Support_Title", "Support {0}", AppInfo.DisplayName), "\uEB51", "coral", pizza));
         panel.Children.Add(Group(L.T("Settings_About", "About"), "\uE946", "slate", AboutSection()));
         return panel;
+    }
+
+    private static FrameworkElement CustomizeSidebar()
+    {
+        var button = Ui.Button(L.T("Sidebar_CustomizeMenu", "Customize Sidebar…"), () =>
+        {
+            var root = App.MainWindow?.Content?.XamlRoot;
+            CloseOpenDialog();
+            App.MainWindow?.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => SidebarDialogs.Customize(root).Forget());
+        });
+        button.IsEnabled = AppViewModel.Shared.Phase == Phase.LoggedIn;
+        return Ui.Named(button, L.T("Sidebar_CustomizeMenu", "Customize Sidebar…"));
     }
 
     private static FrameworkElement AboutSection()
@@ -516,7 +529,7 @@ public static class SettingsDialog
 
     private static FrameworkElement Group(string title, string glyph, string color, params UIElement[] rows)
     {
-        var panel = Ui.V(10, Ui.H(8, Ui.IconTile(glyph, color, 18), Ui.Text(title, 14, "text", FontWeights.SemiBold)));
+        var panel = Ui.V(10, Ui.H(8, Ui.IconTile(glyph, ThemeTokens.Decor(color), 18), Ui.Text(title, 14, "text", FontWeights.SemiBold)));
         var inner = Ui.V(10);
         foreach (var r in rows) inner.Children.Add(r);
         panel.Children.Add(Ui.Card(inner, 10, "raised", 12));

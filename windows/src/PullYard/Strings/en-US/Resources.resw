@@ -1300,7 +1300,32 @@
   <data name="Shortcuts_Viewed" xml:space="preserve"><value>Mark file as viewed</value></data>
   <data name="Shortcuts_Wrap" xml:space="preserve"><value>Wrap lines</value></data>
   <data name="Shortcuts_WriteReview" xml:space="preserve"><value>Write review</value></data>
+  <data name="Sidebar_Collapse" xml:space="preserve"><value>Collapse sidebar</value></data>
+  <data name="Sidebar_CustomizeMenu" xml:space="preserve"><value>Customize Sidebar…</value></data>
+  <data name="Sidebar_CustomizeText" xml:space="preserve"><value>Show, hide and reorder rows and sections. Drag rows to reorder them.</value></data>
+  <data name="Sidebar_CustomizeTitle" xml:space="preserve"><value>Customize Sidebar</value></data>
+  <data name="Sidebar_Expand" xml:space="preserve"><value>Expand sidebar</value></data>
+  <data name="Sidebar_General" xml:space="preserve"><value>General</value></data>
+  <data name="Sidebar_Hide" xml:space="preserve"><value>Hide “{0}”</value></data>
+  <data name="Sidebar_MoveDown" xml:space="preserve"><value>Move Down</value></data>
+  <data name="Sidebar_MoveSectionDown" xml:space="preserve"><value>Move Section Down</value></data>
+  <data name="Sidebar_MoveSectionUp" xml:space="preserve"><value>Move Section Up</value></data>
+  <data name="Sidebar_MoveUp" xml:space="preserve"><value>Move Up</value></data>
+  <data name="Sidebar_NameField" xml:space="preserve"><value>Name</value></data>
+  <data name="Sidebar_Rename" xml:space="preserve"><value>Rename…</value></data>
+  <data name="Sidebar_RenameButton" xml:space="preserve"><value>Rename</value></data>
+  <data name="Sidebar_RenameNote" xml:space="preserve"><value>Leave empty to use the original name.</value></data>
+  <data name="Sidebar_RenameTitle" xml:space="preserve"><value>Rename “{0}”</value></data>
+  <data name="Sidebar_Reset" xml:space="preserve"><value>Reset Sidebar</value></data>
+  <data name="Sidebar_ResetName" xml:space="preserve"><value>Reset Name</value></data>
   <data name="Sidebar_ResizeHint" xml:space="preserve"><value>Drag to resize the sidebar. Double-click to reset.</value></data>
+  <data name="Sidebar_SectionDown" xml:space="preserve"><value>Move {0} down</value></data>
+  <data name="Sidebar_SectionHint" xml:space="preserve"><value>Drag to reorder sections</value></data>
+  <data name="Sidebar_SectionUp" xml:space="preserve"><value>Move {0} up</value></data>
+  <data name="Sidebar_ShowAll" xml:space="preserve"><value>Show All</value></data>
+  <data name="Sidebar_ShowRow" xml:space="preserve"><value>Show {0}</value></data>
+  <data name="Sidebar_ShowSection" xml:space="preserve"><value>Show {0} section</value></data>
+  <data name="Sidebar_Title" xml:space="preserve"><value>Sidebar</value></data>
   <data name="Sort_MostCommented" xml:space="preserve"><value>Most commented</value></data>
   <data name="Sort_Newest" xml:space="preserve"><value>Newest</value></data>
   <data name="Sort_RecentlyUpdated" xml:space="preserve"><value>Recently updated</value></data>

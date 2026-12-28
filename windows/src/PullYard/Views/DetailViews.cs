@@ -8,6 +8,7 @@ using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Drafts;
 using PullYard.Core.Html;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -176,7 +177,7 @@ public sealed class IssueDetailView : LiveDetail, IShortcutHost
         var time = Ui.Caption(Fmt.Rel(issue.CreatedAt));
         Ui.Tip(time, Fmt.Full(issue.CreatedAt));
         header.Children.Add(new WrapPanel(8, Ui.StateBadge(issue.VisualState), Ui.Avatar(issue.Author?.AvatarUrl, 18), Ui.Text(issue.Author?.Login ?? "ghost", 13, "text", FontWeights.SemiBold),
-            Ui.Chip(itemRef.Repo.Full, "teal", ""), Ui.Chip(Fmt.Plural(issue.Comments.TotalCount, "comment", "comments"), "sky", ""), time));
+            Ui.Chip(itemRef.Repo.Full, ThemeTokens.Decor("teal"), ""), Ui.Chip(Fmt.Plural(issue.Comments.TotalCount, "comment", "comments"), ThemeTokens.Decor("sky"), ""), time));
         if (issue.Labels.Items.Count > 0 || issue.Assignees.Items.Count > 0)
         {
             var row = new WrapPanel(6);

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using PullYard.Core.Api;
 using PullYard.Core.Claude;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -106,9 +107,9 @@ public static class Brand
                 RenderTransform = new TranslateTransform { X = x, Y = y }
             });
         }
-        Blob("violet", 0.08, 320, -160, -90);
-        Blob("accent", 0.08, 300, 170, -40);
-        Blob("coral", 0.06, 260, 20, 140);
+        Blob(ThemeTokens.Decor("violet"), 0.08, 320, -160, -90);
+        Blob(ThemeTokens.Decor("accent"), 0.08, 300, 170, -40);
+        Blob(ThemeTokens.Decor("coral"), 0.06, 260, 20, 140);
         return grid;
     }
 

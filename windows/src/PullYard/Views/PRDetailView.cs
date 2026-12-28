@@ -11,6 +11,7 @@ using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Claude;
 using PullYard.Core.Html;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -1305,7 +1306,7 @@ public sealed class PRContent : Grid, IShortcutHost
                     lastDay = day;
                 }
                 var nextSameDay = i + 1 < ordered.Count && ordered[i + 1].CommittedDate.ToLocalTime().Date == date;
-                items.Add(new CommitRowItem(c, i % 2 == 0 ? "violet" : "sky", reviewed is not null && c.Oid == reviewed, nextSameDay));
+                items.Add(new CommitRowItem(c, ThemeTokens.Decor(i % 2 == 0 ? "violet" : "sky"), reviewed is not null && c.Oid == reviewed, nextSameDay));
             }
             if ((pr.AllCommits.TotalCount ?? 0) > pr.AllCommits.Items.Count)
                 items.Insert(0, new TextRowItem(L.F("PR_LatestCommits", "Showing the latest {0} of {1} commits", pr.AllCommits.Items.Count, pr.AllCommits.TotalCount ?? 0)));

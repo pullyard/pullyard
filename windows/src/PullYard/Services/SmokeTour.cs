@@ -7,6 +7,7 @@ using PullYard.Core;
 using PullYard.Core.Api;
 using PullYard.Core.Claude;
 using PullYard.Core.Jira;
+using PullYard.Core.Shell;
 using PullYard.Core.Stacks;
 using PullYard.Core.Util;
 using PullYard.Controls;
@@ -166,6 +167,7 @@ public static class SmokeTour
             await Shot("16-claude-chat");
             if (ThemeService.IsBrand && ThemeService.IsDark) await LogoFrames(window);
             app.Section = Section.Prs(PRFilter.ReviewRequested);
+            await SidebarScreens(root);
             app.RequestSettings();
             await Step("settings", 3000);
             await Shot("17-preferences");
@@ -180,6 +182,43 @@ public static class SmokeTour
             Log("error " + e);
             Finish(5);
         }
+    }
+
+    private static async Task SidebarScreens(XamlRoot root)
+    {
+        var layout = SidebarLayout.Shared;
+        layout.BeginPreview();
+        try
+        {
+            var groups = SidebarModel.Groups(AppViewModel.Shared);
+            var keys = SidebarModel.Keys(groups);
+            layout.Rename(Section.Prs(PRFilter.ReviewRequested).SidebarId(), "To review", PRFilter.ReviewRequested.Title());
+            layout.SetHidden(Section.Prs(PRFilter.Mentioned).SidebarId(), true);
+            layout.DropSection(keys, layout.VisibleSections(keys), SidebarIds.CodeSection, SidebarIds.PullsSection);
+            await Step("sidebar arranged", 500);
+            if (ShellView.Current is { IsPaneOpen: false } narrow) narrow.TogglePane();
+            await Appears("sidebar custom", () => ShellView.Current, "To review");
+            await Shot("19a-sidebar-custom");
+            SidebarDialogs.Customize(root).Forget();
+            await Appears("sidebar customize", () => OpenDialog(root), "General", "To review");
+            await Shot("19b-sidebar-customize");
+            CloseDialogs(root);
+            await Step("close", 800);
+            layout.Rail = true;
+            await Step("sidebar rail", 2000);
+            if (ShellView.Current?.IsPaneOpen != false) Fail("sidebar rail: the pane is still open");
+            await Shot("19c-sidebar-rail");
+        }
+        catch (Exception e)
+        {
+            Fail("sidebar: " + e);
+        }
+        finally
+        {
+            CloseDialogs(root);
+            layout.EndPreview();
+        }
+        await Step("sidebar restored", 1000);
     }
 
     private static async Task StackScreens(PRDetailViewModel model, ItemRef item, XamlRoot root)

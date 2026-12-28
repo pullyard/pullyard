@@ -121,6 +121,7 @@ public static class Ui
         "green" => "greenText",
         "amber" => "amberInk",
         "coral" => "coralInk",
+        "red" => "redInk",
         "sky" or "accent" => "link",
         _ => key
     };
@@ -131,8 +132,8 @@ public static class Ui
         var content = H(4);
         if (glyph is not null) content.Children.Add(Glyph(glyph, 10, ink));
         content.Children.Add(Text(text, 11, ink, FontWeights.SemiBold));
-        var fill = Palette.Brush(ink, Palette.IsDark ? 0.18 : 0.12);
-        var hover = Palette.Brush(ink, Palette.IsDark ? 0.26 : 0.2);
+        var fill = Palette.Brush(ink, Palette.IsDark && !ThemeService.IsBrand ? 0.18 : 0.12);
+        var hover = Palette.Brush(ink, ThemeService.IsBrand ? 0.16 : Palette.IsDark ? 0.26 : 0.2);
         var chip = new Border
         {
             Background = fill,

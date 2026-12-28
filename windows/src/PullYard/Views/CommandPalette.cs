@@ -11,6 +11,7 @@ using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Auth;
 using PullYard.Core.Claude;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -62,7 +63,7 @@ public sealed class PaletteCommand : IRowContent
 
     public UIElement BuildRow()
     {
-        var icon = Ui.Glyph(Glyph, 13, Color);
+        var icon = Ui.Glyph(Glyph, 13, Section == PaletteSection.Items ? Color : ThemeTokens.Decor(Color));
         icon.Width = 18;
         var title = Ui.Text(Title, 13.5);
         var detail = Ui.Text(Detail, 12, "dim");
@@ -582,6 +583,7 @@ public sealed class CommandPalette
         {
             var title = shell.IsPaneOpen ? L.T("Palette_HidePane", "Hide Navigation Pane") : L.T("Palette_ShowPane", "Show Navigation Pane");
             output.Add(new PaletteCommand("pane", PaletteSection.Actions, "", "muted", title, shell.TogglePane) { Keywords = "toggle sidebar navigation menu" });
+            output.Add(new PaletteCommand("customize-sidebar", PaletteSection.Actions, "\uE70F", "muted", L.T("Sidebar_CustomizeMenu", "Customize Sidebar…"), () => SidebarDialogs.Customize(root).Forget()) { Keywords = "navigation rename hide reorder rows sections" });
         }
         if (CurrentUrl() is { } url)
         {
