@@ -44,7 +44,7 @@ struct JiraEditInfo: Sendable {
     var rawDescription: String = ""
     var editable: Set<String> = []
 
-    func can(_ field: String) -> Bool { editable.isEmpty || editable.contains(field) }
+    func can(_ field: String) -> Bool { editable.contains(field) }
 }
 
 extension JiraClient {
@@ -58,7 +58,7 @@ extension JiraClient {
             guard let id = v["id"] as? String, let name = v["name"] as? String else { return nil }
             return JiraPriority(id: id, name: name)
         }
-        let f = (try json(try await issueData))["fields"] as? [String: Any] ?? [:]
+        guard let f = (try json(try await issueData))["fields"] as? [String: Any] else { throw APIError(message: "Jira didn’t send this work item’s fields.") }
         info.priorityID = (f["priority"] as? [String: Any])?["id"] as? String
         info.assignee = JiraUser.parse(f["assignee"] as? [String: Any])
         info.reporter = JiraUser.parse(f["reporter"] as? [String: Any])
@@ -74,6 +74,12 @@ extension JiraClient {
             }
         }
         return info
+    }
+
+    func rawDescription(_ key: String) async throws -> String {
+        let o = try json(try await request("/rest/api/2/issue/\(key)?fields=description"))
+        guard let fields = o["fields"] as? [String: Any] else { throw APIError(message: "Jira didn’t send the description.") }
+        return fields["description"] as? String ?? ""
     }
 
     /// People for the pickers. Assignee: who can be assigned the issue. Reporter: anyone on the site.
@@ -108,12 +114,12 @@ extension JiraClient {
     }
 
     func update(_ key: String, fields: [String: Any]) async throws {
-        _ = try await request("/rest/api/2/issue/\(key)", method: "PUT", body: ["fields": fields])
+        try await write("/rest/api/2/issue/\(key)", method: "PUT", body: ["fields": fields])
     }
 
     func assign(_ key: String, to user: JiraUser?) async throws {
         let body: [String: Any] = user?.ref ?? ["accountId": NSNull()]
-        _ = try await request("/rest/api/2/issue/\(key)/assignee", method: "PUT", body: body)
+        try await write("/rest/api/2/issue/\(key)/assignee", method: "PUT", body: body)
     }
 
     func sprints(board: Int) async throws -> [JiraSprint] {
@@ -127,9 +133,9 @@ extension JiraClient {
     /// Moves the issue into `sprint`, or to the backlog when nil.
     func move(_ key: String, toSprint sprint: Int?) async throws {
         if let sprint {
-            _ = try await request("/rest/agile/1.0/sprint/\(sprint)/issue", method: "POST", body: ["issues": [key]])
+            try await write("/rest/agile/1.0/sprint/\(sprint)/issue", method: "POST", body: ["issues": [key]])
         } else {
-            _ = try await request("/rest/agile/1.0/backlog/issue", method: "POST", body: ["issues": [key]])
+            try await write("/rest/agile/1.0/backlog/issue", method: "POST", body: ["issues": [key]])
         }
     }
 }

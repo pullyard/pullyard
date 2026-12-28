@@ -97,6 +97,19 @@ struct JiraBacklogSnapshot: Equatable, Codable {
         return copy
     }
 
+    func restoring(_ key: String, from old: JiraBacklogSnapshot) -> JiraBacklogSnapshot {
+        guard let from = sectionIndex(of: key), let home = old.sectionIndex(of: key),
+              let to = sections.firstIndex(where: { $0.sprintID == old.sections[home].sprintID }), from != to,
+              let i = sections[from].issues.firstIndex(where: { $0.key == key }),
+              let place = old.sections[home].issues.firstIndex(where: { $0.key == key }) else { return self }
+        var copy = self
+        let issue = copy.sections[from].issues.remove(at: i)
+        let keys = copy.sections[to].issues.map(\.key)
+        let previous = old.sections[home].issues[..<place].reversed().lazy.compactMap { keys.firstIndex(of: $0.key) }.first
+        copy.sections[to].issues.insert(issue, at: previous.map { $0 + 1 } ?? 0)
+        return copy
+    }
+
     mutating func replace(_ issue: JiraIssue) {
         for s in sections.indices {
             if let i = sections[s].issues.firstIndex(where: { $0.key == issue.key }) {
@@ -287,13 +300,15 @@ final class JiraWorkModel {
     @ObservationIgnored private var backlogGen = 0
     @ObservationIgnored private var listGen = 0
     private let directory: URL
+    private let clients: @MainActor (String?) -> JiraClient?
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, clients: (@MainActor (String?) -> JiraClient?)? = nil) {
+        self.clients = clients ?? { JiraConnections.shared.client(for: $0) }
         self.directory = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("PullYard/jira-work", isDirectory: true)
     }
 
-    private var client: JiraClient? { JiraConnections.shared.client(for: connectionID) }
+    private var client: JiraClient? { clients(connectionID) }
 
     /// Points the model at an account's board, showing its cached backlog and list right away.
     func show(connection: String?, board: JiraBoard?) {
@@ -320,14 +335,15 @@ final class JiraWorkModel {
         defer { if gen == backlogGen { loadingBacklog = false } }
         do {
             async let backlogList = client.backlogIssues(board: board.id)
-            let sprints = board.isScrum ? ((try? await client.backlogSprints(board: board.id)) ?? []) : []
+            let sprints = board.isScrum ? try await client.backlogSprints(board: board.id) : []
             var bySprint: [Int: [JiraIssue]] = [:]
             try await withThrowingTaskGroup(of: (Int, [JiraIssue]).self) { group in
                 for s in sprints { group.addTask { (s.id, try await client.sprintIssues(board: board.id, sprint: s.id)) } }
                 for try await (sid, issues) in group { bySprint[sid] = issues }
             }
             // A kanban board without a backlog has no backlog endpoint; it just shows empty.
-            let rest = (try? await backlogList) ?? []
+            let rest: [JiraIssue]
+            do { rest = try await backlogList } catch let error as APIError where !board.isScrum && [400, 404].contains(error.status) { rest = [] }
             guard key == self.key, gen == backlogGen else { return }
             var snap = JiraBacklogSnapshot.build(sprints: sprints, issues: bySprint, backlog: rest)
             for s in snap.sections.indices {
@@ -384,7 +400,7 @@ final class JiraWorkModel {
 
     /// Drops an issue on a sprint (nil: the backlog). It moves at once and goes back if Jira refuses.
     func move(_ issueKey: String, toSprint sprint: Int?) async {
-        guard let client, let key else { return }
+        guard let client, let key, !moving.contains(issueKey) else { return }
         let next = backlog.moving(issueKey, toSprint: sprint)
         guard next != backlog else { return }
         let undo = backlog
@@ -394,13 +410,14 @@ final class JiraWorkModel {
         do {
             try await client.move(issueKey, toSprint: sprint)
             guard key == self.key else { return }
+            backlog = backlog.moving(issueKey, toSprint: sprint)
             store(key, "backlog", backlog)
             error = nil
             // The active sprint board may have gained or lost this issue.
             Task { await JiraBoardModel.shared.loadBoard() }
         } catch {
             guard key == self.key else { return }
-            withAnimation(Motion.smooth) { backlog = undo }
+            withAnimation(Motion.smooth) { backlog = backlog.restoring(issueKey, from: undo) }
             self.error = error.localizedDescription
         }
     }

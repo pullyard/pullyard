@@ -303,7 +303,7 @@ struct PRDetailContent: View {
         switch model.provider {
         case .gitlab: return "glab mr checkout \(pr.number) -R \(model.ref.repo.full)"
         case .github, .githubEnterprise: return "gh pr checkout \(pr.number) -R \(model.ref.repo.full)"
-        default: return "git fetch origin \(pr.headRefName) && git checkout \(pr.headRefName)"
+        default: return GitRefName.checkoutCommand(pr.headRefName)
         }
     }
 

@@ -428,7 +428,7 @@ struct PYLinkBridge {
             prompt = ConflictPrompt.build(pr: pr, repo: repo, files: [], push: true)
             name = "Resolve conflicts PR #\(number): \(pr.title)"
         case "custom":
-            prompt = "Work on pull request #\(number) \"\(pr.title)\" in \(full).\nPR: \(pr.url)\nBranch: \(pr.headRefName) → \(pr.baseRefName)\n\n1. \(FixPrompt.checkoutStep(number))"
+            prompt = "Work on pull request #\(number) \"\(pr.title)\" in \(full).\nPR: \(pr.url)\nBranch: \(GitRefName.shown(pr.headRefName)) → \(GitRefName.shown(pr.baseRefName))\n\n1. \(FixPrompt.checkoutStep(number))"
             name = "PR #\(number): \(pr.title)"
         default:
             let threads = pr.reviewThreads.nodes.filter { !$0.isResolved && !$0.isOutdated }

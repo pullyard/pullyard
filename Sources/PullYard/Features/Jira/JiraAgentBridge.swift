@@ -17,6 +17,7 @@ enum JiraAgentBridge {
     private static func serve(_ path: String) {
         guard var addr = AgentSocket.address(path) else { return }
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        while AgentSocket.isServed(path) { sleep(5) }
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return }

@@ -278,7 +278,7 @@ final class PipelineCenter {
     }
 
     /// Stops the task and deletes everything it made. `keepCode` leaves its worktree.
-    private func archive(_ id: UUID, keepCode: Bool, force: Bool) {
+    private func archive(_ id: UUID, keepCode: Bool, force: Bool, asked: PipelineLeftovers) {
         guard archiving.insert(id).inserted else { return }
         archiveRequest = nil
         errors[id] = nil
@@ -295,7 +295,7 @@ final class PipelineCenter {
             }
             // The agent may have made more since the question.
             guard let left = await leftovers(id) else { return }
-            if let problem = await Task.detached(priority: .userInitiated, operation: { PipelineCleanup.delete(left, keepCode: keepCode, force: force) }).value {
+            if let problem = await Task.detached(priority: .userInitiated, operation: { PipelineCleanup.delete(left, keepCode: keepCode, force: force, asked: asked) }).value {
                 errors[id] = problem
                 return
             }
@@ -336,12 +336,12 @@ final class PipelineCenter {
         // Changes made after the question are never deleted unasked.
         let force = request.left.asksAboutCode && !keepCode
         switch request.subject {
-        case .task(let id): archive(id, keepCode: keepCode, force: force)
-        case .session(let s): archive(s, keepCode: keepCode, force: force)
+        case .task(let id): archive(id, keepCode: keepCode, force: force, asked: request.left)
+        case .session(let s): archive(s, keepCode: keepCode, force: force, asked: request.left)
         }
     }
 
-    private func archive(_ s: ClaudeSessionInfo, keepCode: Bool, force: Bool) {
+    private func archive(_ s: ClaudeSessionInfo, keepCode: Bool, force: Bool, asked: PipelineLeftovers) {
         guard archivingSessions.insert(s.id).inserted else { return }
         archiveRequest = nil
         Task {
@@ -356,7 +356,7 @@ final class PipelineCenter {
             }
             if stopped {
                 let left = await leftovers(s, shown: shown)
-                problem = await Task.detached(priority: .userInitiated) { PipelineCleanup.delete(left, keepCode: keepCode, force: force) }.value
+                problem = await Task.detached(priority: .userInitiated) { PipelineCleanup.delete(left, keepCode: keepCode, force: force, asked: asked) }.value
             }
             if problem == nil { AgentSessionPrefs.shared.setArchived(s.id, false) }
             await workspace?.reloadProjects()

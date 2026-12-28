@@ -16,6 +16,9 @@ struct PipelineLeftovers: Equatable, Sendable {
         var buildOutput: [URL] = []
         /// Chats of others that ran here. They stay, but can't go on without their folder.
         var otherChats = 0
+        var ignored: [String] = []
+        var strayCommits: [String] = []
+        var kept: String?
         var name: String { (path as NSString).lastPathComponent }
     }
 
@@ -34,7 +37,7 @@ struct PipelineLeftovers: Equatable, Sendable {
     /// Nil when measuring took too long.
     var bytes: Int64?
 
-    var unsaved: [Worktree] { worktrees.filter { $0.unsaved > 0 } }
+    var unsaved: [Worktree] { worktrees.filter { $0.unsaved > 0 && $0.kept == nil } }
     /// The user has to say what happens to the code.
     var asksAboutCode: Bool { !unsaved.isEmpty }
 
@@ -43,16 +46,24 @@ struct PipelineLeftovers: Equatable, Sendable {
         var gone: [String] = []
         if !chats.isEmpty { gone.append(chats.count == 1 ? "1 chat" : "\(chats.count) chats") }
         if files != nil { gone.append("the plan and reports") }
-        gone += worktrees.filter { $0.unsaved == 0 }.map { "the worktree \($0.name) with its builds" }
+        gone += worktrees.filter { $0.unsaved == 0 && $0.kept == nil }.map { "the worktree \($0.name) with its builds" }
         if let project, !projectBuilds.isEmpty { gone.append("build files in \(name(project))") }
         if !simulators.isEmpty { gone.append("the simulator\(simulators.count == 1 ? "" : "s") " + simulators.map(\.name).joined(separator: ", ")) }
         var lines = [(stopping ? "The agent stops. " : "") + "Deleted for good: " + gone.joined(separator: ", ") + "."]
         for w in unsaved {
             lines.append("The worktree \(w.name) has \(w.unsaved) changed \(w.unsaved == 1 ? "file" : "files") that \(w.unsaved == 1 ? "is" : "are") not committed. “Keep Code” leaves it and deletes only its build files. “Delete Code Too” deletes the changes for good.")
         }
-        let others = worktrees.map(\.otherChats).reduce(0, +)
+        for w in worktrees {
+            if let reason = w.kept { lines.append("The worktree \(w.name) stays. \(reason)"); continue }
+            if !w.ignored.isEmpty { lines.append("Ignored files are deleted together with the worktree \(w.name): \(WorktreeIgnoredFiles.names(w.ignored)).") }
+            if let newest = w.strayCommits.first {
+                let n = w.strayCommits.count
+                lines.append("\(n) \(n == 1 ? "commit" : "commits") of the worktree \(w.name) \(n == 1 ? "is" : "are") on no branch. The newest is saved as pullyard/saved-\(newest.prefix(7)).")
+            }
+        }
+        let others = worktrees.filter { $0.kept == nil }.map(\.otherChats).reduce(0, +)
         if others > 0 { lines.append("\(others) other \(others == 1 ? "chat" : "chats") ran in the same worktree. Without the folder \(others == 1 ? "it" : "they") can be read but not continued.") }
-        if worktrees.contains(where: \.unpushed) { lines.append("Commits that were not pushed stay in their branch.") }
+        if worktrees.contains(where: { $0.unpushed && $0.kept == nil }) { lines.append("Commits that were not pushed stay in their branch.") }
         for path in busy { lines.append("The worktree \(name(path)) stays: another task or open session uses it.") }
         if let project {
             lines.append("\(name(project)) is your project folder: the code and all changes in it stay." + (projectBusy ? " Its builds stay too, because another task or open session uses them." : ""))
@@ -122,15 +133,14 @@ enum PipelineCleanup {
                     if builds, !out.projectBusy { out.projectBuilds = buildOutput(in: path, names: ["build", ".build", "DerivedData"], from: since, to: until) }
                 } else if open.contains(path) { out.busy.append(path) } else if path.contains("/.claude/worktrees/") || created.contains(path) {
                     // One the user made by hand somewhere else stays.
-                    var tree = PipelineLeftovers.Worktree(path: path, unsaved: unsaved(in: path))
-                    tree.unpushed = !lines(["rev-list", "-n1", "HEAD", "--not", "--remotes"], in: path).isEmpty
-                    tree.buildOutput = buildOutput(in: path)
+                    var tree = look(at: path)
+                    if tree.kept == nil { tree.buildOutput = buildOutput(in: path) }
                     tree.otherChats = others.chatFolders.filter { root($0) == path }.count
                     out.worktrees.append(tree)
                 }
             }
         }
-        let trees = out.worktrees.map(\.path)
+        let trees = out.worktrees.filter { $0.kept == nil }.map(\.path)
         let outside = (out.projectBuilds + out.worktrees.flatMap(\.buildOutput)).filter { url in !trees.contains { url.path.hasPrefix($0 + "/") } }
         out.bytes = size(chats + [files].compactMap { $0 } + trees.map { URL(fileURLWithPath: $0) } + outside + out.simulators.map { simulators.appendingPathComponent($0.id) })
         return out
@@ -167,15 +177,16 @@ enum PipelineCleanup {
 
     /// `force`: the user agreed to lose what isn't committed. Returns what went wrong, or nil.
     /// The chats and the task's own files go last, so a failure can be tried again.
-    static func delete(_ left: PipelineLeftovers, keepCode: Bool, force: Bool = false) -> String? {
+    static func delete(_ left: PipelineLeftovers, keepCode: Bool, force: Bool = false, asked: PipelineLeftovers? = nil) -> String? {
         let fm = FileManager.default
         for simulator in left.simulators {
             _ = PipelineProcess.output("/usr/bin/xcrun", ["simctl", "shutdown", simulator.id], timeout: 30)
             _ = PipelineProcess.output("/usr/bin/xcrun", ["simctl", "delete", simulator.id], timeout: 60)
             if fm.fileExists(atPath: simulatorFolder.appendingPathComponent(simulator.id).path) { return "The simulator “\(simulator.name)” could not be deleted." }
         }
-        for tree in left.worktrees {
-            if tree.unsaved == 0 || !keepCode, let problem = removeWorktree(tree.path, force: force) { return problem }
+        for tree in left.worktrees where tree.kept == nil {
+            let named = asked.map { $0.worktrees.first { $0.path == tree.path }?.ignored ?? [] } ?? tree.ignored
+            if tree.unsaved == 0 || !keepCode, let problem = removeWorktree(tree.path, force: force, losing: named) { return problem }
             for url in tree.buildOutput { try? fm.removeItem(at: url) }
         }
         for url in left.projectBuilds { try? fm.removeItem(at: url) }
@@ -190,10 +201,22 @@ enum PipelineCleanup {
     }
 
     /// Moves the folder out of sight in one go, so nobody ever sees or works in a half-deleted one, then deletes it.
-    private static func removeWorktree(_ path: String, force: Bool) -> String? {
+    private static func removeWorktree(_ path: String, force: Bool, losing named: [String]) -> String? {
+        removal.lock()
+        defer { removal.unlock() }
         let fm = FileManager.default
         guard let common = lines(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: path).first else { return "The worktree \(path) could not be read." }
-        guard force || unsaved(in: path) == 0 else { return "The worktree was not deleted: files in \(path) changed in the meantime." }
+        do {
+            var state = try WorktreeSafety.inspect(path)
+            if let branch = state.savedBranch, let commit = state.strayCommits.first {
+                try WorktreeSafety.keep(commit, as: branch, in: common)
+                state = try WorktreeSafety.inspect(path)
+            }
+            if let blocked = state.blocked { return "The worktree was not deleted. " + blocked }
+            guard force || state.unsaved == 0, Set(state.ignored).isSubset(of: named) else {
+                return "The worktree was not deleted: files in \(path) changed in the meantime."
+            }
+        } catch { return "The worktree was not deleted: " + error.localizedDescription }
         let hidden = common + "/" + trash + UUID().uuidString
         do { try fm.moveItem(atPath: path, toPath: hidden) } catch { return "The worktree was not deleted: " + error.localizedDescription }
         let removed = Git.run(["--git-dir=" + common, "worktree", "remove", "--force", path], in: common, timeout: 30, mergeStderr: true)
@@ -210,14 +233,22 @@ enum PipelineCleanup {
         return nil
     }
 
-    /// Changed files, plus one for commits without a branch: they would be lost with the folder.
-    /// A folder git can't read counts as changed.
-    private static func unsaved(in path: String) -> Int {
-        let status = Git.run(["status", "--porcelain", "--untracked-files=all"], in: path, timeout: 60)
-        guard status.ok else { return 1 }
-        let detached = !Git.run(["symbolic-ref", "-q", "HEAD"], in: path, timeout: 10).ok
-            && !lines(["rev-list", "-n1", "HEAD", "--not", "--branches", "--remotes"], in: path).isEmpty
-        return status.out.split(separator: "\n").count + (detached ? 1 : 0)
+    private static let removal = NSLock()
+
+    static func look(at path: String) -> PipelineLeftovers.Worktree {
+        var tree = PipelineLeftovers.Worktree(path: path)
+        do {
+            let state = try WorktreeSafety.inspect(path)
+            tree.unsaved = state.unsaved
+            tree.ignored = state.ignored
+            tree.strayCommits = state.strayCommits
+            tree.kept = state.blocked
+            tree.unpushed = try !PRWorktrees.git(["rev-list", "-n1", "HEAD", "--not", "--remotes"], in: path).isEmpty
+        } catch {
+            tree.unpushed = true
+            tree.kept = "It couldn’t be checked: \(error.localizedDescription)"
+        }
+        return tree
     }
 
     /// Every checkout of the project, the main one first.

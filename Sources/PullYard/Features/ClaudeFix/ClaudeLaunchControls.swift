@@ -185,6 +185,7 @@ struct ClaudeWorktreeRow: View {
     @State private var existing: String?
     @State private var others: [GitWorktreeEntry] = []
     @State private var removing = false
+    @State private var ignored: WorktreeIgnoredFiles?
     @State private var error: String?
     @State private var open = false
 
@@ -215,7 +216,7 @@ struct ClaudeWorktreeRow: View {
                 }
                 Spacer()
                 if let existing, choice == .isolated {
-                    Button(removing ? "Removing…" : "Remove worktree") { remove(existing) }
+                    Button(removing ? "Removing…" : "Remove worktree") { remove() }
                         .controlSize(.small)
                         .disabled(removing)
                         .help("Delete \(existing) and its local branch. Nothing is deleted if it has uncommitted changes.")
@@ -243,6 +244,12 @@ struct ClaudeWorktreeRow: View {
             if let error { Text(error).font(.syCaption).foregroundStyle(Color.syRed) }
         }
         .task(id: folder) { await refresh() }
+        .confirmationDialog("Remove the worktree and its ignored files?", isPresented: Binding(get: { ignored != nil }, set: { if !$0 { ignored = nil } }), presenting: ignored) { found in
+            Button("Delete Ignored Files Too", role: .destructive) { remove(losing: found.files) }
+            Button("Keep Worktree", role: .cancel) {}
+        } message: { found in
+            Text(found.localizedDescription)
+        }
     }
 
     private var picker: some View {
@@ -328,14 +335,16 @@ struct ClaudeWorktreeRow: View {
         if let worktreePath, !others.contains(where: { $0.path == worktreePath }) { self.worktreePath = nil }
     }
 
-    private func remove(_ path: String) {
+    private func remove(losing agreed: [String] = []) {
         guard let folder else { return }
         removing = true
         error = nil
         let n = number
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try PRWorktrees.remove(clone: folder, number: n) }.value
+                try await Task.detached(priority: .userInitiated) { try PRWorktrees.remove(clone: folder, number: n, losing: agreed) }.value
+            } catch let found as WorktreeIgnoredFiles {
+                ignored = found
             } catch {
                 self.error = error.localizedDescription
             }

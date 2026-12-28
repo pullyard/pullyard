@@ -466,6 +466,7 @@ struct JiraClient: Sendable {
         guard (200..<300).contains(status) else {
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             let message = (obj?["errorMessages"] as? [String])?.first ?? (obj?["message"] as? String)
+                ?? (obj?["errors"] as? [String: String]).flatMap { $0.isEmpty ? nil : $0.sorted { $0.key < $1.key }.map(\.value).joined(separator: " ") }
             switch status {
             case 401: throw APIError(message: "Jira no longer accepts this email and API token. Update them in Settings → Integrations.", status: 401, detail: "HTTP 401")
             case 403, 404: throw message.map { APIError(message: $0, status: status, detail: "HTTP \(status)") } ?? APIError.http("Jira", status: status, message: nil)
@@ -476,10 +477,17 @@ struct JiraClient: Sendable {
     }
 
     func json(_ data: Data) throws -> [String: Any] {
-        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw APIError(message: "Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.")
-        }
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Self.webPage }
         return o
+    }
+
+    private static var webPage: APIError {
+        APIError(message: "Jira sent a web page instead of data. Check the address: it should be just your site, like acme.atlassian.net.")
+    }
+
+    func write(_ path: String, method: String, body: [String: Any]) async throws {
+        let data = try await request(path, method: method, body: body)
+        guard String(decoding: data, as: UTF8.self).allSatisfy(\.isWhitespace) else { throw Self.webPage }
     }
 
     func projectKeys() async throws -> [String] {
@@ -553,7 +561,7 @@ struct JiraClient: Sendable {
     }
 
     func transition(_ key: String, to id: String) async throws {
-        _ = try await request("/rest/api/2/issue/\(key)/transitions", method: "POST", body: ["transition": ["id": id]])
+        try await write("/rest/api/2/issue/\(key)/transitions", method: "POST", body: ["transition": ["id": id]])
     }
 
     func data(at link: String) async throws -> Data {
@@ -591,7 +599,8 @@ struct JiraClient: Sendable {
     }
 
     func comment(_ key: String, body: String) async throws {
-        _ = try await request("/rest/api/2/issue/\(key)/comment", method: "POST", body: ["body": body])
+        let o = try json(try await request("/rest/api/2/issue/\(key)/comment", method: "POST", body: ["body": body]))
+        guard o["id"] != nil else { throw APIError(message: "Jira didn’t confirm that the comment was added.") }
     }
 
     nonisolated static func parseIssue(_ o: [String: Any], base: URL) -> JiraIssue {
@@ -829,7 +838,13 @@ extension JiraClient {
     func rank(_ key: String, before: String? = nil, after: String? = nil) async throws {
         var body: [String: Any] = ["issues": [key]]
         if let before { body["rankBeforeIssue"] = before } else if let after { body["rankAfterIssue"] = after } else { return }
-        _ = try await request("/rest/agile/1.0/issue/rank", method: "PUT", body: body)
+        let data = try await request("/rest/agile/1.0/issue/rank", method: "PUT", body: body)
+        if let entries = (try? json(data))?["entries"] as? [[String: Any]] {
+            let failed = entries.first { ($0["errors"] as? [String])?.isEmpty == false || !(200..<300).contains($0["status"] as? Int ?? 200) }
+            if let failed { throw APIError(message: (failed["errors"] as? [String])?.first ?? "Jira didn’t save the new place of \(key).") }
+            return
+        }
+        guard String(decoding: data, as: UTF8.self).allSatisfy(\.isWhitespace) else { throw Self.webPage }
     }
 
     nonisolated static func encode(_ value: String) -> String {

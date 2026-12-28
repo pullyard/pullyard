@@ -43,6 +43,16 @@ public enum AgentSocket {
         return (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
     }
 
+    public static func isServed(_ path: String) -> Bool {
+        guard var addr = address(path) else { return false }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        } == 0
+    }
+
     public static func configure(_ fd: Int32, timeout: Int) {
         var tv = timeval(tv_sec: timeout, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))

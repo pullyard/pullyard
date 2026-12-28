@@ -64,22 +64,24 @@ enum MergeConflicts {
 
 enum ConflictPrompt {
     static func build(pr: PullRequestDetail, repo: RepoRef, files: [String], push: Bool) -> String {
+        let head = GitRefName.shown(pr.headRefName), base = GitRefName.shown(pr.baseRefName)
+        let example = GitRefName.isPlain(pr.baseRefName) ? ", e.g. `git fetch origin \(pr.baseRefName)` and `git merge origin/\(pr.baseRefName)`" : ""
         var out = """
         Resolve the merge conflicts on pull request #\(pr.number) "\(pr.title)" in \(repo.full).
         PR: \(pr.url)
-        Branch: \(pr.headRefName) → \(pr.baseRefName)
+        Branch: \(head) → \(base)
 
-        GitHub reports that \(pr.headRefName) can't be merged into \(pr.baseRefName) because of conflicts.
+        GitHub reports that \(head) can't be merged into \(base) because of conflicts.
 
         Steps:
         1. \(FixPrompt.checkoutStep(pr.number))
-        2. Fetch the latest \(pr.baseRefName) from the remote that points to \(repo.full) (usually `origin`) and merge it into the PR branch, e.g. `git fetch origin \(pr.baseRefName)` and `git merge origin/\(pr.baseRefName)`. Merge — do not rebase or force-push.
+        2. Fetch the latest \(base) from the remote that points to \(repo.full) (usually `origin`) and merge it into the PR branch\(example). Merge — do not rebase or force-push.
         3. Resolve every conflict. For each file, read what both sides changed and keep the intent of both; don't just take one side. If a conflict can't be resolved safely, stop and explain why.
         4. Check that no conflict markers are left (`git diff --check`), then build the project and run the tests related to the conflicting code if the project has an obvious way to do so.
         5. Commit the merge with a clear message.
 
         """
-        out += push ? "6. Push the branch (`git push`).\n" : "6. Do not push — I will review the merge first.\n"
+        out += push ? "6. \(FixPrompt.pushStep(pr))\n" : "6. Do not push — I will review the merge first.\n"
         out += "7. Finish with a short list: each conflicting file → how it was resolved.\n"
         if files.isEmpty {
             out += "\n## Conflicting files\nThe exact list isn't known yet — the merge in step 2 will show it.\n"

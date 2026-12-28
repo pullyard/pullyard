@@ -303,7 +303,8 @@ struct AllPRsView: View {
         if let r = t.range(of: "github.com/") { t = String(t[r.upperBound...]) }
         let parts = t.split(separator: "/").map(String.init).filter { !$0.isEmpty }
         guard parts.count >= 2, !parts[0].contains(" "), !parts[1].contains(" ") else { return nil }
-        return RepoRef(owner: parts[0], name: parts[1].replacingOccurrences(of: ".git", with: ""))
+        let name = parts[1].hasSuffix(".git") ? String(parts[1].dropLast(4)) : parts[1]
+        return name.isEmpty ? nil : RepoRef(owner: parts[0], name: name)
     }
 
     private func loadRepos() async {

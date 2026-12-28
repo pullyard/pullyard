@@ -34,7 +34,9 @@ final class JiraBoardModel {
     @ObservationIgnored private var cache: [String: JiraBoardSnapshot] = [:]
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var preferredSprint: Int?
+    @ObservationIgnored private var moves: [JiraBoardMove] = []
     private let directory: URL
+    private let clients: @MainActor (String?) -> JiraClient?
 
     var boards: [JiraBoard] { snap.boards }
     var board: JiraBoard? { snap.board }
@@ -48,9 +50,15 @@ final class JiraBoardModel {
         return name.map { JiraPerson(name: $0, avatar: snap.meAvatar) }
     }
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, connection: String? = nil, clients: (@MainActor (String?) -> JiraClient?)? = nil) {
         self.directory = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("PullYard/jira-board", isDirectory: true)
+        self.clients = clients ?? { JiraConnections.shared.client(for: $0) }
+        if let connection {
+            connectionID = connection
+            snap = cached(connection)
+            return
+        }
         let saved = UserDefaults.standard.string(forKey: Self.connectionKey)
         let all = JiraConnections.shared.connections
         let id = all.contains { $0.id == saved } ? saved : all.first?.id
@@ -58,12 +66,13 @@ final class JiraBoardModel {
         if let id { snap = cached(id) }
     }
 
-    private var client: JiraClient? { JiraConnections.shared.client(for: connectionID) }
+    private var client: JiraClient? { clients(connectionID) }
 
     /// Switches account: shows that account's cached board right away; the caller fetches fresh data.
     func select(_ id: String?) {
         guard id != connectionID else { return }
-        if let current = connectionID { cache[current] = snap }
+        if let current = connectionID { cache[current] = confirmedSnap }
+        moves = []
         connectionID = id
         UserDefaults.standard.set(id, forKey: Self.connectionKey)
         snap = id.map(cached) ?? JiraBoardSnapshot()
@@ -88,6 +97,7 @@ final class JiraBoardModel {
         snap.sprints = nil
         preferredSprint = nil
         snap.issues = []
+        moves = []
         await loadBoard()
     }
 
@@ -139,22 +149,25 @@ final class JiraBoardModel {
         defer { if gen == generation { loading = false } }
         do {
             async let cols = client.columns(board: board.id)
-            let sprints: [JiraSprint] = board.isScrum ? ((try? await client.activeSprints(board: board.id)) ?? []) : []
+            let sprints: [JiraSprint] = board.isScrum ? try await client.activeSprints(board: board.id) : []
             let current = sprints.first { $0.id == preferredSprint } ?? sprints.first
-            let list = try await client.boardIssues(board: board.id, sprint: current?.id)
+            let list = board.isScrum && current == nil ? [] : try await client.boardIssues(board: board.id, sprint: current?.id)
             let loadedColumns = (try? await cols) ?? []
-            guard id == connectionID, board.id == snap.board?.id else { return }
+            guard gen == generation, id == connectionID, board.id == snap.board?.id else { return }
             if !loadedColumns.isEmpty || snap.columns.isEmpty {
                 snap.columns = loadedColumns.filter { !$0.statusIDs.isEmpty }
             }
             snap.sprint = current
             snap.sprints = sprints
-            snap.issues = list.map { var i = $0; i.connectionID = id; return i }
+            var issues = list.map { var i = $0; i.connectionID = id; return i }
+            moves.removeAll { $0.confirmed.map { $0 < gen } == true }
+            for i in moves.indices { issues = moves[i].apply(to: issues) }
+            snap.issues = issues
             snap.fetchedAt = Date()
             store(id)
             error = nil
         } catch {
-            if !(error is CancellationError), id == connectionID { self.error = error.localizedDescription }
+            if !(error is CancellationError), gen == generation, id == connectionID { self.error = error.localizedDescription }
         }
     }
 
@@ -178,54 +191,49 @@ final class JiraBoardModel {
     /// A new column runs the first workflow transition that lands in it; the place in the column
     /// is saved as the issue's rank in Jira.
     func move(_ key: String, to column: JiraBoardColumn, before: String? = nil) async {
-        guard let client, let id = connectionID, let issue = issues.first(where: { $0.key == key }), before != key else { return }
+        guard let client, let id = connectionID, !moving.contains(key), let issue = issues.first(where: { $0.key == key }), before != key else { return }
         let sameColumn = issue.statusID.map(column.statusIDs.contains) == true
-        let columnKeys = issues.filter { $0.statusID.map(column.statusIDs.contains) == true && $0.key != key }.map(\.key)
-        let after = before == nil ? columnKeys.last : nil
-        if sameColumn, before == nil, columnKeys.last == nil { return }
-        if sameColumn, let before, let i = columnKeys.firstIndex(of: before), i > 0, columnKeys[i - 1] == key { return }
-        let undo = snap.issues
+        let shown = issues.filter { $0.statusID.map(column.statusIDs.contains) == true }.map(\.key)
+        if sameColumn, JiraBoardMove.changesNothing(key, before: before, column: shown) { return }
+        let after = before == nil ? shown.last { $0 != key } : nil
         outcomes[key] = nil
+        let home = columns.first { c in issue.statusID.map(c.statusIDs.contains) == true }?.statusIDs ?? issue.statusID.map { [$0] } ?? []
+        var move = JiraBoardMove(key: key, before: before, after: after,
+                                 status: sameColumn ? nil : column.statusIDs.first.map { .init(name: column.name, category: issue.statusCategory, id: $0) },
+                                 home: Set(home))
         // Optimistic: the card lands in its new column and place at once, with a spinner,
         // and goes back only if Jira refuses.
-        withAnimation(Motion.smooth) {
-            reorder(key, before: before, after: after)
-            if !sameColumn, let i = snap.issues.firstIndex(where: { $0.key == key }), let target = column.statusIDs.first {
-                snap.issues[i] = Self.with(snap.issues[i], status: column.name, category: issue.statusCategory, statusID: target)
-            }
-        }
+        withAnimation(Motion.smooth) { snap.issues = move.apply(to: snap.issues) }
+        moves.append(move)
         moving.insert(key)
         defer { moving.remove(key) }
         do {
             if !sameColumn {
                 let transitions = try await client.transitions(key)
                 guard let t = transitions.first(where: { $0.toID.map(column.statusIDs.contains) == true }) else {
-                    if id == connectionID {
-                        withAnimation(Motion.smooth) { snap.issues = undo }
-                        settle(key, .bounced)
-                    }
-                    error = "\(key) can’t move from \(issue.status) to \(column.name). The Jira workflow doesn’t allow that step."
-                    return
+                    throw APIError(message: "\(key) can’t move from \(issue.status) to \(column.name). The Jira workflow doesn’t allow that step.")
                 }
                 try await client.transition(key, to: t.id)
-                guard id == connectionID, let i = snap.issues.firstIndex(where: { $0.key == key }) else { return }
-                snap.issues[i] = Self.with(snap.issues[i], status: t.to, category: t.toCategory, statusID: t.toID)
+                guard id == connectionID, let at = moves.firstIndex(where: { $0.id == move.id }) else { return }
+                let status = JiraBoardMove.Status(name: t.to, category: t.toCategory, id: t.toID)
+                moves[at].status = status
+                if let i = snap.issues.firstIndex(where: { $0.key == key }) { snap.issues[i] = snap.issues[i].copy(status: status, updated: Date()) }
             }
             do {
                 try await client.rank(key, before: before, after: after)
             } catch where !sameColumn {
                 // The status changed; a board that isn't ranked just keeps Jira's order.
             }
-            if id == connectionID {
-                store(id)
-                settle(key, .landed)
-            }
+            guard id == connectionID, let at = moves.firstIndex(where: { $0.id == move.id }) else { return }
+            if loading { moves[at].confirmed = generation } else { moves.remove(at: at) }
+            store(id)
+            settle(key, .landed)
             error = nil
         } catch {
-            if id == connectionID {
-                withAnimation(Motion.smooth) { snap.issues = undo }
-                settle(key, .bounced)
-            }
+            guard id == connectionID, let at = moves.firstIndex(where: { $0.id == move.id }) else { return }
+            let refused = moves.remove(at: at)
+            withAnimation(Motion.smooth) { snap.issues = refused.undo(in: snap.issues) }
+            settle(key, .bounced)
             self.error = error.localizedDescription
         }
     }
@@ -235,29 +243,6 @@ final class JiraBoardModel {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(Motion.Dur.arrive * 2))
             if outcomes[key] == outcome { outcomes[key] = nil }
-        }
-    }
-
-    private static func with(_ u: JiraIssue, status: String, category: String, statusID: String?) -> JiraIssue {
-        JiraIssue(key: u.key, summary: u.summary, status: status, statusCategory: category,
-                  type: u.type, priority: u.priority, assignee: u.assignee,
-                  assigneeAvatar: u.assigneeAvatar, reporter: u.reporter,
-                  description: u.description, url: u.url, updated: Date(),
-                  parentKey: u.parentKey, parentSummary: u.parentSummary,
-                  attachments: u.attachments, connectionID: u.connectionID,
-                  statusID: statusID, labels: u.labels, parentType: u.parentType, subtasks: u.subtasks)
-    }
-
-    /// Local, optimistic reorder so the card lands where it was dropped before Jira answers.
-    private func reorder(_ key: String, before: String?, after: String?) {
-        guard let from = snap.issues.firstIndex(where: { $0.key == key }) else { return }
-        let moved = snap.issues.remove(at: from)
-        if let before, let to = snap.issues.firstIndex(where: { $0.key == before }) {
-            snap.issues.insert(moved, at: to)
-        } else if let after, let to = snap.issues.firstIndex(where: { $0.key == after }) {
-            snap.issues.insert(moved, at: to + 1)
-        } else {
-            snap.issues.append(moved)
         }
     }
 
@@ -290,9 +275,15 @@ final class JiraBoardModel {
         return snapshot
     }
 
+    private var confirmedSnap: JiraBoardSnapshot {
+        var out = snap
+        for move in moves.reversed() where move.confirmed == nil { out.issues = move.undo(in: out.issues) }
+        return out
+    }
+
     private func store(_ id: String) {
-        cache[id] = snap
-        let snapshot = snap
+        let snapshot = confirmedSnap
+        cache[id] = snapshot
         let url = file(id)
         let dir = directory
         Task.detached(priority: .utility) {
@@ -786,6 +777,8 @@ struct JiraBoardView: View {
             PYEmptyState(title: "Couldn’t load the board", message: error, aurora: false)
         } else if model.loadedOnce, model.boards.isEmpty {
             PYEmptyState(title: "No boards", message: "This Jira account has no boards you can see.", aurora: false)
+        } else if model.issues.isEmpty, model.board?.isScrum == true, model.sprint == nil {
+            PYEmptyState(title: "No active sprint", message: "Start one in Jira, or check Backlog for what’s planned.", aurora: false)
         } else if model.issues.isEmpty, model.columns.isEmpty {
             PYEmptyState(title: "Nothing on this board", message: model.board?.isScrum == true ? "No active sprint, or it has no work items yet. Check Backlog for what’s planned." : "This board has no open work items.", aurora: false)
         } else {

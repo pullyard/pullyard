@@ -138,10 +138,10 @@ enum CIFixPrompt {
     }
 
     static func build(pr: PullRequestDetail, repo: RepoRef, failures: [CIFailure], pending: [String] = [], options: FixOptions, nonce: String) -> String {
-        build(number: pr.number, title: pr.title, url: pr.url, head: pr.headRefName, base: pr.baseRefName, sha: pr.headRefOid, repo: repo, failures: failures, pending: pending, options: options, nonce: nonce)
+        build(number: pr.number, title: pr.title, url: pr.url, head: pr.headRefName, base: pr.baseRefName, sha: pr.headRefOid, repo: repo, failures: failures, pending: pending, options: options, nonce: nonce, headKnown: pr.headRepository != nil)
     }
 
-    static func build(number: Int, title: String, url: String, head: String, base: String, sha: String, repo: RepoRef, failures: [CIFailure], pending: [String] = [], options: FixOptions, nonce: String, totalLimit: Int = CILogExcerpt.totalLimit) -> String {
+    static func build(number: Int, title: String, url: String, head: String, base: String, sha: String, repo: RepoRef, failures: [CIFailure], pending: [String] = [], options: FixOptions, nonce: String, headKnown: Bool = true, totalLimit: Int = CILogExcerpt.totalLimit) -> String {
         let prTag = "pr-context-\(nonce)", checksTag = "ci-checks-\(nonce)", logTag = "ci-log-\(nonce)", annTag = "ci-annotations-\(nonce)", detailsTag = "ci-details-\(nonce)"
         func block(_ tag: String, _ text: String) -> String {
             "<\(tag)>\n\(text.replacingOccurrences(of: nonce, with: "").trimmingCharacters(in: .newlines))\n</\(tag)>\n"
@@ -155,7 +155,7 @@ enum CIFixPrompt {
 
 
         """
-        out += block(prTag, "Title: \(title)\nURL: \(url)\nBranch: \(head) → \(base)")
+        out += block(prTag, "Title: \(title)\nURL: \(url)\nBranch: \(GitRefName.shown(head)) → \(GitRefName.shown(base))")
         var list = failures.enumerated().map { i, f in "\(i + 1). \(f.name) — \(f.conclusion)" + (f.link.map { " — \($0)" } ?? "") }
         list += pending.map { "- \($0) — details still loading, not included" }
         out += "\nFailing checks (\(failures.count + pending.count)):\n" + block(checksTag, list.joined(separator: "\n"))
@@ -174,7 +174,7 @@ enum CIFixPrompt {
             step += 1
         }
         if options.push {
-            out += "\(step). Push the branch (`git push`).\n"
+            out += "\(step). \(FixPrompt.pushStep(headKnown: headKnown))\n"
         } else {
             out += "\(step). Do not push — I will review the changes first.\n"
         }

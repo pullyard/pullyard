@@ -170,11 +170,11 @@ enum ConversationHTML {
         """
     }
 
-    static func render(issue: IssueDetail, newestFirst: Bool = ConversationOrder.newestFirst, hideBots: Bool = ConversationBots.hidden) -> String {
+    static func render(issue: IssueDetail, newestFirst: Bool = ConversationOrder.newestFirst) -> String {
         var out = commentBox(author: issue.author, date: issue.createdAt, html: issue.bodyHTML, note: "description", highlight: true, collapsible: false)
         let items = issue.timelineItems.nodes.map { common($0, authorLogin: issue.author?.login, base: "") }
         out += newestFirst ? latestAnchor + items.reversed().joined() : items.joined()
-        return page(out, hideBots: hideBots)
+        return page(out)
     }
 
     private static func review(_ item: TimelineItem, threads: [ReviewThread], highlight: Bool) -> String {

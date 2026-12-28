@@ -105,6 +105,66 @@ final class PipelineCleanupTests: XCTestCase {
         XCTAssertTrue(git(["rev-parse", "--verify", "-q", "claude/ahead"]))
     }
 
+    func testAWorktreeGitCannotReadStays() throws {
+        let path = try worktree("broken")
+        try Data("broken".utf8).write(to: URL(fileURLWithPath: repo + "/.git/worktrees/broken/index"))
+        let left = try scan(path)
+        XCTAssertTrue(left.worktrees[0].unpushed)
+        XCTAssertNotNil(left.worktrees[0].kept)
+        XCTAssertTrue(left.summary(stopping: false).contains("The worktree broken stays."))
+        XCTAssertFalse(left.summary(stopping: false).contains("the worktree broken with its builds"))
+        XCTAssertNil(PipelineCleanup.delete(left, keepCode: false, force: true))
+        XCTAssertTrue(exists(path + "/a.txt") && exists(path + "/build/big.o"))
+    }
+
+    func testAnUnreadableHeadIsNotNothingUnpushed() throws {
+        let path = try worktree("noremote")
+        try write("n.txt", "n", in: path)
+        git(["add", "."], in: path); git(["commit", "-qm", "two"], in: path)
+        try Data("0123\n".utf8).write(to: URL(fileURLWithPath: repo + "/.git/worktrees/noremote/HEAD"))
+        let tree = PipelineCleanup.look(at: path)
+        XCTAssertTrue(tree.unpushed)
+        XCTAssertNotNil(tree.kept)
+    }
+
+    func testAWorktreeWithAnotherRepositoryInsideStays() throws {
+        let path = try worktree("outer")
+        try write("x", "x", in: path + "/build/clone")
+        XCTAssertTrue(git(["init", "-q"], in: path + "/build/clone"))
+        let left = try scan(path)
+        XCTAssertNotNil(left.worktrees[0].kept)
+        XCTAssertNil(PipelineCleanup.delete(left, keepCode: false, force: true))
+        XCTAssertTrue(exists(path + "/build/clone/x"))
+    }
+
+    func testIgnoredFilesAreNamedBeforeTheyGo() throws {
+        let path = try worktree("env")
+        try write(".git/info/exclude", ".env\n")
+        let before = try scan(path)
+        try write(".env", "key", in: path)
+        let left = try scan(path)
+        XCTAssertEqual(left.worktrees[0].ignored, [".env"])
+        XCTAssertTrue(left.summary(stopping: false).contains(".env"))
+        XCTAssertNotNil(PipelineCleanup.delete(left, keepCode: false, asked: before), "it came after the question")
+        XCTAssertNotNil(PipelineCleanup.delete(before, keepCode: false))
+        XCTAssertTrue(exists(path + "/.env"))
+        XCTAssertNil(PipelineCleanup.delete(left, keepCode: false, asked: left))
+        XCTAssertFalse(exists(path))
+    }
+
+    func testCommitsOnNoBranchAreSaved() throws {
+        let path = try worktree("loose")
+        git(["checkout", "-q", "--detach"], in: path)
+        try write("n.txt", "n", in: path)
+        git(["add", "."], in: path); XCTAssertTrue(git(["commit", "-qm", "loose"], in: path))
+        let left = try scan(path)
+        let commit = try XCTUnwrap(left.worktrees[0].strayCommits.first)
+        XCTAssertTrue(left.summary(stopping: false).contains("pullyard/saved-\(commit.prefix(7))"))
+        XCTAssertNil(PipelineCleanup.delete(left, keepCode: false))
+        XCTAssertFalse(exists(path))
+        XCTAssertTrue(git(["rev-parse", "--verify", "-q", "refs/heads/pullyard/saved-\(commit.prefix(7))"]))
+    }
+
     func testAWorktreeSomebodyUsesStays() throws {
         let path = try worktree("other")
         var left = try scan(path, others: [path + "/sub"])

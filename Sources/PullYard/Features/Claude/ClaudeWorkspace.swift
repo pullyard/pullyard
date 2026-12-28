@@ -815,7 +815,9 @@ final class ClaudeWorkspace {
             case .failure(let error):
                 chat.lastError = "Couldn’t create a worktree: " + error.localizedDescription
                 chat.useWorktree = false
+                UserDefaults.standard.set(true, forKey: "agents.useWorktree")
                 chat.draftRequest = text
+                chat.draftImages = images + chat.draftImages
             case .success(let path):
                 let moved = self.makeTab(folder: path, kind: .chat, title: title, sessionId: "", configDir: configDir, environmentID: tab.environmentID)
                 moved.titled = true

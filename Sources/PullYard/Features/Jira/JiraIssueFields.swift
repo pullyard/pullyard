@@ -67,7 +67,8 @@ struct JiraIssueFields: View {
     private var sprintBoard: Int? {
         if let id = info?.boardID { return id }
         let model = JiraBoardModel.shared
-        guard model.connectionID == issue.connectionID, let b = model.snap.board, b.isScrum else { return nil }
+        guard model.connectionID == issue.connectionID, let b = model.snap.board, b.isScrum,
+              b.projectKey?.uppercased() == JiraConnections.projectKey(of: issue.key) else { return nil }
         return b.id
     }
 
@@ -377,11 +378,10 @@ struct JiraDescriptionEditor: View {
     let issue: JiraIssue
     let onDone: () -> Void
     let onChange: (JiraIssue) -> Void
-    @State private var text = ""
-    @State private var original = ""
-    @State private var loading = true
-    @State private var saving = false
-    @State private var error: String?
+    @State private var draft = JiraDescriptionDraft()
+    @State private var attempt = 0
+
+    private var client: JiraClient? { JiraConnections.shared.client(for: issue.connectionID) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -391,73 +391,69 @@ struct JiraDescriptionEditor: View {
                 Spacer()
             }
             ZStack(alignment: .topLeading) {
-                TextEditor(text: $text)
-                    .font(.syBody)
-                    .lineSpacing(3)
-                    .scrollContentBackground(.hidden)
-                    .padding(10)
-                    .opacity(loading ? 0 : 1)
-                if loading {
+                switch draft.phase {
+                case .ready:
+                    TextEditor(text: $draft.text)
+                        .font(.syBody)
+                        .lineSpacing(3)
+                        .scrollContentBackground(.hidden)
+                        .padding(10)
+                case .loading:
                     VStack(alignment: .leading, spacing: 10) {
                         ShimmerBar(width: 200, height: 12)
                         ShimmerBar(height: 12)
                         ShimmerBar(width: 260, height: 12)
                     }
                     .padding(14)
+                case .failed(let message):
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(message, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syRed)
+                        Button("Try again") { attempt += 1 }.buttonStyle(JiraChipButtonStyle())
+                    }
+                    .padding(14)
+                case .locked(let message):
+                    Label(message, systemImage: "lock").font(.syCaption).foregroundStyle(Color.syMuted).padding(14)
                 }
             }
-            .frame(minHeight: 220)
+            .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.22)))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.syAgentAccent.opacity(0.45)))
             HStack(spacing: 8) {
-                if let error {
+                if let error = draft.error {
                     Label(error, systemImage: "exclamationmark.triangle.fill").font(.syCaption).foregroundStyle(Color.syRed).lineLimit(2)
                 }
                 Spacer()
                 Button("Cancel", action: onDone).buttonStyle(JiraChipButtonStyle())
                 Button { save() } label: {
                     HStack(spacing: 6) {
-                        if saving { WakeLoader() }
-                        Text(saving ? "Saving…" : "Save")
+                        if draft.saving { WakeLoader() }
+                        Text(draft.saving ? "Saving…" : "Save")
                     }
                 }
                 .buttonStyle(AgentGradientButtonStyle())
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(loading || saving || text == original)
+                .disabled(!draft.canSave)
             }
         }
         .padding(12)
         .workSunken(radius: 12)
-        .task {
-            guard let client = JiraConnections.shared.client(for: issue.connectionID) else { return }
-            do {
-                let raw = try await client.editInfo(issue.key).rawDescription
-                text = raw
-                original = raw
-            } catch {
-                self.error = error.localizedDescription
-            }
-            loading = false
+        .task(id: attempt) { await draft.load(issue.key, client: client) }
+        .alert("Someone changed this description in Jira while you were editing.", isPresented: $draft.conflict) {
+            Button("Overwrite", role: .destructive) { save(overwrite: true) }
+            Button("Copy My Text") { copyToPasteboard(draft.text) }
+            Button("Cancel", role: .cancel) {}
         }
     }
 
-    private func save() {
-        guard let client = JiraConnections.shared.client(for: issue.connectionID) else { return }
-        saving = true
-        error = nil
-        let id = issue.connectionID
+    private func save(overwrite: Bool = false) {
+        guard let client else { return }
         Task {
-            do {
-                try await client.update(issue.key, fields: ["description": text])
-                var updated = try await client.issue(issue.key)
-                updated.connectionID = id
-                JiraConnections.shared.remember(updated)
-                onChange(updated)
-                onDone()
-            } catch {
-                self.error = error.localizedDescription
-            }
-            saving = false
+            guard await draft.save(issue.key, client: client, overwrite: overwrite) else { return }
+            var updated = (try? await client.issue(issue.key)) ?? issue.copy(description: draft.text, updated: Date())
+            updated.connectionID = issue.connectionID
+            JiraConnections.shared.remember(updated)
+            onChange(updated)
+            onDone()
         }
     }
 }
