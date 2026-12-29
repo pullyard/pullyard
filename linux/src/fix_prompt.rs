@@ -50,6 +50,30 @@ pub fn general_feedback(pr: &PullRequestDetail) -> Vec<GeneralFeedback> {
         .collect()
 }
 
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+}
+
+pub fn shown_name(branch: &str) -> &str {
+    if plain_name(branch) { branch } else { "(a branch with unusual characters in its name; ask me before using it in a command)" }
+}
+
+pub fn ask_before_push(pr: &PullRequestDetail, repo: &RepoRef) -> Option<String> {
+    let source = pr.head_repository.as_ref().map(|h| h.name_with_owner.trim()).unwrap_or("");
+    if source.is_empty() {
+        return Some("ask me before pushing: the repository this pull request comes from is not available".into());
+    }
+    if source.to_lowercase() == repo.full().to_lowercase() {
+        return None;
+    }
+    let from = if plain_name(source) { format!("the fork {source}") } else { "a fork".into() };
+    Some(format!("ask me before pushing: this pull request's branch lives in {from}"))
+}
+
+pub fn push_step(pr: &PullRequestDetail, repo: &RepoRef) -> String {
+    ask_before_push(pr, repo).unwrap_or_else(|| "`git push`".into())
+}
+
 fn quote(body: &str) -> String {
     body.split('\n').map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
@@ -69,8 +93,8 @@ pub fn build(pr: &PullRequestDetail, repo: &RepoRef, threads: &[&ReviewThread], 
         pr.title,
         repo.full(),
         pr.url,
-        pr.head_ref_name,
-        pr.base_ref_name,
+        shown_name(&pr.head_ref_name),
+        shown_name(&pr.base_ref_name),
         checkout_step(pr.number)
     );
     let mut step = 4;
@@ -79,7 +103,7 @@ pub fn build(pr: &PullRequestDetail, repo: &RepoRef, threads: &[&ReviewThread], 
         step += 1;
     }
     if options.push {
-        out.push_str(&format!("{step}. Push the branch (`git push`).\n"));
+        out.push_str(&format!("{step}. Push the branch ({}).\n", push_step(pr, repo)));
     } else {
         out.push_str(&format!("{step}. Do not push — I will review the changes first.\n"));
     }
@@ -194,7 +218,7 @@ pub fn latest(pr: &PullRequestDetail) -> Option<FoundFixPrompt> {
     best
 }
 
-pub fn wrap(found: &FoundFixPrompt, pr: &PullRequestDetail, options: &FixOptions) -> String {
+pub fn wrap(found: &FoundFixPrompt, pr: &PullRequestDetail, repo: &RepoRef, options: &FixOptions) -> String {
     let mut out = format!(
         "{}\n\n{}\n",
         before_starting_step(pr.number),
@@ -204,7 +228,7 @@ pub fn wrap(found: &FoundFixPrompt, pr: &PullRequestDetail, options: &FixOptions
     if options.commit {
         extra.push("Commit the fixes with a clear message.".to_string());
     }
-    extra.push(if options.push { "Push the branch when done (`git push`).".to_string() } else { "Do not push — I will review the changes first.".to_string() });
+    extra.push(if options.push { format!("Push the branch when done ({}).", push_step(pr, repo)) } else { "Do not push — I will review the changes first.".to_string() });
     if options.reply_and_resolve {
         extra.push("After pushing, reply on each review thread you fixed with a short note and resolve it via `gh api graphql` (addPullRequestReviewThreadReply / resolveReviewThread). Leave unfixed threads unresolved.".to_string());
     }

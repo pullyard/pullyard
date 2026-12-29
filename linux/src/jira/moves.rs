@@ -93,10 +93,6 @@ pub(super) async fn write_failed(client: &Client, issue: &JiraIssue, error: &Api
     failure_text(error, &issue.host())
 }
 
-pub async fn change_status(issue: &JiraIssue, to: &JiraTransition) -> Result<StatusChange, String> {
-    change_status_with(issue, to, None).await.and_then(|change| change.ok_or_else(|| "Cancelled".to_string()))
-}
-
 pub async fn change_status_with(issue: &JiraIssue, to: &JiraTransition, guide: Option<&dyn Guide>) -> Result<Option<StatusChange>, String> {
     let client = client_for(issue).await.map_err(|e| failure_text(&e, &issue.host()))?;
     run_status_change(&client, issue, to, guide).await

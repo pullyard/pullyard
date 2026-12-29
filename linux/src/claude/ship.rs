@@ -86,7 +86,7 @@ pub fn open_request_prompt(branch: &str, default_branch: Option<&str>, has_chang
 }
 
 pub fn commit_prompt(pr: i64) -> String {
-    format!("Commit the current changes with a clear message and push them so pull request #{pr} is updated. Reply with a one-line summary.")
+    format!("Commit the current changes with a clear message and push them so pull request #{pr} is updated. If that pull request comes from a fork, or its source repository no longer exists, ask me before pushing. Reply with a one-line summary.")
 }
 
 pub fn pull_request_url(text: &str) -> Option<String> {

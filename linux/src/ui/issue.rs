@@ -216,7 +216,7 @@ impl IssuePage {
                 Ok(()) => {
                     if mutation.is_empty() {
                         me.composer.set_text("");
-                        me.html.scroll_to_bottom_after_load();
+                        me.html.scroll_to_newest_after_load();
                     }
                     me.load();
                 }
@@ -247,6 +247,7 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
     let main = vbox(0);
     main.append(&header);
     main.append(&line());
+    main.append(&super::conversation_order::switch());
     main.append(&html.view);
     main.append(&row);
     let body = gtk::Stack::new();
@@ -337,6 +338,17 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
             app::on_live_visible(&tv, f);
         }
     }
+    let w = Rc::downgrade(&me);
+    super::conversation_order::on_change(move |_| match w.upgrade() {
+        Some(me) => {
+            if let Some(issue) = me.issue.borrow().as_ref() {
+                me.html.scroll_to_top_after_load();
+                me.html.set_html(&conversation_html::render_issue(issue, Look::current()));
+            }
+            true
+        }
+        None => false,
+    });
     me.load();
     keep_alive(&tv, me);
     bin.upcast()

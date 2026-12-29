@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -99,6 +99,9 @@ pub struct Settings {
     pub jira_learned: HashMap<String, String>,
     pub jira_follow_up_dismissed: Vec<String>,
     pub jira_board: crate::jira::BoardPrefs,
+    pub jira_implement: crate::jira::ImplementPrefs,
+    pub agents_use_worktree: bool,
+    pub agents_auto_send_now: bool,
     pub agents_notify: bool,
     pub agents_open_in: String,
     pub notify_ci_failed: bool,
@@ -125,6 +128,13 @@ pub struct Settings {
     pub queue_seen: HashMap<String, i64>,
     pub queue_snoozed: HashMap<String, i64>,
     pub agents_account_filter: Option<String>,
+    #[serde(deserialize_with = "crate::all_prs::read_states")]
+    pub all_prs: HashMap<String, crate::all_prs::AllPrsState>,
+    pub notify_ready_to_merge: bool,
+    pub notify_merged: bool,
+    pub conversation_newest_first: bool,
+    pub conversation_hide_bots: bool,
+    pub whats_new_version: Option<String>,
 }
 
 impl Default for Settings {
@@ -180,6 +190,9 @@ impl Default for Settings {
             jira_learned: HashMap::new(),
             jira_follow_up_dismissed: Vec::new(),
             jira_board: Default::default(),
+            jira_implement: Default::default(),
+            agents_use_worktree: true,
+            agents_auto_send_now: false,
             agents_notify: true,
             agents_open_in: String::new(),
             notify_ci_failed: true,
@@ -206,11 +219,18 @@ impl Default for Settings {
             queue_seen: HashMap::new(),
             queue_snoozed: HashMap::new(),
             agents_account_filter: None,
+            all_prs: HashMap::new(),
+            notify_ready_to_merge: true,
+            notify_merged: true,
+            conversation_newest_first: true,
+            conversation_hide_bots: false,
+            whats_new_version: None,
         }
     }
 }
 
 thread_local! {
+    static EXISTED: Cell<bool> = const { Cell::new(false) };
     static SETTINGS: RefCell<Settings> = RefCell::new(if cfg!(test) { Settings::default() } else { load() });
 }
 
@@ -234,6 +254,7 @@ fn load() -> Settings {
     let Ok(data) = std::fs::read(path()) else {
         return Settings::default();
     };
+    EXISTED.set(true);
     match serde_json::from_slice::<Settings>(&data) {
         Ok(settings) => settings,
         Err(_) => {
@@ -263,6 +284,10 @@ fn save(s: &Settings) {
 
 pub fn read<T>(f: impl FnOnce(&Settings) -> T) -> T {
     SETTINGS.with(|s| f(&s.borrow()))
+}
+
+pub fn existed() -> bool {
+    read(|_| EXISTED.get())
 }
 
 pub fn preview(f: impl FnOnce(&mut Settings)) {

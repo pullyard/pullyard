@@ -7,15 +7,19 @@ use adw::prelude::*;
 
 use super::dialogs::{self, Sheet};
 use super::pr::model::PrModel;
+use super::fix_session::SessionPicker;
+use super::fix_worktree::WorktreeRow;
 use super::widgets::*;
 use crate::api::models::*;
 use crate::ci_fix::{self, Details, Failure, PrInfo};
 use crate::claude::accounts;
+use crate::claude::git_runner::Git;
 use crate::claude::launcher::{self, PermissionMode, Target};
 use crate::claude::workspace::Tab;
 use crate::claude::worktree;
 use crate::claude::TabState;
 use crate::fix_prompt::{self, FixOptions, FoundFixPrompt};
+use crate::fix_destination::{in_worktree, Choice, Place};
 use crate::{app, local_repo, settings, util};
 
 pub fn banner(pr: &PullRequestDetail, action: impl Fn() + 'static) -> Option<gtk::Box> {
@@ -62,6 +66,7 @@ pub fn banner(pr: &PullRequestDetail, action: impl Fn() + 'static) -> Option<gtk
 }
 
 thread_local! {
+    static LAST: RefCell<Weak<State>> = const { RefCell::new(Weak::new()) };
     static CI_SESSIONS: RefCell<HashMap<String, Weak<Tab>>> = RefCell::new(HashMap::new());
 }
 
@@ -138,12 +143,13 @@ struct State {
     launch: gtk::Button,
     target: Cell<Target>,
     suppress: Cell<bool>,
-    isolate: Cell<bool>,
     launching: Cell<bool>,
-    worktree_row: gtk::Box,
-    worktree_existing: RefCell<Option<String>>,
-    worktree_removing: Cell<bool>,
-    worktree_error: RefCell<Option<String>>,
+    closed: Cell<bool>,
+    sessions: Rc<SessionPicker>,
+    worktree: Rc<WorktreeRow>,
+    place_row: gtk::Box,
+    mode_row: gtk::Box,
+    target_row: gtk::Box,
     tickets: RefCell<Vec<crate::jira::JiraIssue>>,
 }
 
@@ -162,7 +168,7 @@ impl State {
         }
         if self.use_reviewer.get() {
             if let Some(f) = &self.found {
-                return fix_prompt::wrap(f, &self.pr, &options);
+                return fix_prompt::wrap(f, &self.pr, &self.model.r.repo, &options);
             }
         }
         let threads = self.threads();
@@ -188,10 +194,15 @@ impl State {
         let p = self.prompt();
         self.count.set_text(&p.chars().count().to_string());
         let target = self.target.get();
-        self.launch.set_label(if target == Target::Copy { "Copy" } else { "Launch" });
+        let sending = self.sending();
+        self.launch.set_label(match target {
+            Target::Copy => "Copy",
+            _ if sending => "Send to session",
+            _ => "Launch",
+        });
         let loading = self.ci.as_ref().is_some_and(|c| c.loading());
         let empty = self.ci.as_ref().is_some_and(|c| c.selected.borrow().is_empty());
-        self.launch.set_sensitive(!self.launching.get() && !p.trim().is_empty() && !loading && !empty && (target == Target::Copy || self.folder.borrow().is_some()));
+        self.launch.set_sensitive(!self.launching.get() && !p.trim().is_empty() && !loading && !empty && (if sending { self.sessions.ready() } else { target == Target::Copy || self.folder.borrow().is_some() }));
         self.launch.set_tooltip_text(if loading {
             Some("Collecting CI logs…")
         } else if self.launching.get() {
@@ -290,97 +301,52 @@ impl State {
             });
         });
         self.folder_row.append(&choose);
-        self.update();
-        self.refresh_worktree();
-    }
-
-    fn refresh_worktree(self: &Rc<Self>) {
-        let Some(folder) = self.folder.borrow().clone() else {
-            *self.worktree_existing.borrow_mut() = None;
-            self.render_worktree();
-            return;
-        };
-        self.render_worktree();
-        let n = self.pr.number;
-        let w = Rc::downgrade(self);
-        crate::rt::spawn_local(async move {
-            let found = crate::rt::blocking(move || worktree::existing(&folder, n)).await;
-            if let Some(me) = w.upgrade() {
-                *me.worktree_existing.borrow_mut() = found;
-                me.render_worktree();
-            }
-        });
-    }
-
-    fn render_worktree(self: &Rc<Self>) {
-        clear(&self.worktree_row);
         let folder = self.folder.borrow().clone();
-        let target = self.target.get();
-        let existing = self.worktree_existing.borrow().clone();
-        let top = hbox(8);
-        let check = gtk::CheckButton::with_label("Work in an isolated git worktree");
-        check.set_active(self.isolate.get());
-        check.set_sensitive(folder.is_some() && target != Target::Copy && !self.launching.get());
-        check.set_tooltip_text(Some(&format!("{} checks out the pull request in a separate worktree next to your clone, so your current branch and uncommitted changes stay untouched", crate::brand::APP_NAME)));
-        let w = Rc::downgrade(self);
-        check.connect_toggled(move |c| {
-            let on = c.is_active();
-            settings::update(|s| s.agent_fix_isolated_worktree = on);
-            if let Some(me) = w.upgrade() {
-                me.isolate.set(on);
-                let st = me.clone();
-                gtk::glib::idle_add_local_once(move || st.render_worktree());
-            }
-        });
-        top.append(&check);
-        top.append(&spacer());
-        if let Some(path) = existing.clone() {
-            let removing = self.worktree_removing.get();
-            let remove = button(if removing { "Removing…" } else { "Remove worktree" });
-            remove.set_sensitive(!removing && !self.launching.get());
-            remove.set_tooltip_text(Some(&format!("Delete {} and its local branch. Refuses if it has uncommitted changes", util::tilde(&path))));
-            let w = Rc::downgrade(self);
-            remove.connect_clicked(move |_| {
-                if let Some(me) = w.upgrade() {
-                    me.remove_worktree();
-                }
-            });
-            top.append(&remove);
-        }
-        self.worktree_row.append(&top);
-        if let (Some(f), true, true) = (folder, self.isolate.get(), target != Target::Copy) {
-            let n = self.pr.number;
-            self.worktree_row.append(&wrap_label(
-                &format!(
-                    "{} {} on branch {} at the pull request head. The checkout step in the prompt is replaced when it starts.",
-                    if existing.is_none() { "Creates" } else { "Reuses" },
-                    util::tilde(&worktree::path(&f, n)),
-                    worktree::branch(n)
-                ),
-                &["sy-muted", "sy-small"],
-            ));
-        }
-        if let Some(e) = self.worktree_error.borrow().clone() {
-            self.worktree_row.append(&wrap_label(&e, &["fg-red", "sy-small"]));
-        }
+        self.sessions.set_clone(folder.clone());
+        self.worktree.set_folder(folder);
+        self.update();
     }
 
-    fn remove_worktree(self: &Rc<Self>) {
-        let Some(folder) = self.folder.borrow().clone() else { return };
-        self.worktree_removing.set(true);
-        *self.worktree_error.borrow_mut() = None;
-        self.render_worktree();
-        let n = self.pr.number;
-        let w = Rc::downgrade(self);
-        crate::rt::spawn_local(async move {
-            let res = crate::rt::blocking(move || worktree::remove(&folder, n)).await;
-            let Some(me) = w.upgrade() else { return };
-            me.worktree_removing.set(false);
-            if let Err(e) = res {
-                *me.worktree_error.borrow_mut() = Some(e);
+    fn sending(&self) -> bool {
+        self.target.get() == Target::App && self.sessions.is_existing()
+    }
+
+    fn update_place(self: &Rc<Self>) {
+        let (target, sending) = (self.target.get(), self.sending());
+        self.sessions.root.set_visible(target == Target::App);
+        self.place_row.set_visible(!sending && target != Target::Copy);
+        self.mode_row.set_visible(!sending);
+        self.update();
+    }
+
+    fn set_launching(&self, on: bool, error: Option<String>) {
+        self.launching.set(on);
+        self.worktree.set_busy(on, error);
+        self.sessions.root.set_sensitive(!on);
+        self.folder_row.set_sensitive(!on);
+        self.mode_row.set_sensitive(!on);
+        self.target_row.set_sensitive(!on);
+        self.update();
+    }
+
+    fn opened(&self, tab: &Rc<Tab>) {
+        self.record_review_fix();
+        if self.ci.is_some() {
+            CI_SESSIONS.with(|m| m.borrow_mut().insert(self.model.r.title(), Rc::downgrade(tab)));
+            app::get().claude.emit(crate::claude::workspace::WsEvent::TabState);
+        }
+        app::set_section(app::Section::Claude);
+        app::get().claude.select(tab.id);
+    }
+
+    fn send(&self, dialog: &adw::Dialog, prompt: &str) {
+        match self.sessions.send(prompt) {
+            Some(tab) => {
+                self.opened(&tab);
+                dialog.close();
             }
-            me.refresh_worktree();
-        });
+            None => dialogs::error(super::fix_session::UNAVAILABLE),
+        }
     }
 
     fn record_review_fix(&self) {
@@ -404,13 +370,8 @@ impl State {
     fn start(&self, dialog: &adw::Dialog, prompt: String, folder: Option<String>, target: Target, mode: PermissionMode, name: String) {
         if target == Target::App {
             if let Some(f) = folder {
-                self.record_review_fix();
                 let tab = app::get().claude.new_session(&f, Some(prompt), Some(name), None, None);
-                if self.ci.is_some() {
-                    CI_SESSIONS.with(|m| m.borrow_mut().insert(self.model.r.title(), Rc::downgrade(&tab)));
-                    app::get().claude.emit(crate::claude::workspace::WsEvent::TabState);
-                }
-                app::set_section(app::Section::Claude);
+                self.opened(&tab);
                 dialog.close();
             }
             return;
@@ -426,6 +387,22 @@ impl State {
             }
             Err(e) => dialogs::error(&e),
         }
+    }
+}
+
+pub fn preview_sessions() {
+    if let Some(st) = LAST.with(|l| l.borrow().upgrade()) {
+        st.target.set(Target::App);
+        st.sessions.choose_existing();
+        st.update_place();
+    }
+}
+
+pub fn preview_worktrees(folder: &str, places: Vec<Place>) {
+    if let Some(st) = LAST.with(|l| l.borrow().upgrade()) {
+        st.target.set(Target::App);
+        st.update_place();
+        st.worktree.preview(folder, places);
     }
 }
 
@@ -568,7 +545,6 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
     folder_row.add_css_class("sy-card-flat");
     pad(&folder_row, 8);
     let launch = tinted("Launch", "coral");
-    let worktree_row = vbox(4);
     let saved_target = Target::from_key(&settings::read(|s| s.claude_target.clone()));
     let target = if saved_target.available() { saved_target } else { Target::Copy };
     let threads: Vec<ReviewThread> = pr.review_threads.nodes.iter().filter(|t| !t.is_resolved).cloned().collect();
@@ -594,12 +570,13 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
         launch: launch.clone(),
         target: Cell::new(target),
         suppress: Cell::new(false),
-        isolate: Cell::new(settings::read(|s| s.agent_fix_isolated_worktree)),
         launching: Cell::new(false),
-        worktree_row: worktree_row.clone(),
-        worktree_existing: RefCell::new(None),
-        worktree_removing: Cell::new(false),
-        worktree_error: RefCell::new(None),
+        closed: Cell::new(false),
+        sessions: SessionPicker::new(&model.r.repo.name),
+        worktree: WorktreeRow::new(pr.number),
+        place_row: vbox(0),
+        mode_row: hbox(8),
+        target_row: hbox(8),
         tickets: RefCell::new(vec![]),
     });
     if ci.is_none() && crate::jira::is_configured() {
@@ -790,7 +767,15 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
     let st = state.clone();
     reset.connect_clicked(move |_| st.refresh_prompt());
     sheet.body.append(&folder_row);
-    sheet.body.append(&worktree_row);
+    state.place_row.append(&state.worktree.root);
+    sheet.body.append(&state.place_row);
+    sheet.body.append(&state.sessions.root);
+    let weak = Rc::downgrade(&state);
+    state.sessions.on_change(move || {
+        if let Some(st) = weak.upgrade() {
+            st.update_place();
+        }
+    });
 
     let targets: Vec<Target> = Target::ALL.into_iter().filter(|t| t.available()).collect();
     let names: Vec<&str> = targets.iter().map(|t| t.title()).collect();
@@ -810,17 +795,18 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
         st.target.set(t);
         settings::update(|s| s.claude_target = t.key().to_string());
         md.set_sensitive(t == Target::Terminal);
-        st.update();
-        st.render_worktree();
+        st.update_place();
     });
     mode_dd.connect_selected_notify(move |d| {
         let m = modes.get(d.selected() as usize).copied().unwrap_or(PermissionMode::Standard);
         settings::update(|s| s.claude_launch_mode = m.key().to_string());
     });
-    sheet.footer.append(&label_with("Open in", &["sy-muted"]));
-    sheet.footer.append(&target_dd);
-    sheet.footer.append(&label_with("Mode", &["sy-muted"]));
-    sheet.footer.append(&mode_dd);
+    state.target_row.append(&label_with("Open in", &["sy-muted"]));
+    state.target_row.append(&target_dd);
+    state.mode_row.append(&label_with("Mode", &["sy-muted"]));
+    state.mode_row.append(&mode_dd);
+    sheet.footer.append(&state.target_row);
+    sheet.footer.append(&state.mode_row);
     sheet.add_footer_spacer();
     sheet.cancel_button();
     sheet.footer.append(&launch);
@@ -831,43 +817,59 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
             return;
         }
         let prompt = st.prompt();
+        if st.sending() {
+            return st.send(&d, &prompt);
+        }
         let name = if st.ci.is_some() { format!("Fix CI on PR #{}: {}", st.pr.number, st.pr.title) } else { format!("Fix PR #{}: {}", st.pr.number, st.pr.title) };
         let folder = st.folder.borrow().clone();
         let target = st.target.get();
         let mode = modes.get(mode_dd.selected() as usize).copied().unwrap_or(PermissionMode::Standard);
-        let isolated = folder.clone().filter(|_| st.isolate.get() && target != Target::Copy);
-        let Some(clone) = isolated else {
-            return st.start(&d, prompt, folder, target, mode, name);
+        let clone = match (folder.clone().filter(|_| target != Target::Copy), st.worktree.choice()) {
+            (Some(clone), Choice::Isolated) => clone,
+            (Some(_), Choice::Existing(place)) => {
+                if !std::path::Path::new(&place.path).is_dir() {
+                    st.worktree.refresh();
+                    return dialogs::error("That worktree is no longer there. Choose another one.");
+                }
+                return st.start(&d, in_worktree(&prompt, &place.path), Some(place.path), target, mode, name);
+            }
+            _ => return st.start(&d, prompt, folder, target, mode, name),
         };
-        st.launching.set(true);
-        *st.worktree_error.borrow_mut() = None;
-        st.render_worktree();
-        st.update();
+        st.set_launching(true, None);
         let me = st.clone();
         let d = d.clone();
         let repo = st.model.r.repo.clone();
         let n = st.pr.number;
         crate::rt::spawn_local(async move {
-            let res = crate::rt::blocking(move || worktree::prepare(&clone, &repo, n)).await;
-            me.launching.set(false);
+            let res = crate::rt::blocking(move || worktree::prepare(&Git::shared(), &clone, &repo, n)).await;
+            me.set_launching(false, None);
+            if me.closed.get() {
+                return;
+            }
             match res {
                 Ok(wt) => {
                     let adapted = worktree::adapt(&prompt, &wt, &me.pr, &me.model.r.repo);
                     me.start(&d, adapted, Some(wt.path.clone()), target, mode, name);
-                    if !wt.reused {
-                        me.refresh_worktree();
+                    if let Some(problem) = &wt.warning {
+                        app::toast(&crate::ui::worktree_dialogs::hook_text(problem));
+                    }
+                    if !wt.reused && !me.closed.get() {
+                        me.worktree.refresh();
                     }
                 }
-                Err(e) => {
-                    *me.worktree_error.borrow_mut() = Some(e);
-                    me.render_worktree();
-                }
+                Err(e) => me.set_launching(false, Some(e)),
             }
-            me.update();
         });
     });
     state.refresh_prompt();
     state.render_folder();
+    state.update_place();
+    let weak = Rc::downgrade(&state);
+    sheet.dialog.connect_closed(move |_| {
+        if let Some(st) = weak.upgrade() {
+            st.closed.set(true);
+        }
+    });
     let st = state.clone();
     let repo = model.r.repo.clone();
     crate::rt::spawn_local(async move {
@@ -880,5 +882,6 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
         sheet.dialog.connect_closed(move |_| c.cancel());
     }
     sheet.present();
+    LAST.with(|l| *l.borrow_mut() = Rc::downgrade(&state));
     Some(state)
 }

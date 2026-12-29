@@ -28,8 +28,7 @@ pub struct SessionInfo {
 
 impl SessionInfo {
     pub fn worktree_name(&self) -> Option<String> {
-        let idx = self.cwd.find("/.claude/worktrees/")?;
-        self.cwd[idx + "/.claude/worktrees/".len()..].split('/').next().map(|s| s.to_string())
+        super::worktree_paths::locate(&self.cwd).map(|p| p.name)
     }
 }
 
@@ -57,10 +56,7 @@ impl Project {
 static CACHE: LazyLock<Mutex<HashMap<String, (SystemTime, Option<SessionInfo>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn project_root(cwd: &str) -> String {
-    match cwd.find("/.claude/worktrees/") {
-        Some(i) => cwd[..i].to_string(),
-        None => cwd.to_string(),
-    }
+    super::worktree_paths::locate(cwd).map(|p| p.root).unwrap_or_else(|| cwd.to_string())
 }
 
 pub fn load_accounts(roots: Vec<(String, PathBuf)>) -> Vec<Project> {
@@ -175,7 +171,7 @@ fn text_of(message: Option<&Value>) -> Option<String> {
 }
 
 pub fn clean_prompt(raw: &str) -> Option<String> {
-    let mut s = raw.trim().to_string();
+    let mut s = super::send_now::strip(raw.trim()).trim().to_string();
     if s.starts_with("<command-name>") || s.starts_with("<local-command") || s.starts_with("<task-notification>") || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") {
         return None;
     }

@@ -2,14 +2,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{ChildStdin, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
-use super::{accounts, payload, session_cost, ship, usage_ledger};
+use super::{accounts, payload, send_now, session_cost, ship, usage_ledger};
 use crate::host;
 use crate::signal::Signal;
 
@@ -249,12 +249,19 @@ enum Raw {
 
 const BATCH_WINDOW: Duration = Duration::from_millis(50);
 const MAX_ITEMS: usize = 2000;
-const UNDELIVERED: &str = "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.";
+const NEW_TURN_WAIT: Duration = Duration::from_secs(20);
+
+type Timer = Box<dyn Fn(Duration, Box<dyn FnOnce()>)>;
+const UNDELIVERED: &str = "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.";
 
 struct QueuedPrompt {
     id: String,
     text: String,
     images: Vec<ChatImage>,
+}
+
+fn auto_send_now() -> bool {
+    crate::settings::read(|s| s.agents_auto_send_now)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -364,6 +371,7 @@ pub struct ChatSession {
     pub memory_bytes: Cell<i64>,
     pub created_pr: RefCell<Option<String>>,
     pub draft: RefCell<Option<String>>,
+    pub draft_images: RefCell<Vec<ChatImage>>,
     pub expanded: RefCell<HashMap<String, bool>>,
     pid: Cell<u32>,
     stdin: RefCell<Option<ChildStdin>>,
@@ -373,6 +381,12 @@ pub struct ChatSession {
     tool_streams: RefCell<HashMap<String, String>>,
     message_texts: RefCell<HashMap<String, Vec<Rc<ChatText>>>>,
     queued: RefCell<Vec<QueuedPrompt>>,
+    me: Weak<ChatSession>,
+    injected: Cell<u32>,
+    settling: Cell<bool>,
+    settle_turn: Cell<u64>,
+    timer: RefCell<Option<Timer>>,
+    auto_send_now: Cell<fn() -> bool>,
     rollbacks: RefCell<HashMap<String, Rollback>>,
     pub(crate) transport: RefCell<Option<Box<dyn Fn(&Value) -> bool>>>,
     request_counter: Cell<u64>,
@@ -398,6 +412,17 @@ fn xml_tag(text: &str, name: &str) -> Option<String> {
     Some(decode_entities(inner).trim().to_string())
 }
 
+fn user_message(text: &str, images: &[ChatImage]) -> Value {
+    let mut content: Vec<Value> = images
+        .iter()
+        .map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": base64::engine::general_purpose::STANDARD.encode(&i.data) } }))
+        .collect();
+    if !text.is_empty() {
+        content.push(json!({ "type": "text", "text": text }));
+    }
+    json!({ "type": "user", "message": { "role": "user", "content": content } })
+}
+
 pub fn clean_user_text(raw: &str) -> String {
     let mut text = raw.to_string();
     if let Ok(re) = regex::Regex::new(r"(?s)<system-reminder>.*?</system-reminder>") {
@@ -406,7 +431,7 @@ pub fn clean_user_text(raw: &str) -> String {
     if let Ok(re) = regex::Regex::new(r"</?pasted_content[^>]*>") {
         text = re.replace_all(&text, "").to_string();
     }
-    text.trim().to_string()
+    send_now::strip(&text).trim().to_string()
 }
 
 pub fn is_hidden_prompt(text: &str) -> bool {
@@ -465,7 +490,7 @@ pub fn result_text(content: Option<&Value>) -> Option<String> {
 
 impl ChatSession {
     pub fn new(folder: &str, config_dir: Option<String>) -> Rc<Self> {
-        Rc::new(ChatSession {
+        Rc::new_cyclic(|me| ChatSession {
             folder: folder.to_string(),
             config_dir,
             session_id: RefCell::new(None),
@@ -495,6 +520,7 @@ impl ChatSession {
             memory_bytes: Cell::new(0),
             created_pr: RefCell::new(None),
             draft: RefCell::new(None),
+            draft_images: RefCell::new(vec![]),
             expanded: RefCell::new(HashMap::new()),
             pid: Cell::new(0),
             stdin: RefCell::new(None),
@@ -504,6 +530,12 @@ impl ChatSession {
             tool_streams: RefCell::new(HashMap::new()),
             message_texts: RefCell::new(HashMap::new()),
             queued: RefCell::new(vec![]),
+            me: me.clone(),
+            injected: Cell::new(0),
+            settling: Cell::new(false),
+            settle_turn: Cell::new(0),
+            timer: RefCell::new(None),
+            auto_send_now: Cell::new(auto_send_now),
             rollbacks: RefCell::new(HashMap::new()),
             transport: RefCell::new(None),
             request_counter: Cell::new(0),
@@ -550,6 +582,7 @@ impl ChatSession {
     }
 
     fn kill(&self) {
+        self.stop_settling();
         let pid = self.pid.get();
         if pid > 0 && self.running.get() {
             let group = -(pid as i32);
@@ -592,6 +625,7 @@ impl ChatSession {
             self.emit(Event::State);
             return;
         };
+        self.stop_settling();
         self.cost_base.set(self.total_cost.get());
         let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"]
             .iter()
@@ -726,6 +760,7 @@ impl ChatSession {
     }
 
     fn terminated(&self, code: i32) {
+        self.stop_settling();
         self.cost_base.set(self.total_cost.get());
         let intentional = self.intentional_stop.replace(false);
         self.running.set(false);
@@ -796,9 +831,13 @@ impl ChatSession {
         if self.budget_paused.get() {
             self.held.borrow_mut().push(QueuedPrompt { id, text: trimmed, images });
         } else if !self.running.get() || self.busy.get() {
-            self.queued.borrow_mut().push(QueuedPrompt { id, text: trimmed, images });
+            let now = self.running.get() && (self.auto_send_now.get())() && !send_now::is_command(&trimmed);
+            self.queued.borrow_mut().push(QueuedPrompt { id: id.clone(), text: trimmed, images });
+            if now {
+                self.send_queued_now(&id);
+            }
         } else {
-            self.deliver(&trimmed, &images);
+            self.deliver(QueuedPrompt { id, text: trimmed, images });
         }
         self.emit(Event::Appended);
         self.emit(Event::State);
@@ -830,17 +869,134 @@ impl ChatSession {
         self.queued.borrow().iter().chain(self.held.borrow().iter()).any(|q| q.id == id)
     }
 
-    pub fn cancel_queued(&self, id: &str) -> Option<String> {
-        let prompt = [&self.queued, &self.held].into_iter().find_map(|list| {
+    fn take_queued(&self, id: &str) -> Option<QueuedPrompt> {
+        [&self.queued, &self.held].into_iter().find_map(|list| {
             let mut list = list.borrow_mut();
             let index = list.iter().position(|q| q.id == id)?;
             Some(list.remove(index))
-        })?;
+        })
+    }
+
+    pub fn has_conversation(&self) -> bool {
+        self.items.borrow().iter().any(|i| !matches!(i, ChatItem::Notice { .. }))
+    }
+
+    pub fn can_send_now(&self, id: &str) -> bool {
+        self.queued.borrow().iter().chain(self.held.borrow().iter()).any(|q| q.id == id && !send_now::is_command(&q.text))
+    }
+
+    pub fn send_queued_now(&self, id: &str) {
+        if self.running.get() && self.busy.get() && !self.settling.get() {
+            if self.can_send_now(id) {
+                self.inject(id);
+            }
+            return;
+        }
+        let Some(prompt) = self.take_queued(id) else { return };
+        self.queued.borrow_mut().insert(0, prompt);
+        if self.settling.get() {
+            self.stop_settling();
+            self.busy.set(false);
+        }
+        if self.running.get() && self.budget_paused.get() {
+            self.continue_past_budget();
+        } else if !self.flush_queue() {
+            self.emit(Event::State);
+        }
+    }
+
+    fn inject(&self, id: &str) {
+        let Some(index) = self.queued.borrow().iter().position(|q| q.id == id) else { return };
+        let prompt = self.queued.borrow_mut().remove(index);
+        if self.write(user_message(&send_now::wrap(&prompt.text), &prompt.images)) {
+            self.injected.set(self.injected.get() + 1);
+            self.last_activity.set(Instant::now());
+            self.move_to_end(id);
+        } else {
+            self.queued.borrow_mut().insert(index, prompt);
+            self.push_notice(UNDELIVERED, true);
+        }
+        self.emit(Event::Appended);
+        self.emit(Event::Updated(format!("u{id}")));
+        self.emit(Event::State);
+    }
+
+    fn stop_settling(&self) {
+        self.injected.set(0);
+        self.settling.set(false);
+        self.settle_turn.set(self.settle_turn.get() + 1);
+    }
+
+    fn settle(&self, delay: Duration) {
+        self.stop_settling();
+        self.settling.set(true);
+        let (turn, weak) = (self.settle_turn.get(), self.me.clone());
+        let fire: Box<dyn FnOnce()> = Box::new(move || {
+            if let Some(me) = weak.upgrade().filter(|me| me.settling.get() && me.settle_turn.get() == turn) {
+                me.finish_turn();
+            }
+        });
+        match self.timer.borrow().as_ref() {
+            Some(timer) => timer(delay, fire),
+            None => {
+                gtk::glib::timeout_add_local_once(delay, fire);
+            }
+        }
+    }
+
+    fn turn_continues(&self, o: &Value) {
+        if !self.settling.get() || o.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+            return;
+        }
+        match s(o, "type").as_deref() {
+            Some("stream_event" | "assistant") => {
+                self.stop_settling();
+                self.turn_started.set(Some(Instant::now()));
+            }
+            Some("system") if s(o, "subtype").as_deref() == Some("init") => self.settle(NEW_TURN_WAIT),
+            _ => {}
+        }
+    }
+
+    fn finish_turn(&self) {
+        self.stop_settling();
+        self.busy.set(false);
+        self.emit(Event::State);
+        if self.flush_queue() {
+            return;
+        }
+        let cb = self.on_turn_finished.borrow().clone();
+        if let Some(cb) = cb {
+            cb();
+        }
+    }
+
+    fn move_to_end(&self, id: &str) {
+        let item_id = format!("u{id}");
+        let mut items = self.items.borrow_mut();
+        if let Some(index) = items.iter().position(|i| i.id() == item_id) {
+            let item = items.remove(index);
+            items.push(item);
+        }
+    }
+
+    fn push_notice(&self, text: &str, is_error: bool) {
+        self.items.borrow_mut().push(ChatItem::Notice { id: uuid::Uuid::new_v4().to_string(), text: text.into(), is_error });
+    }
+
+    pub fn notice(&self, text: &str, is_error: bool) {
+        self.push_notice(text, is_error);
+        self.emit(Event::Appended);
+        self.emit(Event::State);
+    }
+
+    pub fn cancel_queued(&self, id: &str) -> Option<(String, Vec<ChatImage>)> {
+        let prompt = self.take_queued(id)?;
         let item_id = format!("u{id}");
         self.items.borrow_mut().retain(|i| i.id() != item_id);
         self.emit(Event::Appended);
         self.emit(Event::State);
-        Some(prompt.text)
+        Some((prompt.text, prompt.images))
     }
 
     fn flush_queue(&self) -> bool {
@@ -855,38 +1011,26 @@ impl ChatSession {
             queued.remove(0)
         };
         let item_id = format!("u{}", next.id);
-        {
-            let mut items = self.items.borrow_mut();
-            if let Some(index) = items.iter().position(|i| i.id() == item_id) {
-                if index + 1 != items.len() {
-                    let item = items.remove(index);
-                    items.push(item);
-                }
-            }
-        }
-        self.deliver(&next.text, &next.images);
+        self.move_to_end(&next.id);
+        let delivered = self.deliver(next);
         self.emit(Event::Appended);
         self.emit(Event::Updated(item_id));
         self.emit(Event::State);
-        true
+        delivered
     }
 
-    fn deliver(&self, trimmed: &str, images: &[ChatImage]) {
-        let mut content: Vec<Value> = images
-            .iter()
-            .map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": base64::engine::general_purpose::STANDARD.encode(&i.data) } }))
-            .collect();
-        if !trimmed.is_empty() {
-            content.push(json!({ "type": "text", "text": trimmed }));
-        }
-        if !self.write(json!({ "type": "user", "message": { "role": "user", "content": content } })) {
-            self.items.borrow_mut().push(ChatItem::Notice { id: uuid::Uuid::new_v4().to_string(), text: UNDELIVERED.into(), is_error: true });
+    fn deliver(&self, prompt: QueuedPrompt) -> bool {
+        self.stop_settling();
+        if !self.write(user_message(&prompt.text, &prompt.images)) {
+            self.queued.borrow_mut().insert(0, prompt);
+            self.push_notice(UNDELIVERED, true);
             self.busy.set(false);
-            return;
+            return false;
         }
         self.busy.set(true);
         *self.status.borrow_mut() = None;
         self.turn_started.set(Some(Instant::now()));
+        true
     }
 
     pub fn trim_items(&self, limit: usize) {
@@ -914,6 +1058,11 @@ impl ChatSession {
 
     pub fn interrupt(&self) {
         self.control("interrupt", Map::new());
+        if self.settling.get() {
+            self.finish_turn();
+        } else {
+            self.injected.set(0);
+        }
     }
 
     pub fn stop_task(&self, call: &ToolCall) {
@@ -997,6 +1146,7 @@ impl ChatSession {
 
     fn handle(&self, o: &Value) {
         self.last_activity.set(Instant::now());
+        self.turn_continues(o);
         match o.get("type").and_then(|t| t.as_str()) {
             Some("system") => self.handle_system(o),
             Some("stream_event") => self.handle_stream(o),
@@ -1284,7 +1434,7 @@ impl ChatSession {
     }
 
     fn handle_result(&self, o: &Value) {
-        self.busy.set(false);
+        let mut waits = self.injected.replace(0) > 0;
         *self.status.borrow_mut() = None;
         let before = self.total_cost.get();
         if let Some(c) = o.get("total_cost_usd").and_then(|v| v.as_f64()) {
@@ -1306,6 +1456,7 @@ impl ChatSession {
             let text = if sub == "error_during_execution" { "Stopped".to_string() } else { s(o, "result").unwrap_or(sub.clone()) };
             if sub != "error_during_execution" && payload::is_auth_error(&text) {
                 *self.last_error.borrow_mut() = Some(text);
+                waits = false;
             } else {
                 self.items.borrow_mut().push(ChatItem::Notice { id: uuid::Uuid::new_v4().to_string(), text, is_error: sub != "error_during_execution" });
                 self.emit(Event::Appended);
@@ -1313,13 +1464,11 @@ impl ChatSession {
         }
         self.control("get_context_usage", Map::new());
         self.trim_items(MAX_ITEMS);
-        self.emit(Event::State);
-        if self.flush_queue() {
-            return;
-        }
-        let cb = self.on_turn_finished.borrow().clone();
-        if let Some(cb) = cb {
-            cb();
+        if waits && self.busy.get() && !self.budget_paused.get() {
+            self.settle(send_now::SETTLE_DELAY);
+            self.emit(Event::State);
+        } else {
+            self.finish_turn();
         }
     }
 
@@ -1528,7 +1677,10 @@ impl ChatSession {
         let mut loaded: Vec<ChatItem> = vec![];
         let mut map: HashMap<String, Rc<ToolCall>> = HashMap::new();
         for line in data.split(|b| *b == b'\n') {
-            let Ok(o) = serde_json::from_slice::<Value>(line) else { continue };
+            let Ok(mut o) = serde_json::from_slice::<Value>(line) else { continue };
+            if let Some(sent_now) = send_now::attached(&o) {
+                o = sent_now;
+            }
             if o.get("isSidechain").and_then(|v| v.as_bool()) == Some(true) || o.get("isMeta").and_then(|v| v.as_bool()) == Some(true) {
                 continue;
             }
@@ -1613,6 +1765,10 @@ impl ChatSession {
         self.emit(Event::Reset);
     }
 }
+
+#[cfg(test)]
+#[path = "send_now_tests.rs"]
+mod send_now_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1705,6 +1861,7 @@ mod tests {
     fn session(delivers: bool) -> (Rc<ChatSession>, Rc<RefCell<Vec<Value>>>) {
         let chat = ChatSession::new("/tmp", None);
         chat.budget_source.set(no_budget);
+        chat.auto_send_now.set(|| false);
         chat.running.set(true);
         let sent: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
         let log = sent.clone();
@@ -1856,8 +2013,8 @@ mod tests {
         chat.send("first", vec![]);
         chat.send("second", vec![]);
         let second = user_ids(&chat)[1].clone();
-        assert_eq!(chat.cancel_queued(&second).as_deref(), Some("second"));
-        assert_eq!(chat.cancel_queued(&second), None);
+        assert_eq!(chat.cancel_queued(&second).map(|(text, _)| text).as_deref(), Some("second"));
+        assert!(chat.cancel_queued(&second).is_none());
         assert_eq!(chat.queued_count(), 0);
         assert_eq!(chat.items.borrow().len(), 1);
         let finished = Rc::new(Cell::new(0));

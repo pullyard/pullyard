@@ -509,6 +509,15 @@ pub fn show() {
         updater::InstallKind::Package => "Installed from a package",
         updater::InstallKind::Portable => "Portable install",
     });
+    let news = button("What’s New");
+    news.set_valign(gtk::Align::Center);
+    set_label(&news, &super::whats_new::command());
+    let d = dialog.clone();
+    news.connect_clicked(move |_| {
+        d.close();
+        super::whats_new::show();
+    });
+    ver.add_suffix(&news);
     let check = button("Check Now");
     check.set_valign(gtk::Align::Center);
     check.set_sensitive(!updater::is_busy());

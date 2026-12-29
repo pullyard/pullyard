@@ -124,6 +124,11 @@ struct Snapshot {
 thread_local! {
     static CACHE: RefCell<HashMap<String, Snapshot>> = RefCell::new(HashMap::new());
     static FILTERS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    static PREVIEW: RefCell<Option<Vec<SearchItem>>> = const { RefCell::new(None) };
+}
+
+pub fn set_preview(items: Option<Vec<SearchItem>>) {
+    PREVIEW.with(|p| *p.borrow_mut() = items);
 }
 
 fn remembered_filter(key: &str) -> String {
@@ -226,6 +231,11 @@ impl SearchModel {
     }
 
     pub async fn load(self: Rc<Self>, query: String, silent: bool, persist: bool) {
+        if let Some(items) = PREVIEW.with(|p| p.borrow().clone()) {
+            self.apply(&Snapshot { total: items.len() as i64, items, cursor: None, has_more: false, updated: Utc::now() });
+            self.changed.emit(&());
+            return;
+        }
         let Some(api) = app::api() else { return };
         let account = account();
         let mut from_cache = false;
@@ -408,6 +418,14 @@ pub struct SearchList {
 
 impl SearchList {
     pub fn build(title: &str, kind: &'static str, base_query: String, grouped: bool) -> gtk::Widget {
+        Self::build_in(title, kind, base_query, grouped, false)
+    }
+
+    pub fn build_embedded(title: &str, kind: &'static str, base_query: String) -> gtk::Widget {
+        Self::build_in(title, kind, base_query, false, true)
+    }
+
+    fn build_in(title: &str, kind: &'static str, base_query: String, grouped: bool, embedded: bool) -> gtk::Widget {
         let model = SearchModel::new();
         let list = gtk::ListBox::new();
         list.add_css_class("sy-list");
@@ -557,6 +575,7 @@ impl SearchList {
         let tv = adw::ToolbarView::new();
         let hb = adw::HeaderBar::new();
         hb.set_show_end_title_buttons(false);
+        hb.set_show_start_title_buttons(!embedded);
         hb.set_title_widget(Some(&title_w));
         hb.pack_end(&me.status.header_button());
         hb.pack_end(&spinner);

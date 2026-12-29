@@ -334,6 +334,7 @@ pub struct PrInfo {
     pub head: String,
     pub base: String,
     pub head_sha: String,
+    pub push: String,
 }
 
 impl PrInfo {
@@ -346,6 +347,7 @@ impl PrInfo {
             head: pr.head_ref_name.clone(),
             base: pr.base_ref_name.clone(),
             head_sha: pr.head_ref_oid.clone(),
+            push: crate::fix_prompt::push_step(pr, repo),
         }
     }
 }
@@ -445,7 +447,7 @@ pub fn build(pr: &PrInfo, failures: &[&Failure], options: &FixOptions, nonce: &s
         step += 1;
     }
     if options.push {
-        out.push_str(&format!("{step}. Push the branch (`git push`) so CI runs again.\n"));
+        out.push_str(&format!("{step}. Push the branch ({}) so CI runs again.\n", pr.push));
     } else {
         out.push_str(&format!("{step}. Do not push — I will review the changes first.\n"));
     }
@@ -455,8 +457,8 @@ pub fn build(pr: &PrInfo, failures: &[&Failure], options: &FixOptions, nonce: &s
         "\n<<<BEGIN PR METADATA {nonce}>>>\nTitle: {}\nURL: {}\nBranch: {} → {}\n<<<END PR METADATA {nonce}>>>\n",
         data(&one_line(&pr.title)),
         data(&one_line(&pr.url)),
-        data(&one_line(&pr.head)),
-        data(&one_line(&pr.base))
+        data(crate::fix_prompt::shown_name(&pr.head)),
+        data(crate::fix_prompt::shown_name(&pr.base))
     ));
     out.push_str(&format!("\n## Failing checks ({})\n", failures.len()));
     let wants: Vec<(usize, usize)> = failures.iter().map(|f| f.wants()).collect();
@@ -575,6 +577,7 @@ mod tests {
             head: "feat/retries".into(),
             base: "main".into(),
             head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            push: "`git push`".into(),
         }
     }
 

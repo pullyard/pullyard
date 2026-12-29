@@ -8,7 +8,7 @@ use gtk::prelude::*;
 use vte4::prelude::*;
 
 use super::accounts;
-use super::chat::ChatSession;
+use super::chat::{ChatImage, ChatItem, ChatSession};
 use super::git::WorkingCopy;
 use super::sessions::{self, Project, SessionInfo};
 use super::{notifier, prefs, ClaudeMode, Indicator, ModelOption, TabKind, TabState};
@@ -140,7 +140,7 @@ impl Tab {
     }
 
     pub fn project_name(&self) -> String {
-        util::last_component(&self.folder)
+        util::last_component(&sessions::project_root(&self.folder))
     }
 
     pub fn indicator(&self) -> Indicator {
@@ -635,6 +635,14 @@ impl Workspace {
     }
 
     fn make_tab(self: &Rc<Self>, folder: &str, kind: TabKind, title: &str, session_id: &str, config_dir: Option<String>) -> Rc<Tab> {
+        let tab = self.add_tab(folder, kind, title, session_id, config_dir);
+        self.set_selected(Some(tab.id));
+        self.emit(WsEvent::Tabs);
+        self.emit(WsEvent::Selection);
+        tab
+    }
+
+    pub fn add_tab(self: &Rc<Self>, folder: &str, kind: TabKind, title: &str, session_id: &str, config_dir: Option<String>) -> Rc<Tab> {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let tab = Rc::new(Tab {
@@ -669,10 +677,7 @@ impl Workspace {
             });
         }
         self.tabs.borrow_mut().push(tab.clone());
-        self.set_selected(Some(id));
         self.start_monitoring();
-        self.emit(WsEvent::Tabs);
-        self.emit(WsEvent::Selection);
         let w = Rc::downgrade(self);
         glib::timeout_add_local_once(Duration::from_secs(4), move || {
             if let Some(me) = w.upgrade() {
@@ -840,6 +845,57 @@ impl Workspace {
         new
     }
 
+    pub fn move_to_folder(self: &Rc<Self>, from: &Rc<Tab>, folder: &str, title: &str, message: (String, Vec<ChatImage>), draft: (String, Vec<ChatImage>)) -> Rc<Tab> {
+        let selected = self.selected.get() == Some(from.id);
+        let new = self.add_tab(folder, TabKind::Chat, title, "", from.config_dir.clone());
+        if let (Some(old), Some(chat)) = (&from.chat, &new.chat) {
+            let model = Some(old.model_value.borrow().clone()).filter(|m| !m.is_empty() && m != "default");
+            let effort = old.effort.borrow().clone();
+            let mode = ClaudeMode::from_key(&old.permission_mode.borrow()).unwrap_or(ClaudeMode::Standard);
+            self.start_chat_with(&new, None, false, None, mode, model.unwrap_or_default(), effort);
+            if !draft.0.is_empty() || !draft.1.is_empty() {
+                *chat.draft.borrow_mut() = Some(draft.0);
+                *chat.draft_images.borrow_mut() = draft.1;
+            }
+            chat.send(&message.0, message.1);
+            old.stop();
+        }
+        notifier::withdraw(from.id);
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            let place = tabs.iter().position(|t| t.id == from.id);
+            tabs.retain(|t| t.id != from.id && t.id != new.id);
+            let place = place.unwrap_or(tabs.len()).min(tabs.len());
+            tabs.insert(place, new.clone());
+        }
+        if selected {
+            self.set_selected(Some(new.id));
+        }
+        self.emit(WsEvent::Tabs);
+        self.emit(WsEvent::Selection);
+        new
+    }
+
+    pub fn open_work(&self) -> Vec<(String, Vec<serde_json::Value>)> {
+        let inputs = |chat: &ChatSession| {
+            let items = chat.items.borrow();
+            items
+                .iter()
+                .rev()
+                .take(super::agent_activity::WINDOW)
+                .filter_map(|i| match i {
+                    ChatItem::Tool(t) => Some(serde_json::Value::Object(t.input.borrow().clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        self.tabs.borrow().iter().map(|t| (t.folder.clone(), t.chat.as_deref().map(inputs).unwrap_or_default())).collect()
+    }
+
+    pub fn release_git(&self, folder: &str) {
+        self.gits.borrow_mut().retain(|path, _| !super::host_fs::holds(folder, path));
+    }
+
     pub fn apply_model_to_current(&self) {
         let Some(tab) = self.selected_tab() else { return };
         let model = self.model_value();
@@ -873,6 +929,11 @@ impl Workspace {
     }
 
     fn start_chat(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, mode: Option<ClaudeMode>) {
+        self.start_chat_with(tab, resume, fork, prompt, mode.unwrap_or_else(|| self.mode()), self.model_value(), self.effort());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_chat_with(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, m: ClaudeMode, model: String, effort: String) {
         let Some(chat) = tab.chat.clone() else { return };
         let wt = Rc::downgrade(tab);
         let ws = Rc::downgrade(self);
@@ -910,9 +971,6 @@ impl Workspace {
                 notifier::post(t.id, NotifyKind::AgentInput, &title, &notifier::needs_input_body(&t.pending_tool()));
             }
         }));
-        let m = mode.unwrap_or_else(|| self.mode());
-        let model = self.model_value();
-        let effort = self.effort();
         chat.start(
             resume,
             fork,

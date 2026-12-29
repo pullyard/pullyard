@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -14,6 +14,7 @@ use crate::claude::tool_groups::{self, relative, tool_summary, tool_title, Displ
 use crate::claude::workspace::{Tab, WsEvent};
 use crate::claude::{accounts, payload, prompt_library, relogin, rewind, session_cost, ship, ClaudeMode, TabKind};
 use crate::diff::{DiffLine, LineKind};
+use crate::ui::claude::composer_worktree::{auto_send_switch, ComposerWorktree};
 use crate::ui::markdown;
 use crate::ui::menu::Menu;
 use crate::ui::pr::files::line_widget;
@@ -66,6 +67,14 @@ pub struct ChatView {
     relogin_waiting: Cell<bool>,
     relogin_error: RefCell<Option<String>>,
     composer: Rc<ChatComposer>,
+}
+
+thread_local! {
+    static LAST: RefCell<Weak<ChatView>> = const { RefCell::new(Weak::new()) };
+}
+
+pub fn last() -> Option<Rc<ChatView>> {
+    LAST.with(|l| l.borrow().upgrade())
 }
 
 fn diff_lines(c: &ToolCall) -> Vec<DiffLine> {
@@ -563,7 +572,16 @@ impl ChatView {
         });
         me.reset();
         me.render_state();
+        LAST.with(|l| *l.borrow_mut() = Rc::downgrade(&me));
         me
+    }
+
+    pub fn worktree(&self) -> &ComposerWorktree {
+        &self.composer.worktree
+    }
+
+    pub fn sends_now(&self) -> bool {
+        self.composer.auto_send.is_mapped() && self.composer.auto_send.is_active()
     }
 
     fn on_event(self: &Rc<Self>, e: &Event) {
@@ -1258,14 +1276,11 @@ impl ChatView {
             l.set_hexpand(true);
             row.append(&l);
             b.set_child(Some(&row));
-            let (c, t) = (self.chat.clone(), self.tab.clone());
+            let composer = Rc::downgrade(&self.composer);
             b.connect_clicked(move |_| {
-                if !c.running.get() {
-                    if let Some(a) = app::try_get() {
-                        a.claude.restart(&t);
-                    }
+                if let Some(composer) = composer.upgrade() {
+                    composer.suggest(&prompt);
                 }
-                c.send(&prompt, vec![]);
             });
             grid.attach(&b, (i % 2) as i32, (i / 2) as i32, 1, 1);
         }
@@ -1483,17 +1498,25 @@ impl ChatView {
                     b.set_opacity(0.6);
                     let queued = hbox(6);
                     queued.set_halign(gtk::Align::End);
-                    queued.append(&label_with("Queued", &["sy-dim", "sy-small"]));
+                    queued.append(&ellipsized("Queued — sends when Claude finishes", &["sy-dim", "sy-small"]));
+                    if self.chat.can_send_now(id) {
+                        let now = link_button("Send now");
+                        now.set_tooltip_text(Some("Hand this to Claude at its next step, without stopping the current turn"));
+                        let (chat, queued_id) = (Rc::downgrade(&self.chat), id.clone());
+                        now.connect_clicked(move |_| {
+                            if let Some(chat) = chat.upgrade() {
+                                chat.send_queued_now(&queued_id);
+                            }
+                        });
+                        queued.append(&now);
+                    }
                     let cancel = link_button("Cancel");
-                    cancel.set_tooltip_text(Some("Remove this message from the queue"));
+                    cancel.set_tooltip_text(Some("Remove from the queue and put the text back in the composer"));
                     let (w, queued_id) = (Rc::downgrade(self), id.clone());
                     cancel.connect_clicked(move |_| {
                         let Some(me) = w.upgrade() else { return };
-                        if let Some(text) = me.chat.cancel_queued(&queued_id) {
-                            if me.composer.text().trim().is_empty() {
-                                *me.chat.draft.borrow_mut() = Some(text);
-                                me.composer.render_state();
-                            }
+                        if let Some((text, images)) = me.chat.cancel_queued(&queued_id) {
+                            me.composer.put_back(&text, images);
                         }
                     });
                     queued.append(&cancel);
@@ -2032,6 +2055,8 @@ pub struct ChatComposer {
     stop: gtk::Button,
     send: gtk::Button,
     usage: gtk::MenuButton,
+    worktree: Rc<ComposerWorktree>,
+    auto_send: gtk::ToggleButton,
 }
 
 pub fn token_short(n: i64) -> String {
@@ -2108,6 +2133,10 @@ impl ChatComposer {
         bottom.add_css_class("sy-small");
         let left = hbox(6);
         bottom.append(&left);
+        let worktree = ComposerWorktree::new(tab.clone(), chat.clone());
+        let auto_send = auto_send_switch();
+        bottom.append(&worktree.toggle);
+        bottom.append(&auto_send);
         bottom.append(&spacer());
         let stop = gtk::Button::new();
         crate::icons::set_button_icon(&stop, "sy-stop-symbolic");
@@ -2127,6 +2156,7 @@ impl ChatComposer {
         widget.append(&completion_box);
         widget.append(&images_row);
         widget.append(&overlay);
+        widget.append(&worktree.status);
         widget.append(&bottom);
         let me = Rc::new(ChatComposer {
             widget,
@@ -2148,6 +2178,14 @@ impl ChatComposer {
             stop: stop.clone(),
             send: send.clone(),
             usage,
+            worktree,
+            auto_send,
+        });
+        let w = Rc::downgrade(&me);
+        me.worktree.on_change(move || {
+            if let Some(me) = w.upgrade() {
+                me.render_state();
+            }
         });
         let w = Rc::downgrade(&me);
         view.buffer().connect_changed(move |_| {
@@ -2226,10 +2264,13 @@ impl ChatComposer {
     }
 
     fn update_send(&self) {
-        self.send.set_sensitive(!self.text().trim().is_empty() || !self.images.borrow().is_empty());
+        self.send.set_sensitive(!self.worktree.creating() && (!self.text().trim().is_empty() || !self.images.borrow().is_empty()));
     }
 
     fn add_image(self: &Rc<Self>, img: ChatImage) {
+        if self.worktree.creating() {
+            return;
+        }
         self.images.borrow_mut().push(img);
         self.render_images();
         self.update_send();
@@ -2539,18 +2580,63 @@ impl ChatComposer {
     fn submit(self: &Rc<Self>) {
         let message = self.text();
         let images = self.images.borrow().clone();
-        if message.trim().is_empty() && images.is_empty() {
+        if (message.trim().is_empty() && images.is_empty()) || self.worktree.creating() {
             return;
         }
-        if !self.chat.running.get() {
-            app::get().claude.restart(&self.tab);
+        let w = Rc::downgrade(self);
+        let waits = self.worktree.wait_for_check(move || {
+            if let Some(me) = w.upgrade() {
+                me.submit();
+            }
+        });
+        if waits {
+            return;
         }
-        self.chat.send(&message, images);
+        self.completion.set(None);
+        self.completion_box.set_visible(false);
+        if self.worktree.on() {
+            return self.worktree.start((message, images), Default::default());
+        }
+        self.send_here(&message, images);
         self.view.buffer().set_text("");
         self.images.borrow_mut().clear();
         self.render_images();
-        self.completion.set(None);
-        self.completion_box.set_visible(false);
+    }
+
+    fn send_here(&self, message: &str, images: Vec<ChatImage>) {
+        if !self.chat.running.get() {
+            app::get().claude.restart(&self.tab);
+        }
+        self.chat.send(message, images);
+    }
+
+    fn suggest(self: &Rc<Self>, prompt: &str) {
+        if self.worktree.creating() {
+            return;
+        }
+        let (w, text) = (Rc::downgrade(self), prompt.to_string());
+        let waits = self.worktree.wait_for_check(move || {
+            if let Some(me) = w.upgrade() {
+                me.suggest(&text);
+            }
+        });
+        if waits {
+            return;
+        }
+        if self.worktree.on() {
+            let draft = (self.text(), self.images.borrow().clone());
+            return self.worktree.start((prompt.to_string(), vec![]), draft);
+        }
+        self.send_here(prompt, vec![]);
+    }
+
+    fn put_back(self: &Rc<Self>, text: &str, images: Vec<ChatImage>) {
+        if !text.is_empty() {
+            self.insert_saved(text);
+        }
+        self.images.borrow_mut().extend(images);
+        self.render_images();
+        self.update_send();
     }
 
     fn render_state(self: &Rc<Self>) {
@@ -2562,6 +2648,22 @@ impl ChatComposer {
             buffer.place_cursor(&buffer.end_iter());
             self.view.grab_focus();
         }
+        let draft_images = std::mem::take(&mut *c.draft_images.borrow_mut());
+        if !draft_images.is_empty() {
+            self.images.borrow_mut().extend(draft_images);
+            self.render_images();
+        }
+        self.worktree.update();
+        let creating = self.worktree.creating();
+        let locked = !self.view.is_sensitive();
+        for part in [self.view.upcast_ref::<gtk::Widget>(), self.images_row.upcast_ref(), self.left.upcast_ref()] {
+            part.set_sensitive(!creating);
+        }
+        if locked && !creating {
+            self.view.grab_focus();
+        }
+        self.auto_send.set_visible(c.has_conversation());
+        self.auto_send.set_active(crate::settings::read(|s| s.agents_auto_send_now));
         self.placeholder.set_text(if c.budget_paused.get() {
             "Paused at the cost limit — messages wait until you continue…"
         } else if c.queued_count() > 0 && !c.running.get() {

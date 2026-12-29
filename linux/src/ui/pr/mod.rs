@@ -7,6 +7,7 @@ pub mod sheets;
 pub mod stack_graph;
 pub mod stack_notes;
 pub mod stack_tab;
+pub mod wanted_merge;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -237,6 +238,17 @@ impl PrPage {
             None => false,
         });
         let w = Rc::downgrade(&me);
+        super::conversation_order::on_change(move |_| match w.upgrade() {
+            Some(me) => {
+                if let Some(c) = me.conversation.borrow().as_ref() {
+                    c.html.scroll_to_top_after_load();
+                }
+                me.model.rerender_html();
+                true
+            }
+            None => false,
+        });
+        let w = Rc::downgrade(&me);
         crate::theme::on_change(move |_| match w.upgrade() {
             Some(me) => {
                 me.model.rerender_html();
@@ -258,6 +270,7 @@ impl PrPage {
                 if self.model.tab.get() == PrTab::Files {
                     self.model.ensure_files();
                 }
+                wanted_merge::open(&self.model);
             }
             Change::Busy => {
                 self.status.update(self.model.last_updated.get(), self.model.loading.get() || self.model.busy.get(), self.model.refresh_error.borrow().clone());
@@ -266,7 +279,7 @@ impl PrPage {
             Change::Tab => self.show_tab(),
             Change::ScrollBottom => {
                 if let Some(c) = self.conversation.borrow().as_ref() {
-                    c.html.scroll_to_bottom_after_load();
+                    c.html.scroll_to_newest_after_load();
                 }
             }
             Change::FocusThread => {
@@ -441,6 +454,7 @@ impl PrPage {
         overlay.add_overlay(&next);
         overlay.set_vexpand(true);
         let widget = vbox(0);
+        widget.append(&super::conversation_order::switch());
         widget.append(&overlay);
         widget.append(&line());
         widget.append(&row);

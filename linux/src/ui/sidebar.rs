@@ -338,6 +338,7 @@ impl Sidebar {
         menu.item("Preferences", || ui_activate("preferences"));
         menu.item("Keyboard Shortcuts", || ui_activate("show-shortcuts"));
         menu.item("Welcome Tour", super::welcome::show);
+        menu.item(&super::whats_new::command(), super::whats_new::show);
         menu.item("Check for Updates…", || ui_activate("check-updates"));
         menu.item("Buy Me a Pizza…", || ui_activate("donate"));
         menu.item(&format!("About {}", brand::APP_NAME), || ui_activate("about"));
@@ -447,6 +448,14 @@ impl Sidebar {
             Some(me) => {
                 me.rebuild();
                 me.build_footer();
+                true
+            }
+            None => false,
+        });
+        let weak = Rc::downgrade(&me);
+        crate::jira::on_change(move |_| match weak.upgrade() {
+            Some(me) => {
+                me.schedule_rebuild();
                 true
             }
             None => false,
@@ -821,15 +830,21 @@ fn issue_items(filters: &[IssueFilter]) -> Vec<Item> {
     filters.iter().map(|f| item(Section::Issues(*f), f.title(), f.icon(), f.tint())).collect()
 }
 
+pub fn jira_item() -> Item {
+    item(Section::Jira, Section::Jira.title(), "sy-ticket-symbolic", "sky")
+}
+
 pub fn groups() -> Vec<Group> {
     let provider = app::provider();
     let agents = item(Section::Claude, "Agents", "sy-sparkles-symbolic", "coral");
+    let board = crate::jira::is_configured().then(jira_item);
     if provider.is_github() {
         let mut pulls = pull_items(&PrFilter::ALL);
         pulls.push(item(Section::MyPrsByRepo, "My PRs by project", "sy-folder-symbolic", "coral"));
+        pulls.push(item(Section::AllPrs, "All PRs", "sy-repo-symbolic", "teal"));
         pulls.push(item(Section::Stacks, "Stacks", "sy-stack-symbolic", "indigo"));
         return vec![
-            group(TOP, "", vec![item(Section::Overview, "Overview", "sy-gauge-symbolic", "sky"), item(Section::Notifications, "Notifications", "sy-bell-symbolic", "amber"), agents]),
+            group(TOP, "", [item(Section::Overview, "Overview", "sy-gauge-symbolic", "sky"), item(Section::Notifications, "Notifications", "sy-bell-symbolic", "amber"), agents].into_iter().chain(board).collect()),
             group("prs", "Pull requests", pulls),
             group("issues", "Issues", issue_items(&IssueFilter::ALL)),
             group("code", "Code", vec![item(Section::Repos, "Repositories", "sy-repo-symbolic", "teal"), item(Section::Projects, "Projects", "sy-project-symbolic", "indigo")]),
@@ -841,6 +856,7 @@ pub fn groups() -> Vec<Group> {
         top.push(item(Section::Notifications, inbox, "sy-bell-symbolic", "amber"));
     }
     top.push(agents);
+    top.extend(board);
     let mut pulls = pull_items(&caps.pull_filters);
     if caps.pull_filters.contains(&PrFilter::Mine) {
         pulls.push(item(Section::MyPrsByRepo, format!("My {}s by project", provider.request_short()), "sy-folder-symbolic", "coral"));

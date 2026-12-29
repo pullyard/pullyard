@@ -56,7 +56,7 @@ fn private_config() -> std::io::Result<PathBuf> {
     Ok(private)
 }
 
-fn keyring_reachable() -> bool {
+pub(crate) fn keyring_reachable() -> bool {
     if crate::util::is_flatpak() {
         return true;
     }
@@ -94,6 +94,7 @@ pub fn capture(name: &str) {
     let paintable = gtk::WidgetPaintable::new(Some(&window));
     let snapshot = gtk::Snapshot::new();
     paintable.snapshot(&snapshot, w as f64, h as f64);
+    crate::tour_lists::draw_popovers(&window, &snapshot);
     let Some(node) = snapshot.to_node() else {
         eprintln!("tour: {name}: nothing to draw");
         return;
@@ -120,7 +121,7 @@ pub fn close_dialog() {
     }
 }
 
-fn item_ref(var: &str, number: u32) -> ItemRef {
+pub(crate) fn item_ref(var: &str, number: u32) -> ItemRef {
     let spec = crate::brand::env_var(var).unwrap_or_else(|| format!("{}#{number}", crate::demo::repo().unwrap_or_else(|| "migueldeicaza/SwiftTerm".into())));
     let (repo, number) = spec.split_once('#').unwrap_or((spec.as_str(), "1"));
     let (owner, name) = repo.split_once('/').unwrap_or(("octocat", "Hello-World"));
@@ -134,27 +135,27 @@ enum Step {
     Shot(&'static str),
 }
 
-struct Plan {
+pub(crate) struct Plan {
     steps: Vec<Step>,
 }
 
 impl Plan {
-    fn wait(&mut self, ms: u64) -> &mut Self {
+    pub(crate) fn wait(&mut self, ms: u64) -> &mut Self {
         self.steps.push(Step::Wait(ms));
         self
     }
 
-    fn act(&mut self, f: impl FnOnce() + 'static) -> &mut Self {
+    pub(crate) fn act(&mut self, f: impl FnOnce() + 'static) -> &mut Self {
         self.steps.push(Step::Act(Box::new(f)));
         self
     }
 
-    fn until(&mut self, what: &'static str, ready: impl Fn() -> bool + 'static) -> &mut Self {
+    pub(crate) fn until(&mut self, what: &'static str, ready: impl Fn() -> bool + 'static) -> &mut Self {
         self.steps.push(Step::Until(what, Box::new(ready)));
         self
     }
 
-    fn shot(&mut self, name: &'static str) -> &mut Self {
+    pub(crate) fn shot(&mut self, name: &'static str) -> &mut Self {
         self.steps.push(Step::Shot(name));
         self
     }
@@ -190,7 +191,7 @@ impl Plan {
     }
 }
 
-fn find(within: &gtk::Widget, test: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+pub(crate) fn find(within: &gtk::Widget, test: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
     if !within.is_mapped() {
         return None;
     }
@@ -207,7 +208,7 @@ fn find(within: &gtk::Widget, test: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk
     None
 }
 
-fn shows(within: &gtk::Widget, text: &str) -> bool {
+pub(crate) fn shows(within: &gtk::Widget, text: &str) -> bool {
     find(within, &|w| w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text().contains(text))).is_some()
 }
 
@@ -605,6 +606,11 @@ pub fn run(_app: Rc<App>) {
             crate::ui::sidebar::edit(|l| *l = before.0);
         })
         .wait(600);
+    crate::tour_lists::plan(&mut p);
+    if JIRA.with(|j| matches!(*j.borrow(), Some(Ok(_)))) {
+        crate::tour_jira::plan(&mut p);
+    }
+    crate::tour_agents::plan(&mut p);
     p.act(app::set_smoke_logged_out).wait(2000).shot("18-login");
     p.act(|| crate::ui::login::select_provider(crate::git_accounts::GitProvider::Gitlab)).wait(800).shot("18b-login-gitlab");
     p.act(|| crate::ui::login::select_provider(crate::git_accounts::GitProvider::Bitbucket)).wait(800).shot("18c-login-bitbucket");
@@ -614,7 +620,7 @@ pub fn run(_app: Rc<App>) {
         println!("tour: done");
         finish(if complete && jira_ready { 0 } else { 1 });
     });
-    glib::timeout_add_local_once(Duration::from_secs(300), || {
+    glib::timeout_add_local_once(Duration::from_secs(420), || {
         eprintln!("tour: timed out");
         finish(3);
     });

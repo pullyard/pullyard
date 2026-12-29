@@ -12,10 +12,23 @@ use super::widgets::*;
 use crate::jira::{self, Changes, JiraIssue, JiraIssueLink, JiraTransition, StatusChange, TextPart};
 use crate::{rt, util};
 
+mod backlog;
+pub mod board;
+mod card;
+mod column;
+mod describe;
 mod detail;
+mod fields;
+mod implement;
 mod layout;
+mod people;
+mod pick;
+mod required;
+mod rows;
+mod states;
 
-pub use detail::{close_open, is_open};
+pub(crate) use detail::{edit_description, open_implement};
+pub use detail::is_open;
 
 const DESCRIPTION_LINES: i32 = 6;
 const DESCRIPTION_LIMIT: usize = 20_000;
@@ -27,6 +40,33 @@ thread_local! {
     static TABS: RefCell<Vec<std::rc::Weak<JiraTab>>> = const { RefCell::new(Vec::new()) };
     static STATUS_BUTTONS: RefCell<Vec<std::rc::Weak<StatusButton>>> = const { RefCell::new(Vec::new()) };
     static FOLLOW_UPS: RefCell<Vec<std::rc::Weak<MergeFollowUp>>> = const { RefCell::new(Vec::new()) };
+    static LISTENING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn close_open() {
+    required::close_forms();
+    detail::close_open();
+}
+
+fn listen() {
+    if LISTENING.with(|l| l.replace(true)) {
+        return;
+    }
+    jira::on_publish(|change| {
+        for tab in TABS.with(living) {
+            tab.adopt(change);
+        }
+        detail::status_changed(change);
+        for banner in FOLLOW_UPS.with(living) {
+            banner.status_changed(change);
+        }
+        true
+    });
+    jira::on_lock_change(|address| {
+        show_moving(address);
+        detail::lock_changed(address);
+        true
+    });
 }
 
 fn enlist<T>(list: &RefCell<Vec<std::rc::Weak<T>>>, item: &Rc<T>) {
@@ -649,6 +689,7 @@ impl JiraTab {
         me.update();
         LAST.with(|l| *l.borrow_mut() = Rc::downgrade(&me));
         TABS.with(|t| enlist(t, &me));
+        listen();
         me
     }
 
@@ -678,7 +719,7 @@ impl JiraTab {
                 me.return_focus(from.clone());
             }
         });
-        detail::open(issue, preferred, complete, on_closed);
+        detail::open(issue, preferred, complete, false, on_closed);
     }
 
     fn opener(self: &Rc<Self>) -> Rc<dyn Fn(JiraIssue)> {
@@ -1177,6 +1218,7 @@ impl MergeFollowUp {
             generation: Cell::new(0),
         });
         FOLLOW_UPS.with(|f| enlist(f, &me));
+        listen();
         me
     }
 
@@ -1330,9 +1372,10 @@ impl MergeFollowUp {
         *self.error.borrow_mut() = None;
         let (weak, address) = (Rc::downgrade(self), issue.url.clone());
         let (key, target) = (issue.key.clone(), t.to.clone());
-        start_move(issue, t, move |error| match error {
-            None => crate::app::toast(&format!("{key} moved to {target}")),
-            Some(error) => {
+        start_move(issue, t, move |moved| match moved {
+            Ok(true) => crate::app::toast(&format!("{key} moved to {target}")),
+            Ok(false) => {}
+            Err(error) => {
                 if let Some(me) = weak.upgrade().filter(|me| me.shows(&address)) {
                     *me.error.borrow_mut() = Some(error);
                     me.render();
@@ -1375,8 +1418,9 @@ struct StatusButton {
 impl StatusButton {
     fn show_moving(&self) {
         let moving = jira::is_moving(&self.address);
-        self.pill.dot.set_visible(!moving);
-        self.pill.busy.set_visible(moving);
+        let busy = moving && !detail::saves_field(&self.address);
+        self.pill.dot.set_visible(!busy);
+        self.pill.busy.set_visible(busy);
         if let Some(b) = self.button.upgrade() {
             b.set_sensitive(!moving);
         }
@@ -1402,29 +1446,14 @@ fn show_moving(address: &str) {
     }
 }
 
-fn start_move(issue: &JiraIssue, to: &JiraTransition, done: impl FnOnce(Option<String>) + 'static) {
-    if !jira::begin_move(&issue.url) {
-        return;
-    }
-    show_moving(&issue.url);
+fn start_move(issue: &JiraIssue, to: &JiraTransition, done: impl FnOnce(Result<bool, String>) + 'static) {
+    let Some(lock) = jira::lock_item(&issue.url) else { return };
     let (issue, to) = (issue.clone(), to.clone());
     rt::spawn_local(async move {
-        let result = jira::change_status(&issue, &to).await;
-        jira::end_move(&issue.url);
-        show_moving(&issue.url);
-        match result {
-            Ok(change) => {
-                done(None);
-                for tab in TABS.with(living) {
-                    tab.adopt(&change);
-                }
-                detail::status_changed(&change);
-                for banner in FOLLOW_UPS.with(living) {
-                    banner.status_changed(&change);
-                }
-            }
-            Err(error) => done(Some(error)),
-        }
+        let guide = required::Steps::alone();
+        let result = jira::change_status_with(&issue, &to, Some(guide.as_ref())).await;
+        drop(lock);
+        done(result.map(|change| change.is_some()));
     });
 }
 
@@ -1471,12 +1500,12 @@ fn status_menu(issue: &JiraIssue, show_error: Rc<dyn Fn(Option<String>)>) -> gtk
             show_error(None);
             let (status, show_error) = (Rc::downgrade(&status), show_error.clone());
             let address = issue.url.clone();
-            start_move(&issue, &to, move |error| {
+            start_move(&issue, &to, move |moved| {
                 for button in status.upgrade().into_iter().chain(status_buttons(&address).into_iter().rev()) {
                     button.take_free_focus();
                 }
-                if error.is_some() {
-                    show_error(error);
+                if let Err(error) = moved {
+                    show_error(Some(error));
                 }
             });
         })

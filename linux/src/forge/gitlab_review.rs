@@ -1132,7 +1132,7 @@ mod tests {
         let detail = stub.requests("GET", "/merge_requests/7").into_iter().next().unwrap();
         assert!(detail.url.contains("/api/v4/projects/group%2Fsub%2Fapp/merge_requests/7?render_html=true"), "{}", detail.url);
 
-        let html = crate::conversation_html::render_pr(&pr, crate::conversation_html::Look { dark: false, brand: false });
+        let html = crate::conversation_html::render_pr(&pr, crate::conversation_html::Look { dark: false, brand: false, newest_first: true });
         assert!(html.contains("started a thread"));
         assert!(html.contains("approved this merge request"));
         assert!(!html.contains("data-a=\"file\" data-id=\"\""));

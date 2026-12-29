@@ -601,6 +601,36 @@ button.jira-child:hover { background-color: alpha(@sy_text, 0.06); }
 .jira-progress trough, .jira-progress progress { min-height: 5px; border-radius: 3px; }
 .jira-progress trough { min-width: 120px; }
 .jira-progress progress { background-color: @sy_green; }
+.jira-column { background-color: @sy_sunken; border-radius: 12px; border: 1px solid transparent; }
+.jira-column.drop-target { border-color: alpha(@sy_accent, 0.55); }
+.jira-column-dot { border-radius: 999px; min-width: 8px; min-height: 8px; background-color: @sy_muted; }
+.jira-column-dot.sky { background-color: @sy_sky; }
+.jira-column-dot.green { background-color: @sy_green; }
+listview.jira-cards, listview.jira-backlog { background: none; }
+listview.jira-cards > row { padding: 0 8px 8px 8px; background: none; border-radius: 0; }
+listview.jira-cards > row:focus-visible { outline: none; }
+.jira-board-card { background-color: @sy_raised; border: 1px solid @sy_line; border-radius: 10px; padding: 10px 11px; }
+listview.jira-cards > row:hover .jira-board-card { border-color: alpha(@sy_text, 0.22); }
+listview.jira-cards > row:focus-visible .jira-board-card { outline: 2px solid @sy_accent; outline-offset: -1px; }
+.jira-board-card.drop-before { box-shadow: 0 -3px 0 0 @sy_accent; }
+.jira-board-card.drop-after { box-shadow: 0 3px 0 0 @sy_accent; }
+.jira-board-card.moving, .jira-backlog-row.moving { opacity: 0.55; }
+.jira-tag { background-color: alpha(@sy_text, 0.06); border-radius: 5px; padding: 1px 6px; }
+.jira-label { color: @sy_muted; }
+.jira-board-name { font-size: 1.2em; font-weight: 700; }
+button.jira-face { padding: 2px; min-width: 24px; min-height: 24px; }
+button.jira-face.selected { box-shadow: 0 0 0 2px @sy_accent; }
+button.jira-face.dim { opacity: 0.45; }
+button.jira-choice { padding: 6px 10px; font-weight: normal; }
+listview.jira-backlog { padding: 0 18px 18px 18px; }
+listview.jira-backlog > row { padding: 0; border-radius: 8px; }
+.jira-backlog-head { padding: 12px 10px 8px 10px; }
+.jira-backlog-row { padding: 0 12px; min-height: 40px; }
+.jira-backlog-note { padding: 10px 14px; }
+.jira-backlog-head.drop-target, .jira-backlog-row.drop-target, .jira-backlog-note.drop-target { background-color: alpha(@sy_accent, 0.10); }
+menubutton.jira-field > button { padding: 0; min-height: 0; border-radius: 999px; font-weight: normal; }
+.jira-editor { background-color: @sy_raised; border: 1px solid @sy_line; border-radius: 10px; }
+.jira-editor textview, .jira-editor text { background: none; }
 .sy-status { min-width: 220px; }
 .sy-unread-dot { background-color: @sy_sky; border-radius: 999px; min-width: 7px; min-height: 7px; }
 .sy-status-title { font-weight: 600; color: @sy_text; }

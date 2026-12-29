@@ -215,7 +215,11 @@ fn section_shortcut(s: Section) -> Option<&'static str> {
 fn go_to_commands() -> Vec<Command> {
     let mut out = vec![];
     if logged_in() {
-        for group in sidebar::groups() {
+        let mut groups = sidebar::groups();
+        if !crate::jira::is_configured() {
+            groups.push(sidebar::Group { key: "", title: String::new(), items: vec![sidebar::jira_item()] });
+        }
+        for group in groups {
             for item in group.items {
                 let section = item.section;
                 let mut c = Command::new(Group::GoTo, item.icon, item.tint, item.title, move || app::set_section(section)).detail(group.title.clone()).keywords("go open show");
@@ -341,6 +345,7 @@ fn action_commands() -> Vec<Command> {
         out.push(Command::new(Group::Actions, "zoom-original-symbolic", "muted", "Actual Size", || ui_activate("zoom-reset")).shortcut("Ctrl+0").keywords("text size zoom reset"));
     }
     out.push(Command::new(Group::Actions, "input-keyboard-symbolic", "muted", "Keyboard Shortcuts", || ui_activate("show-shortcuts")).shortcut("Ctrl+?").keywords("keys help"));
+    out.push(Command::new(Group::Actions, "sy-sparkles-symbolic", "sky", super::whats_new::command(), super::whats_new::show).keywords("changelog release notes version"));
     out.push(Command::new(Group::Actions, "sy-download-symbolic", "sky", "Check for Updates…", || ui_activate("check-updates")).keywords("version upgrade"));
     out.push(Command::new(Group::Actions, "help-about-symbolic", "muted", format!("About {}", brand::APP_NAME), || ui_activate("about")).keywords("version"));
     out

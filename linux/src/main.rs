@@ -1,5 +1,6 @@
 mod account_lock;
 mod activity;
+mod all_prs;
 mod api;
 mod app;
 mod auth;
@@ -8,12 +9,14 @@ mod brand;
 mod ci_fix;
 mod claude;
 mod close_loop;
+mod conversation_bots;
 mod conversation_html;
 mod demo;
 mod diagnostics;
 mod diff;
 mod diff_layout;
 mod drafts;
+mod fix_destination;
 mod fix_prompt;
 mod fixtures;
 mod forge;
@@ -39,11 +42,15 @@ mod smoke;
 mod stack;
 mod syntax;
 mod tour;
+mod tour_agents;
+mod tour_jira;
+mod tour_lists;
 mod text_zoom;
 mod theme;
 mod ui;
 mod updater;
 mod util;
+mod whats_new;
 
 fn webkit_sandbox_guard() {
     if std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some() || util::is_flatpak() {

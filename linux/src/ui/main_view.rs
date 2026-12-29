@@ -25,6 +25,7 @@ pub struct MainView {
     cache: RefCell<HashMap<String, gtk::Widget>>,
     claude_view: RefCell<Option<gtk::Widget>>,
     overview_view: RefCell<Option<gtk::Widget>>,
+    jira_view: RefCell<Option<gtk::Widget>>,
     routes: RefCell<Vec<(gtk::glib::WeakRef<adw::NavigationPage>, Route)>>,
     forward: RefCell<ForwardStack>,
 }
@@ -156,7 +157,7 @@ impl MainView {
         paned.set_wide_handle(false);
         split.set_content(Some(&paned));
 
-        let me = Rc::new(MainView { widget: split.upcast(), content, detail, nav, cache: RefCell::new(HashMap::new()), claude_view: RefCell::new(None), overview_view: RefCell::new(None), routes: RefCell::new(vec![]), forward: RefCell::new(ForwardStack::default()) });
+        let me = Rc::new(MainView { widget: split.upcast(), content, detail, nav, cache: RefCell::new(HashMap::new()), claude_view: RefCell::new(None), overview_view: RefCell::new(None), jira_view: RefCell::new(None), routes: RefCell::new(vec![]), forward: RefCell::new(ForwardStack::default()) });
         me.nav.connect_visible_page_notify(|_| {
             gtk::glib::idle_add_local_once(app::sync_actions);
         });
@@ -197,7 +198,7 @@ impl MainView {
             }
         };
         self.content.set_child(Some(&w));
-        self.content.set_visible(s != Section::Overview);
+        self.content.set_visible(!matches!(s, Section::Overview | Section::Jira));
         if s == Section::Overview {
             let existing = self.overview_view.borrow().clone();
             let ov = match existing {
@@ -210,6 +211,12 @@ impl MainView {
                 }
             };
             self.detail.set_visible_child(&ov);
+        } else if s == Section::Jira {
+            let view = self.jira_view.borrow_mut().get_or_insert_with(super::jira::board::build).clone();
+            if view.parent().is_none() {
+                self.detail.add_named(&view, Some("jira"));
+            }
+            self.detail.set_visible_child(&view);
         } else if s == Section::Claude {
             let existing = self.claude_view.borrow().clone();
             let cv = match existing {

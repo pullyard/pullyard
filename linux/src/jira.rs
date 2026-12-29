@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,8 +20,9 @@ mod agile;
 mod backlog;
 mod board;
 mod editing;
-mod entities;
+pub(crate) mod entities;
 mod family;
+mod implement;
 mod links;
 mod moves;
 mod store;
@@ -32,6 +34,7 @@ pub use backlog::*;
 pub use board::*;
 pub use editing::*;
 pub use family::*;
+pub use implement::*;
 pub use links::*;
 pub use moves::*;
 pub use store::*;
@@ -53,9 +56,14 @@ const CHILD_SEARCH_LEGACY: &str = "/rest/api/2/search";
 const ESCAPED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 static FIXTURE: OnceLock<Value> = OnceLock::new();
+static FIXTURE_HELD: AtomicBool = AtomicBool::new(false);
 
 pub fn set_fixture(json: &str) {
     let _ = FIXTURE.set(serde_json::from_str(json).unwrap_or(Value::Null));
+}
+
+pub fn hold_fixture_writes(held: bool) {
+    FIXTURE_HELD.store(held, Ordering::SeqCst);
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -331,7 +339,7 @@ pub fn base_url(site: &str) -> Option<String> {
 
 pub fn plain_text(html: &str) -> String {
     static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
-        [(r"(?i)<br\s*/?>", "\n"), (r"(?i)</(p|div|h[1-6]|tr|table|blockquote|pre)>", "\n"), (r"(?i)<li[^>]*>", "\n• "), (r"(?i)</t[dh]>", " · "), (r"(?i)<[^>]+>", "")]
+        [(r"(?i)<br\s*/?>", "\n"), (r"(?i)</[uo]l>(\s*</li>)", "$1"), (r"(?i)</[uo]l>", "\n"), (r"(?i)</(p|div|h[1-6]|tr|table|blockquote|pre)>", "\n"), (r"(?i)<li[^>]*>", "\n• "), (r"(?i)</t[dh]>", " · "), (r"(?i)<[^>]+>", "")]
             .into_iter()
             .map(|(p, r)| (Regex::new(p).expect("jira html regex"), r))
             .collect()
@@ -611,6 +619,12 @@ where
     Ok(Children { issues, truncated: more, failed: false })
 }
 
+async fn until_free(held: &AtomicBool) {
+    while held.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 fn fixture_answer(fixture: &Value, method: &str, path: &str) -> (u16, Vec<u8>) {
     if method == "GET" {
         return fixture_reply(fixture, path);
@@ -720,6 +734,9 @@ impl Client {
             return if (200..300).contains(&status) { Ok((status, bytes)) } else { Err(ApiError::with_status(explain(status, &bytes), status)) };
         }
         if let Some(fixture) = FIXTURE.get() {
+            if method != reqwest::Method::GET {
+                until_free(&FIXTURE_HELD).await;
+            }
             let (status, bytes) = fixture_answer(fixture, method.as_str(), path);
             if !(200..300).contains(&status) {
                 return Err(ApiError::with_status(explain(status, &bytes), status));
@@ -1744,6 +1761,23 @@ mod tests {
         assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-60").0, 503);
         assert_eq!(fixture_reply(&fixture, "/rest/api/2/issue/WEB-61").0, 404);
         assert_eq!(fixture_reply(&Value::Null, "/rest/api/2/myself").0, 404);
+    }
+
+    #[test]
+    fn text_after_a_list_starts_on_its_own_line() {
+        assert_eq!(plain_text("<ol><li>One</li><li>Two</li></ol><p>Design</p>"), "• One\n• Two\nDesign");
+        assert_eq!(plain_text("<ul><li>One<ul><li>Inner</li></ul></li><li>Two</li></ul>"), "• One\n• Inner\n• Two");
+    }
+
+    #[test]
+    fn a_held_write_waits_until_it_is_released() {
+        let held = AtomicBool::new(true);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            assert!(tokio::time::timeout(Duration::from_millis(20), until_free(&held)).await.is_err());
+            held.store(false, Ordering::SeqCst);
+            assert!(tokio::time::timeout(Duration::from_secs(5), until_free(&held)).await.is_ok());
+        });
     }
 
     #[test]

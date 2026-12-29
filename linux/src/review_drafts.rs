@@ -86,8 +86,8 @@ Title: {title}\n\
 {diff}</{diff_tag}>",
         number = pr.number,
         repo = repo.full(),
-        head = pr.head_ref_name,
-        base = pr.base_ref_name,
+        head = crate::fix_prompt::shown_name(&pr.head_ref_name),
+        base = crate::fix_prompt::shown_name(&pr.base_ref_name),
         title = pr.title,
     );
     Prompt { text, skipped }

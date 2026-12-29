@@ -2,7 +2,9 @@
   "/rest/api/2/myself": {
     "status": 200,
     "body": {
-      "displayName": "Alex Rivera"
+      "displayName": "Alex Rivera",
+      "accountId": "a-alex",
+      "accountType": "atlassian"
     }
   },
   "/rest/api/3/project/search": {
@@ -261,5 +263,1149 @@
         }
       ]
     }
+  },
+  "/rest/agile/1.0/board": {
+    "status": 200,
+    "body": {
+      "startAt": 0,
+      "maxResults": 50,
+      "isLast": true,
+      "values": [
+        {
+          "id": 1,
+          "name": "Web team",
+          "type": "scrum",
+          "location": {
+            "projectKey": "WEB",
+            "displayName": "Web (WEB)"
+          }
+        },
+        {
+          "id": 2,
+          "name": "Support",
+          "type": "kanban",
+          "location": {
+            "projectKey": "OPS",
+            "displayName": "Support (OPS)"
+          }
+        }
+      ]
+    }
+  },
+  "/rest/agile/1.0/board/1/configuration": {
+    "status": 200,
+    "body": {
+      "columnConfig": {
+        "columns": [
+          {
+            "name": "To Do",
+            "statuses": [
+              {
+                "id": "1"
+              }
+            ]
+          },
+          {
+            "name": "In Progress",
+            "statuses": [
+              {
+                "id": "3"
+              }
+            ]
+          },
+          {
+            "name": "In Review",
+            "statuses": [
+              {
+                "id": "4"
+              }
+            ]
+          },
+          {
+            "name": "Done",
+            "statuses": [
+              {
+                "id": "5"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "/rest/agile/1.0/board/1/sprint?state=active": {
+    "status": 200,
+    "body": {
+      "startAt": 0,
+      "maxResults": 50,
+      "isLast": true,
+      "values": [
+        {
+          "id": 11,
+          "name": "Web Sprint 11",
+          "state": "active",
+          "startDate": "2026-12-14T09:00:00.000Z",
+          "endDate": "2026-12-28T12:00:00.000Z",
+          "goal": "Search feels instant"
+        }
+      ]
+    }
+  },
+  "/rest/agile/1.0/board/1/sprint?state=active,future": {
+    "status": 200,
+    "body": {
+      "startAt": 0,
+      "maxResults": 50,
+      "isLast": true,
+      "values": [
+        {
+          "id": 11,
+          "name": "Web Sprint 11",
+          "state": "active",
+          "startDate": "2026-12-14T09:00:00.000Z",
+          "endDate": "2026-12-28T12:00:00.000Z",
+          "goal": "Search feels instant"
+        },
+        {
+          "id": 12,
+          "name": "Web Sprint 12",
+          "state": "future"
+        }
+      ]
+    }
+  },
+  "/rest/agile/1.0/board/1/sprint/11/issue": {
+    "status": 200,
+    "body": {
+      "startAt": 0,
+      "maxResults": 100,
+      "total": 9,
+      "issues": [
+        {
+          "key": "WEB-44",
+          "fields": {
+            "summary": "Debounce typing",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Sub-task",
+              "subtask": true
+            },
+            "priority": {
+              "id": "3",
+              "name": "Medium"
+            },
+            "assignee": {
+              "displayName": "Alex Rivera",
+              "accountId": "a-alex",
+              "accountType": "atlassian"
+            },
+            "labels": [
+              "search"
+            ],
+            "parent": {
+              "key": "WEB-42",
+              "fields": {
+                "summary": "Search shows results for an older query",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Story",
+                  "subtask": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "key": "WEB-47",
+          "fields": {
+            "summary": "Crash when the filter list is empty",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Bug",
+              "subtask": false
+            },
+            "priority": {
+              "id": "1",
+              "name": "Highest"
+            },
+            "assignee": null,
+            "labels": [
+              "crash"
+            ]
+          }
+        },
+        {
+          "key": "WEB-42",
+          "fields": {
+            "summary": "Search shows results for an older query",
+            "status": {
+              "id": "3",
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            },
+            "priority": {
+              "id": "2",
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Alex Rivera",
+              "accountId": "a-alex",
+              "accountType": "atlassian"
+            },
+            "labels": [
+              "search",
+              "frontend"
+            ],
+            "parent": {
+              "key": "WEB-1",
+              "fields": {
+                "summary": "Faster search",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Epic",
+                  "subtask": false
+                }
+              }
+            },
+            "subtasks": [
+              {
+                "key": "WEB-43",
+                "fields": {
+                  "summary": "Cancel stale requests",
+                  "status": {
+                    "id": "5",
+                    "name": "Done",
+                    "statusCategory": {
+                      "key": "done"
+                    }
+                  },
+                  "issuetype": {
+                    "name": "Sub-task",
+                    "subtask": true
+                  }
+                }
+              },
+              {
+                "key": "WEB-44",
+                "fields": {
+                  "summary": "Debounce typing",
+                  "status": {
+                    "id": "1",
+                    "name": "To Do",
+                    "statusCategory": {
+                      "key": "new"
+                    }
+                  },
+                  "issuetype": {
+                    "name": "Sub-task",
+                    "subtask": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "key": "WEB-45",
+          "fields": {
+            "summary": "Keep the filters when going back",
+            "status": {
+              "id": "3",
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Task",
+              "subtask": false
+            },
+            "priority": {
+              "id": "4",
+              "name": "Low"
+            },
+            "assignee": {
+              "displayName": "Sam Lee",
+              "accountId": "a-sam",
+              "accountType": "atlassian"
+            },
+            "labels": []
+          }
+        },
+        {
+          "key": "WEB-46",
+          "fields": {
+            "summary": "Sort results by date",
+            "status": {
+              "id": "4",
+              "name": "In Review",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            },
+            "priority": {
+              "id": "2",
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Alex Rivera",
+              "accountId": "a-alex",
+              "accountType": "atlassian"
+            },
+            "labels": [
+              "search"
+            ],
+            "parent": {
+              "key": "WEB-1",
+              "fields": {
+                "summary": "Faster search",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Epic",
+                  "subtask": false
+                }
+              }
+            },
+            "subtasks": [
+              {
+                "key": "WEB-55",
+                "fields": {
+                  "summary": "Date column",
+                  "status": {
+                    "id": "5",
+                    "name": "Done",
+                    "statusCategory": {
+                      "key": "done"
+                    }
+                  },
+                  "issuetype": {
+                    "name": "Sub-task",
+                    "subtask": true
+                  }
+                }
+              },
+              {
+                "key": "WEB-56",
+                "fields": {
+                  "summary": "Remember the order",
+                  "status": {
+                    "id": "5",
+                    "name": "Done",
+                    "statusCategory": {
+                      "key": "done"
+                    }
+                  },
+                  "issuetype": {
+                    "name": "Sub-task",
+                    "subtask": true
+                  }
+                }
+              },
+              {
+                "key": "WEB-57",
+                "fields": {
+                  "summary": "Keyboard control",
+                  "status": {
+                    "id": "3",
+                    "name": "In Progress",
+                    "statusCategory": {
+                      "key": "indeterminate"
+                    }
+                  },
+                  "issuetype": {
+                    "name": "Sub-task",
+                    "subtask": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "key": "WEB-48",
+          "fields": {
+            "summary": "[iOS] Search field loses focus",
+            "status": {
+              "id": "4",
+              "name": "In Review",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Bug",
+              "subtask": false
+            },
+            "priority": {
+              "id": "3",
+              "name": "Medium"
+            },
+            "assignee": {
+              "displayName": "Mia Chen",
+              "accountId": "a-mia",
+              "accountType": "atlassian"
+            },
+            "labels": [
+              "ios"
+            ]
+          }
+        },
+        {
+          "key": "WEB-49",
+          "fields": {
+            "summary": "Describe the search API",
+            "status": {
+              "id": "4",
+              "name": "In Review",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Task",
+              "subtask": false
+            },
+            "priority": {
+              "id": "5",
+              "name": "Lowest"
+            },
+            "assignee": {
+              "displayName": "Noah Kim",
+              "accountId": "a-noah",
+              "accountType": "atlassian"
+            },
+            "labels": []
+          }
+        },
+        {
+          "key": "WEB-43",
+          "fields": {
+            "summary": "Cancel stale requests",
+            "status": {
+              "id": "5",
+              "name": "Done",
+              "statusCategory": {
+                "key": "done"
+              }
+            },
+            "issuetype": {
+              "name": "Sub-task",
+              "subtask": true
+            },
+            "priority": {
+              "id": "3",
+              "name": "Medium"
+            },
+            "assignee": {
+              "displayName": "Alex Rivera",
+              "accountId": "a-alex",
+              "accountType": "atlassian"
+            },
+            "labels": [],
+            "parent": {
+              "key": "WEB-42",
+              "fields": {
+                "summary": "Search shows results for an older query",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Story",
+                  "subtask": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "key": "WEB-51",
+          "fields": {
+            "summary": "Show recent searches",
+            "status": {
+              "id": "5",
+              "name": "Done",
+              "statusCategory": {
+                "key": "done"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            },
+            "priority": {
+              "id": "4",
+              "name": "Low"
+            },
+            "assignee": {
+              "displayName": "Sam Lee",
+              "accountId": "a-sam",
+              "accountType": "atlassian"
+            },
+            "labels": [],
+            "parent": {
+              "key": "WEB-1",
+              "fields": {
+                "summary": "Faster search",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Epic",
+                  "subtask": false
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "/rest/agile/1.0/board/1/sprint/12/issue": {
+    "status": 200,
+    "body": {
+      "startAt": 0,
+      "maxResults": 100,
+      "total": 3,
+      "issues": [
+        {
+          "key": "WEB-52",
+          "fields": {
+            "summary": "Search inside comments",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            },
+            "priority": {
+              "id": "3",
+              "name": "Medium"
+            },
+            "assignee": {
+              "displayName": "Mia Chen",
+              "accountId": "a-mia",
+              "accountType": "atlassian"
+            },
+            "labels": [
+              "search"
+            ],
+            "parent": {
+              "key": "WEB-1",
+              "fields": {
+                "summary": "Faster search",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Epic",
+                  "subtask": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "key": "WEB-53",
+          "fields": {
+            "summary": "Load results in pages",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Task",
+              "subtask": false
+            },
+            "priority": {
+              "id": "2",
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Alex Rivera",
+              "accountId": "a-alex",
+              "accountType": "atlassian"
+            },
+            "labels": []
+          }
+        },
+        {
+          "key": "WEB-54",
+          "fields": {
+            "summary": "Wrong count on the empty page",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Bug",
+              "subtask": false
+            },
+            "priority": {
+              "id": "4",
+              "name": "Low"
+            },
+            "assignee": null,
+            "labels": []
+          }
+        }
+      ]
+    }
+  },
+  "/rest/agile/1.0/board/1/backlog": {
+    "status": 200,
+    "body": {
+      "startAt": 0,
+      "maxResults": 100,
+      "total": 5,
+      "issues": [
+        {
+          "key": "WEB-50",
+          "fields": {
+            "summary": "Release notes",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Task",
+              "subtask": false
+            },
+            "priority": {
+              "id": "3",
+              "name": "Medium"
+            },
+            "assignee": null,
+            "labels": []
+          }
+        },
+        {
+          "key": "WEB-61",
+          "fields": {
+            "summary": "Search by author",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            },
+            "priority": {
+              "id": "3",
+              "name": "Medium"
+            },
+            "assignee": null,
+            "labels": [
+              "search"
+            ],
+            "parent": {
+              "key": "WEB-1",
+              "fields": {
+                "summary": "Faster search",
+                "status": {
+                  "id": "3",
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "issuetype": {
+                  "name": "Epic",
+                  "subtask": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "key": "WEB-62",
+          "fields": {
+            "summary": "Export results",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Story",
+              "subtask": false
+            },
+            "priority": {
+              "id": "4",
+              "name": "Low"
+            },
+            "assignee": null,
+            "labels": []
+          }
+        },
+        {
+          "key": "WEB-63",
+          "fields": {
+            "summary": "Slow first search after start",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Bug",
+              "subtask": false
+            },
+            "priority": {
+              "id": "2",
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Sam Lee",
+              "accountId": "a-sam",
+              "accountType": "atlassian"
+            },
+            "labels": []
+          }
+        },
+        {
+          "key": "WEB-64",
+          "fields": {
+            "summary": "Remove the old search page",
+            "status": {
+              "id": "1",
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "issuetype": {
+              "name": "Task",
+              "subtask": false
+            },
+            "priority": {
+              "id": "5",
+              "name": "Lowest"
+            },
+            "assignee": null,
+            "labels": []
+          }
+        }
+      ]
+    }
+  },
+  "/rest/api/2/issue/WEB-44/transitions": {
+    "status": 200,
+    "body": {
+      "transitions": [
+        {
+          "id": "21",
+          "name": "In Progress",
+          "to": {
+            "id": "3",
+            "name": "In Progress",
+            "statusCategory": {
+              "key": "indeterminate"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "POST /rest/api/2/issue/WEB-44/transitions": {
+    "status": 204,
+    "body": null
+  },
+  "/rest/api/2/issue/WEB-45/transitions": {
+    "status": 200,
+    "body": {
+      "transitions": [
+        {
+          "id": "31",
+          "name": "In Review",
+          "to": {
+            "id": "4",
+            "name": "In Review",
+            "statusCategory": {
+              "key": "indeterminate"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "/rest/api/2/issue/WEB-46/transitions": {
+    "status": 200,
+    "body": {
+      "transitions": [
+        {
+          "id": "41",
+          "name": "In Progress",
+          "to": {
+            "id": "3",
+            "name": "In Progress",
+            "statusCategory": {
+              "key": "indeterminate"
+            }
+          }
+        },
+        {
+          "id": "51",
+          "name": "Done",
+          "to": {
+            "id": "5",
+            "name": "Done",
+            "statusCategory": {
+              "key": "done"
+            }
+          },
+          "fields": {
+            "resolution": {
+              "name": "Resolution",
+              "required": true,
+              "hasDefaultValue": false,
+              "schema": {
+                "type": "resolution"
+              },
+              "allowedValues": [
+                {
+                  "id": "1",
+                  "name": "Done"
+                },
+                {
+                  "id": "2",
+                  "name": "Won’t do"
+                },
+                {
+                  "id": "3",
+                  "name": "Duplicate"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "/rest/api/2/issue/WEB-46": {
+    "status": 200,
+    "body": {
+      "key": "WEB-46",
+      "fields": {
+        "summary": "Sort results by date",
+        "status": {
+          "id": "4",
+          "name": "In Review",
+          "statusCategory": {
+            "key": "indeterminate"
+          }
+        },
+        "issuetype": {
+          "name": "Story",
+          "subtask": false
+        },
+        "priority": {
+          "id": "2",
+          "name": "High"
+        },
+        "assignee": {
+          "displayName": "Alex Rivera",
+          "accountId": "a-alex",
+          "accountType": "atlassian"
+        },
+        "labels": [
+          "search"
+        ],
+        "parent": {
+          "key": "WEB-1",
+          "fields": {
+            "summary": "Faster search",
+            "status": {
+              "id": "3",
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Epic",
+              "subtask": false
+            }
+          }
+        },
+        "subtasks": [
+          {
+            "key": "WEB-55",
+            "fields": {
+              "summary": "Date column",
+              "status": {
+                "id": "5",
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "issuetype": {
+                "name": "Sub-task",
+                "subtask": true
+              }
+            }
+          },
+          {
+            "key": "WEB-56",
+            "fields": {
+              "summary": "Remember the order",
+              "status": {
+                "id": "5",
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "issuetype": {
+                "name": "Sub-task",
+                "subtask": true
+              }
+            }
+          },
+          {
+            "key": "WEB-57",
+            "fields": {
+              "summary": "Keyboard control",
+              "status": {
+                "id": "3",
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "issuetype": {
+                "name": "Sub-task",
+                "subtask": true
+              }
+            }
+          }
+        ],
+        "reporter": {
+          "displayName": "Sam Lee",
+          "accountId": "a-sam",
+          "accountType": "atlassian"
+        },
+        "description": "Results are in the order the server sends them.\n\n# Add a control above the list\n# Newest first by default\n\nDesign: [the sketch|https://www.figma.com/file/demo/search]"
+      },
+      "renderedFields": {
+        "description": "<p>Results are in the order the server sends them.</p><ol><li>Add a control above the list</li><li>Newest first by default</li></ol><p>Design: <a href=\"https://www.figma.com/file/demo/search\">the sketch</a></p>"
+      }
+    }
+  },
+  "children:WEB-46": {
+    "status": 200,
+    "body": {
+      "issues": [
+        {
+          "key": "WEB-55",
+          "fields": {
+            "summary": "Date column",
+            "status": {
+              "id": "5",
+              "name": "Done",
+              "statusCategory": {
+                "key": "done"
+              }
+            },
+            "issuetype": {
+              "name": "Sub-task",
+              "subtask": true
+            }
+          }
+        },
+        {
+          "key": "WEB-56",
+          "fields": {
+            "summary": "Remember the order",
+            "status": {
+              "id": "5",
+              "name": "Done",
+              "statusCategory": {
+                "key": "done"
+              }
+            },
+            "issuetype": {
+              "name": "Sub-task",
+              "subtask": true
+            }
+          }
+        },
+        {
+          "key": "WEB-57",
+          "fields": {
+            "summary": "Keyboard control",
+            "status": {
+              "id": "3",
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "issuetype": {
+              "name": "Sub-task",
+              "subtask": true
+            }
+          }
+        }
+      ],
+      "isLast": true
+    }
+  },
+  "/rest/api/2/issue/WEB-46/editmeta": {
+    "status": 200,
+    "body": {
+      "fields": {
+        "assignee": {
+          "required": false
+        },
+        "reporter": {
+          "required": true
+        },
+        "description": {
+          "required": false
+        },
+        "priority": {
+          "required": true,
+          "allowedValues": [
+            {
+              "id": "1",
+              "name": "Highest"
+            },
+            {
+              "id": "2",
+              "name": "High"
+            },
+            {
+              "id": "3",
+              "name": "Medium"
+            },
+            {
+              "id": "4",
+              "name": "Low"
+            },
+            {
+              "id": "5",
+              "name": "Lowest"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "/rest/agile/1.0/issue/WEB-46": {
+    "status": 200,
+    "body": {
+      "key": "WEB-46",
+      "fields": {
+        "sprint": {
+          "id": 11,
+          "name": "Web Sprint 11",
+          "state": "active",
+          "startDate": "2026-12-14T09:00:00.000Z",
+          "endDate": "2026-12-28T12:00:00.000Z",
+          "goal": "Search feels instant",
+          "originBoardId": 1
+        }
+      }
+    }
+  },
+  "/rest/api/2/user/assignable/search": {
+    "status": 200,
+    "body": [
+      {
+        "displayName": "Alex Rivera",
+        "accountId": "a-alex",
+        "accountType": "atlassian"
+      },
+      {
+        "displayName": "Sam Lee",
+        "accountId": "a-sam",
+        "accountType": "atlassian"
+      },
+      {
+        "displayName": "Mia Chen",
+        "accountId": "a-mia",
+        "accountType": "atlassian"
+      },
+      {
+        "displayName": "Noah Kim",
+        "accountId": "a-noah",
+        "accountType": "atlassian"
+      }
+    ]
   }
 }

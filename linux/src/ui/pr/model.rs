@@ -1203,7 +1203,12 @@ impl PrModel {
         let Some(pr) = self.current() else { return false };
         self.invalidate_stack();
         let r = self.r.clone();
-        self.run(true, move |b| async move { b.merge(&r, &pr, &method, title, body, delete_branch).await }).await
+        let url = pr.url.clone();
+        let merged = self.run(true, move |b| async move { b.merge(&r, &pr, &method, title, body, delete_branch).await }).await;
+        if merged {
+            crate::notify::merged_here(&url);
+        }
+        merged
     }
 
     pub async fn enable_auto_merge(self: Rc<Self>, method: String) -> bool {

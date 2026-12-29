@@ -148,11 +148,13 @@ pub enum Section {
     Notifications,
     Prs(PrFilter),
     MyPrsByRepo,
+    AllPrs,
     Stacks,
     Issues(IssueFilter),
     Repos,
     Projects,
     Claude,
+    Jira,
 }
 
 impl Section {
@@ -162,11 +164,13 @@ impl Section {
             Section::Notifications => "notifications".into(),
             Section::Prs(f) => format!("prs/{}", f.key()),
             Section::MyPrsByRepo => "prs/byProject".into(),
+            Section::AllPrs => "prs/all".into(),
             Section::Stacks => "stacks".into(),
             Section::Issues(f) => format!("issues/{}", f.key()),
             Section::Repos => "repos".into(),
             Section::Projects => "projects".into(),
             Section::Claude => "claude".into(),
+            Section::Jira => "jira".into(),
         }
     }
 
@@ -176,12 +180,14 @@ impl Section {
             (Some("overview"), _) => Some(Section::Overview),
             (Some("notifications"), _) => Some(Section::Notifications),
             (Some("prs"), Some("byProject")) => Some(Section::MyPrsByRepo),
+            (Some("prs"), Some("all")) => Some(Section::AllPrs),
             (Some("prs"), Some(f)) => Some(Section::Prs(PrFilter::from_key(f).unwrap_or(PrFilter::ReviewRequested))),
             (Some("stacks"), _) => Some(Section::Stacks),
             (Some("issues"), Some(f)) => Some(Section::Issues(IssueFilter::from_key(f).unwrap_or(IssueFilter::Assigned))),
             (Some("repos"), _) => Some(Section::Repos),
             (Some("projects"), _) => Some(Section::Projects),
             (Some("claude"), _) => Some(Section::Claude),
+            (Some("jira"), _) => Some(Section::Jira),
             _ => None,
         }
     }
@@ -192,12 +198,18 @@ impl Section {
             Section::Notifications => "Notifications".into(),
             Section::Prs(f) => f.title().into(),
             Section::MyPrsByRepo => "My PRs by project".into(),
+            Section::AllPrs => "All PRs".into(),
             Section::Stacks => "Stacks".into(),
             Section::Issues(f) => format!("Issues: {}", f.title()),
             Section::Repos => "Repositories".into(),
             Section::Projects => "Projects".into(),
             Section::Claude => "Agents".into(),
+            Section::Jira => "Jira board".into(),
         }
+    }
+
+    pub fn fills_window(&self) -> bool {
+        matches!(self, Section::Claude | Section::Overview | Section::Jira)
     }
 }
 
@@ -248,11 +260,11 @@ pub struct App {
     main: RefCell<Option<Rc<ui::main_view::MainView>>>,
     poll: RefCell<Option<glib::SourceId>>,
     pr_models: RefCell<Vec<(ItemRef, Rc<PrModel>)>>,
-    splash_done: Cell<bool>,
+    pub splash_done: Cell<bool>,
     held: Cell<bool>,
     smoke: Cell<bool>,
     pending_url: RefCell<Option<String>>,
-    pending_activity: RefCell<Option<(String, String)>>,
+    pending_activity: RefCell<Option<crate::activity::Target>>,
     lockable: Cell<bool>,
     pub claude: Rc<Workspace>,
 }
@@ -347,8 +359,8 @@ pub fn caps_allow(caps: &ForgeCapabilities, s: Section) -> bool {
         Section::Issues(f) => caps.issue_filters.contains(&f),
         Section::Notifications => caps.has_inbox(),
         Section::Repos => caps.repositories,
-        Section::Claude => true,
-        Section::Overview | Section::Projects | Section::Stacks => false,
+        Section::Claude | Section::Jira => true,
+        Section::Overview | Section::Projects | Section::Stacks | Section::AllPrs => false,
     }
 }
 
@@ -515,7 +527,7 @@ pub fn set_section(s: Section) {
     }
     {
         let mut st = a.state.borrow_mut();
-        if old != Section::Claude && old != Section::Overview {
+        if !old.fills_window() {
             st.last_list_section = Some(old);
         }
         st.section = s;
@@ -543,9 +555,9 @@ pub fn open(route: Route, push: bool) {
         return;
     }
     let section = a.state.borrow().section;
-    if section == Section::Claude || section == Section::Overview {
+    if section.fills_window() {
         let last = a.state.borrow().last_list_section;
-        let target = match last.filter(|s| *s != Section::Claude && *s != Section::Overview && section_allowed(*s)) {
+        let target = match last.filter(|s| !s.fills_window() && section_allowed(*s)) {
             Some(s) => s,
             None if section_allowed(Section::Prs(PrFilter::Mine)) => Section::Prs(PrFilter::Mine),
             None => first_section(&forge_caps()),
@@ -570,7 +582,7 @@ pub fn open(route: Route, push: bool) {
 
 pub fn visible_route() -> Option<Route> {
     let a = try_get()?;
-    if matches!(a.state.try_borrow().ok()?.section, Section::Claude | Section::Overview) {
+    if a.state.try_borrow().ok()?.section.fills_window() {
         return None;
     }
     let main = a.main.try_borrow().ok()?.clone()?;
@@ -589,7 +601,7 @@ pub fn sync_actions() {
         }
     }
     if let Some(action) = a.gtk_app.lookup_action("forward").and_downcast::<gio::SimpleAction>() {
-        let can = !window && a.state.try_borrow().is_ok_and(|s| s.phase == Phase::LoggedIn && s.section != Section::Claude) && a.main.try_borrow().ok().and_then(|m| m.clone()).is_some_and(|m| m.can_forward());
+        let can = !window && a.state.try_borrow().is_ok_and(|s| s.phase == Phase::LoggedIn && !matches!(s.section, Section::Claude | Section::Jira)) && a.main.try_borrow().ok().and_then(|m| m.clone()).is_some_and(|m| m.can_forward());
         action.set_enabled(can);
     }
 }
@@ -842,7 +854,7 @@ impl App {
         let Some(stored) = settings::read(|st| st.nav_route.clone()) else { return };
         let account = cache_account();
         let mut s = self.state.borrow_mut();
-        if s.api.is_none() || s.route.is_some() || matches!(s.section, Section::Claude | Section::Overview) {
+        if s.api.is_none() || s.route.is_some() || s.section.fills_window() {
             return;
         }
         s.route = crate::nav_memory::decode(&stored, &account);
@@ -876,14 +888,14 @@ impl App {
             if let Some(url) = url {
                 me.handle_url(&url);
             }
-            if let Some((account, url)) = activity {
-                crate::notify::open(&account, &url);
+            if let Some(target) = activity {
+                crate::notify::open(target);
             }
         });
     }
 
-    pub fn queue_activity(&self, account: &str, url: &str) {
-        *self.pending_activity.borrow_mut() = Some((account.to_string(), url.to_string()));
+    pub fn queue_activity(&self, target: crate::activity::Target) {
+        *self.pending_activity.borrow_mut() = Some(target);
     }
 
     pub fn flush_drafts(&self) {
@@ -1503,11 +1515,17 @@ impl App {
         if let Some(b) = &badges {
             self.apply_review_requests(b.rr.nodes.clone(), b.rr.issue_count);
             let mut s = self.state.borrow_mut();
-            s.my_prs = b.mine.nodes.clone();
+            s.my_prs = b.mine.nodes.iter().take(10).cloned().collect();
             s.my_pr_count = b.mine.issue_count;
         }
         if cache_account() == account {
-            crate::notify::observe(&account, badges.as_ref().map(|b| b.rr.nodes.as_slice()), badges.as_ref().map(|b| b.rr.issue_count).unwrap_or(0), badges.as_ref().map(|b| b.mine.nodes.as_slice()));
+            crate::notify::observe(
+                &account,
+                badges.as_ref().map(|b| b.rr.nodes.as_slice()),
+                badges.as_ref().map(|b| b.rr.issue_count).unwrap_or(0),
+                badges.as_ref().map(|b| b.mine.nodes.as_slice()),
+                badges.as_ref().map(|b| b.mine.issue_count).unwrap_or(0),
+            );
         }
         let a2 = api.clone();
         if let Ok(n) = crate::rt::run(async move { a2.unread_notification_count(force).await }).await {
@@ -1554,7 +1572,7 @@ impl App {
             }
         }
         if current(&self) {
-            crate::notify::observe(&cache_account(), seen_reviews.as_deref(), seen_reviews.as_ref().map(|r| r.len() as i64).unwrap_or(0), seen_mine.as_deref());
+            crate::notify::observe(&cache_account(), seen_reviews.as_deref(), seen_reviews.as_ref().map(|r| r.len() as i64).unwrap_or(0), seen_mine.as_deref(), seen_mine.as_ref().map(|r| r.len() as i64).unwrap_or(0));
         }
         let unread = if caps.has_inbox() {
             let f = forge.clone();
@@ -1702,6 +1720,7 @@ impl App {
                 (Some("stacks"), _) => Some(Section::Stacks),
                 (Some("claude"), _) => Some(Section::Claude),
                 (Some("prs"), Some("byProject")) => Some(Section::MyPrsByRepo),
+                (Some("prs"), Some("all")) => Some(Section::AllPrs),
                 (Some("prs"), f) => Some(Section::Prs(f.and_then(PrFilter::from_key).unwrap_or(PrFilter::ReviewRequested))),
                 (Some("issues"), f) => Some(Section::Issues(f.and_then(IssueFilter::from_key).unwrap_or(IssueFilter::Assigned))),
                 _ => None,
@@ -2050,6 +2069,7 @@ pub fn run(smoke: bool) -> glib::ExitCode {
             return;
         }
         crate::rt::spawn_local(crate::updater::check_on_launch());
+        crate::rt::spawn_local(ui::whats_new::check_on_launch());
         crate::updater::on_present(|_| {
             ui::update::show(false);
             true
@@ -2136,7 +2156,7 @@ mod tests {
 
     #[test]
     fn section_keys_round_trip() {
-        let mut all = vec![Section::Notifications, Section::MyPrsByRepo, Section::Stacks, Section::Repos, Section::Projects, Section::Claude];
+        let mut all = vec![Section::Notifications, Section::MyPrsByRepo, Section::AllPrs, Section::Stacks, Section::Repos, Section::Projects, Section::Claude, Section::Jira];
         all.extend(PrFilter::ALL.into_iter().map(Section::Prs));
         all.extend(IssueFilter::ALL.into_iter().map(Section::Issues));
         for s in all {

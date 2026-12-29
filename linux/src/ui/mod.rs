@@ -1,13 +1,17 @@
 pub mod accounts;
+pub mod all_prs;
 pub mod claude;
 pub mod code_view;
 pub mod commit;
 pub mod composer;
 pub mod diagnostics;
+pub mod conversation_order;
 pub mod dialogs;
 pub mod empty_state;
 pub mod empty_copy;
 pub mod fix_claude;
+pub mod fix_session;
+pub mod fix_worktree;
 pub mod forge_inbox;
 pub mod forge_list;
 pub mod forge_view;
@@ -39,7 +43,9 @@ pub mod tabstrip;
 pub mod unlock;
 pub mod update;
 pub mod welcome;
+pub mod whats_new;
 pub mod widgets;
+pub mod worktree_dialogs;
 
 use crate::api::models::Route;
 

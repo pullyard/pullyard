@@ -863,8 +863,8 @@ impl PrDetail {
             send.append(&label_with("Send to this session", &["sy-muted", "sy-small", "sy-bold"]));
             if let Some(fix) = fix_prompt::latest(&pr) {
                 let b = icon_label_button("sy-sparkles-symbolic", &format!("Fix prompt by @{}", fix.author));
-                let (t, p) = (tab.clone(), pr.clone());
-                b.connect_clicked(move |_| app::get().claude.send(&fix_prompt::wrap(&fix, &p, &FixOptions::default()), Some(t.clone()), false));
+                let (t, p, r) = (tab.clone(), pr.clone(), self.r.repo.clone());
+                b.connect_clicked(move |_| app::get().claude.send(&fix_prompt::wrap(&fix, &p, &r, &FixOptions::default()), Some(t.clone()), false));
                 send.append(&b);
             }
             let b = icon_label_button("sy-comment-symbolic", &format!("Unresolved comments ({})", unresolved.len()));

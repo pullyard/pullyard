@@ -128,6 +128,7 @@ pub fn run(_app: Rc<App>) {
         Section::Prs(PrFilter::Mentioned),
         Section::Prs(PrFilter::Reviewed),
         Section::MyPrsByRepo,
+        Section::AllPrs,
         Section::Stacks,
         Section::Issues(IssueFilter::Assigned),
         Section::Issues(IssueFilter::Mine),
@@ -136,6 +137,7 @@ pub fn run(_app: Rc<App>) {
         Section::Repos,
         Section::Projects,
         Section::Claude,
+        Section::Jira,
         Section::Prs(PrFilter::Mine),
     ];
     for s in sections {
@@ -373,6 +375,8 @@ pub fn run(_app: Rc<App>) {
         }
     });
     step(next(300), "fix with claude sheet", move || crate::ui::fix_claude::show(pr()));
+    step(next(300), "fix sheet sessions", crate::ui::fix_claude::preview_sessions);
+    step(next(300), "fix sheet worktrees", || crate::ui::fix_claude::preview_worktrees("/tmp", crate::tour_lists::worktrees()));
     step(next(300), "job log sheet", move || {
         let m = pr();
         let c = m.pr.borrow().as_ref().map(|p| p.checks()[0].clone());
@@ -398,7 +402,41 @@ pub fn run(_app: Rc<App>) {
         crate::settings::update(|s| s.appearance = "auto".into());
         crate::theme::apply();
     });
+    step(next(300), "all prs picker", || {
+        crate::tour::close_dialog();
+        crate::ui::all_prs::begin_preview(crate::tour_lists::projects(), &[]);
+        app::set_section(Section::AllPrs);
+    });
+    step(next(400), "all prs list", || {
+        crate::ui::lists::set_preview(Some(crate::tour_lists::pulls()));
+        crate::ui::all_prs::begin_preview(crate::tour_lists::projects(), &["acme/web", "acme/api"]);
+    });
+    step(next(400), "all prs authors", || {
+        if let Some(p) = crate::ui::all_prs::last() {
+            p.hide_panels();
+            p.show_authors();
+        }
+    });
+    step(next(400), "all prs close", || {
+        crate::ui::all_prs::end_preview();
+        crate::ui::lists::set_preview(None);
+        app::set_section(Section::Prs(PrFilter::Mine));
+    });
+    step(next(300), "conversation order and bots", move || {
+        app::select(Some(Route::Pr(ItemRef { repo: RepoRef::new("octocat", "Hello-World"), number: 1 })));
+        pr().set_tab(PrTab::Conversation);
+        for on in [false, true] {
+            crate::ui::conversation_order::set_newest_first(on);
+            crate::ui::html::set_hide_bots(!on);
+        }
+    });
+    step(next(300), "whats new", || crate::ui::whats_new::preview(crate::tour_lists::release()));
+    step(next(400), "whats new latest", || {
+        crate::tour::close_dialog();
+        crate::ui::whats_new::show();
+    });
     step(next(300), "sidebar customised", || {
+        crate::tour::close_dialog();
         crate::ui::sidebar::edit(|l| {
             l.rename("prs/mine", "My work", "Created by me");
             l.set_hidden("prs/mentioned", true);
@@ -544,6 +582,7 @@ pub fn run(_app: Rc<App>) {
         step(next(250), "forge section", move || app::set_section(s));
     }
     step(next(250), "forge claude section", || app::set_section(Section::Claude));
+    step(next(250), "forge jira section", || app::set_section(Section::Jira));
     step(next(300), "account menu", || {
         crate::ui::accounts::menu();
     });
