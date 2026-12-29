@@ -276,11 +276,13 @@ impl Page {
 
         let host = vbox(0);
         host.set_vexpand(true);
-        let (root, header, title) = toolbar_page("All pull requests", "", &host);
+        let content = vbox(0);
+        content.append(&chips);
+        content.append(&author_row);
+        content.append(&host);
+        let (root, header, title) = toolbar_page("All pull requests", "", &content);
         header.set_show_end_title_buttons(false);
         header.pack_end(&projects);
-        root.add_top_bar(&chips);
-        root.add_top_bar(&author_row);
 
         let me = Rc::new(Page {
             root,
