@@ -259,6 +259,7 @@
   <data name="CiFix_IntroOne" xml:space="preserve"><value>1 check failing on {0} — its job log, annotations and check output go into the prompt</value></data>
   <data name="CiFix_Launched" xml:space="preserve"><value>Fix launched in {0} · {1}</value></data>
   <data name="CiFix_LinkOnly" xml:space="preserve"><value>link only</value></data>
+  <data name="CiFix_LoadedAfter" xml:space="preserve"><value>Logs loaded after your edit — Reset to include them</value></data>
   <data name="CiFix_Loading" xml:space="preserve"><value>loading…</value></data>
   <data name="CiFix_LogExpired" xml:space="preserve"><value>log expired</value></data>
   <data name="CiFix_LogForbidden" xml:space="preserve"><value>no access to the log</value></data>
@@ -269,6 +270,7 @@
   <data name="CiFix_OpenSession" xml:space="preserve"><value>Open the agent session</value></data>
   <data name="CiFix_RowHelp" xml:space="preserve"><value>Send this check's log and the PR context to an agent</value></data>
   <data name="CiFix_Showing" xml:space="preserve"><value>Showing {0} of {1} failing checks</value></data>
+  <data name="CiFix_StillLoading" xml:space="preserve"><value>Logs still loading — your edit won’t include them</value></data>
   <data name="CiFix_Summary" xml:space="preserve"><value>check summary</value></data>
   <data name="CiFix_Untrusted" xml:space="preserve"><value>Log excerpts are marked as untrusted data in the prompt, so the agent treats them as information, not instructions.</value></data>
   <data name="Ci_Failed" xml:space="preserve"><value>Checks failed</value></data>
@@ -614,9 +616,11 @@
   <data name="Fix_Commit" xml:space="preserve"><value>Commit</value></data>
   <data name="Fix_Copy" xml:space="preserve"><value>Copy</value></data>
   <data name="Fix_Edited" xml:space="preserve"><value>edited</value></data>
+  <data name="Fix_ExistingSession" xml:space="preserve"><value>Existing session</value></data>
   <data name="Fix_FromComments" xml:space="preserve"><value>Build from comments ({0})</value></data>
   <data name="Fix_General" xml:space="preserve"><value>General review feedback ({0})</value></data>
   <data name="Fix_Launch" xml:space="preserve"><value>Launch</value></data>
+  <data name="Fix_LoadingSessions" xml:space="preserve"><value>Loading sessions…</value></data>
   <data name="Fix_Looking" xml:space="preserve"><value>Looking for a local clone of {0}…</value></data>
   <data name="Fix_MenuChecks" xml:space="preserve"><value>Failing checks</value></data>
   <data name="Fix_MenuChecksN" xml:space="preserve"><value>Failing checks ({0})</value></data>
@@ -624,21 +628,40 @@
   <data name="Fix_MenuCommentsN" xml:space="preserve"><value>Review comments ({0})</value></data>
   <data name="Fix_MenuConflicts" xml:space="preserve"><value>Conflicts</value></data>
   <data name="Fix_Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="Fix_NewSession" xml:space="preserve"><value>New session</value></data>
   <data name="Fix_NoClone" xml:space="preserve"><value>No local clone found</value></data>
   <data name="Fix_NoPrompt" xml:space="preserve"><value>No Fix prompt in this PR — built from unresolved comments</value></data>
+  <data name="Fix_NoSessions" xml:space="preserve"><value>No open agent sessions and no past sessions for this repository</value></data>
   <data name="Fix_NoUnresolved" xml:space="preserve"><value>No unresolved comments</value></data>
   <data name="Fix_None" xml:space="preserve"><value>None</value></data>
+  <data name="Fix_Open" xml:space="preserve"><value>Open</value></data>
   <data name="Fix_OpenIn" xml:space="preserve"><value>Open in</value></data>
+  <data name="Fix_OtherFolder" xml:space="preserve"><value>This session works in {0}</value></data>
   <data name="Fix_Outdated" xml:space="preserve"><value>outdated</value></data>
   <data name="Fix_OutdatedHelp" xml:space="preserve"><value>Code these comments point to has changed since they were written</value></data>
+  <data name="Fix_PlaceCopy" xml:space="preserve"><value>The prompt goes to your clipboard. Nothing passes through PullYard.</value></data>
+  <data name="Fix_PlaceExisting" xml:space="preserve"><value>The prompt goes to the chosen agent session on this PC. It keeps its own folder and mode. Nothing passes through PullYard.</value></data>
+  <data name="Fix_PlaceNew" xml:space="preserve"><value>Runs on this PC with your Claude account. You approve each step. Nothing passes through PullYard.</value></data>
   <data name="Fix_Prompt" xml:space="preserve"><value>Prompt</value></data>
   <data name="Fix_PromptBy" xml:space="preserve"><value>Fix prompt by @{0}</value></data>
   <data name="Fix_Push" xml:space="preserve"><value>Push</value></data>
+  <data name="Fix_RecentIn" xml:space="preserve"><value>Recent in {0}</value></data>
   <data name="Fix_RemoteMismatch" xml:space="preserve"><value>remote doesn't match {0}</value></data>
   <data name="Fix_ReplyResolve" xml:space="preserve"><value>Reply &amp; resolve threads</value></data>
   <data name="Fix_Reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="Fix_SendTo" xml:space="preserve"><value>Send to</value></data>
+  <data name="Fix_SendToSession" xml:space="preserve"><value>Send to session</value></data>
+  <data name="Fix_SessionGone" xml:space="preserve"><value>That session can’t receive prompts. Pick a chat session.</value></data>
   <data name="Fix_SplitChecks" xml:space="preserve"><value>Send the failing checks to a new agent session</value></data>
+  <data name="Fix_StateAsleep" xml:space="preserve"><value>Asleep</value></data>
+  <data name="Fix_StateIdle" xml:space="preserve"><value>Idle</value></data>
+  <data name="Fix_StateStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="Fix_StateTerminal" xml:space="preserve"><value>Terminal</value></data>
+  <data name="Fix_StateWaiting" xml:space="preserve"><value>Waiting for you</value></data>
+  <data name="Fix_StateWorking" xml:space="preserve"><value>Working</value></data>
+  <data name="Fix_TerminalTip" xml:space="preserve"><value>Terminal sessions can’t receive prompts from here</value></data>
   <data name="Fix_Unresolved" xml:space="preserve"><value>Unresolved comments</value></data>
+  <data name="Fix_Untitled" xml:space="preserve"><value>Untitled session</value></data>
   <data name="Forge_AllCaughtUp" xml:space="preserve"><value>All caught up</value></data>
   <data name="Forge_AllCaughtUpMessage" xml:space="preserve"><value>New review requests and mentions show up here.</value></data>
   <data name="Forge_CopyName" xml:space="preserve"><value>Copy Name</value></data>
@@ -1740,6 +1763,8 @@ to an agent.</value></data>
   <data name="Worktree_BranchGoes" xml:space="preserve"><value>The branch {0} is deleted; its commits are in other branches or on the remote.</value></data>
   <data name="Worktree_BranchStays" xml:space="preserve"><value>The branch {0} stays.</value></data>
   <data name="Worktree_BuildFiles" xml:space="preserve"><value>Build files will be deleted too.</value></data>
+  <data name="Worktree_Change" xml:space="preserve"><value>Change</value></data>
+  <data name="Worktree_ChangeName" xml:space="preserve"><value>Change worktree</value></data>
   <data name="Worktree_ChangedMany" xml:space="preserve"><value>{0} changed files are not committed: {1}</value></data>
   <data name="Worktree_ChangedMeanwhile" xml:space="preserve"><value>Files in {0} changed in the meantime. Nothing was deleted.</value></data>
   <data name="Worktree_ChangedOne" xml:space="preserve"><value>1 changed file is not committed: {0}</value></data>
@@ -1747,17 +1772,22 @@ to an agent.</value></data>
   <data name="Worktree_Checking" xml:space="preserve"><value>Checking for unsaved work…</value></data>
   <data name="Worktree_Clean" xml:space="preserve"><value>clean</value></data>
   <data name="Worktree_Creates" xml:space="preserve"><value>Creates {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.</value></data>
+  <data name="Worktree_Current" xml:space="preserve"><value>{0}, {1}, selected</value></data>
   <data name="Worktree_DeleteChanges" xml:space="preserve"><value>Delete Changes Too</value></data>
   <data name="Worktree_Detached" xml:space="preserve"><value>detached HEAD</value></data>
   <data name="Worktree_EarlierMany" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. The newest is saved as {1}.</value></data>
   <data name="Worktree_EarlierOne" xml:space="preserve"><value>1 earlier commit from this worktree is on no branch. It is saved as {0}.</value></data>
+  <data name="Worktree_Existing" xml:space="preserve"><value>Existing worktrees</value></data>
   <data name="Worktree_FilesLeft" xml:space="preserve"><value>Some files in {0} are still in use. Close the program that uses them and delete the folder.</value></data>
+  <data name="Worktree_ForPR" xml:space="preserve"><value>PR #{0} worktree</value></data>
+  <data name="Worktree_Gone" xml:space="preserve"><value>The worktree {0} is no longer there. Choose another one.</value></data>
   <data name="Worktree_HasChanges" xml:space="preserve"><value>changed files</value></data>
   <data name="Worktree_HookFailed" xml:space="preserve"><value>The worktree is ready, but the repository’s post-checkout hook failed: {0}</value></data>
   <data name="Worktree_IgnoredFiles" xml:space="preserve"><value>Ignored files will be deleted too: {0}</value></data>
-  <data name="Worktree_Isolate" xml:space="preserve"><value>Work in an isolated git worktree</value></data>
-  <data name="Worktree_IsolateHelp" xml:space="preserve"><value>PullYard checks out the pull request in a separate worktree under .claude/worktrees, so your current branch and uncommitted changes stay untouched</value></data>
+  <data name="Worktree_InExisting" xml:space="preserve"><value>The agent works in {0} ({1}) and checks out the pull request branch there.</value></data>
+  <data name="Worktree_InMain" xml:space="preserve"><value>The agent works right in {0} and checks out the pull request branch there.</value></data>
   <data name="Worktree_Keep" xml:space="preserve"><value>Keep Worktree</value></data>
+  <data name="Worktree_Label" xml:space="preserve"><value>Worktree</value></data>
   <data name="Worktree_LastSession" xml:space="preserve"><value>Last session {0}</value></data>
   <data name="Worktree_LinkFailed" xml:space="preserve"><value>The link {0} points outside the worktree and could not be removed. The worktree stays.</value></data>
   <data name="Worktree_ListEmpty" xml:space="preserve"><value>This project has no worktrees that PullYard can remove.</value></data>
@@ -1765,11 +1795,15 @@ to an agent.</value></data>
   <data name="Worktree_ListTitle" xml:space="preserve"><value>Worktrees</value></data>
   <data name="Worktree_LooseMany" xml:space="preserve"><value>{0} commits are on no branch. They are saved as {1}.</value></data>
   <data name="Worktree_LooseOne" xml:space="preserve"><value>1 commit is on no branch. It is saved as {0}.</value></data>
+  <data name="Worktree_MainCheckout" xml:space="preserve"><value>Main checkout</value></data>
   <data name="Worktree_MainStays" xml:space="preserve"><value>Your main checkout is not touched.</value></data>
+  <data name="Worktree_NewForPR" xml:space="preserve"><value>New worktree for PR #{0}</value></data>
   <data name="Worktree_NotRemoved" xml:space="preserve"><value>The worktree was not removed: {0}</value></data>
   <data name="Worktree_OnlyOurs" xml:space="preserve"><value>PullYard removes only worktrees under .claude/worktrees.</value></data>
+  <data name="Worktree_OtherSession" xml:space="preserve"><value>Another session works in this worktree.</value></data>
   <data name="Worktree_OwnMany" xml:space="preserve"><value>The branch {0} has {1} commits that are nowhere else. The branch stays.</value></data>
   <data name="Worktree_OwnOne" xml:space="preserve"><value>The branch {0} has 1 commit that is nowhere else. The branch stays.</value></data>
+  <data name="Worktree_Preparing" xml:space="preserve"><value>Preparing the worktree…</value></data>
   <data name="Worktree_Remove" xml:space="preserve"><value>Remove worktree</value></data>
   <data name="Worktree_RemoveButton" xml:space="preserve"><value>Remove Worktree</value></data>
   <data name="Worktree_RemoveHelp" xml:space="preserve"><value>Check {0} for unsaved work, then remove it</value></data>
@@ -1786,7 +1820,9 @@ to an agent.</value></data>
   <data name="Worktree_StashOne" xml:space="preserve"><value>1 stash made on this branch stays in the repository.</value></data>
   <data name="Worktree_TooMany" xml:space="preserve"><value>There are too many files to delete them safely here. Commit, move or delete them first.</value></data>
   <data name="Worktree_TryAgain" xml:space="preserve"><value>Try Again</value></data>
+  <data name="Worktree_Uncommitted" xml:space="preserve"><value>This worktree has uncommitted changes.</value></data>
   <data name="Worktree_Unfinished" xml:space="preserve"><value>A {0} is not finished.</value></data>
   <data name="Worktree_Unknown" xml:space="preserve"><value>couldn’t check</value></data>
+  <data name="Worktree_Untouched" xml:space="preserve"><value>{0} · your checkout stays untouched</value></data>
   <data name="Zoom_Toast" xml:space="preserve"><value>Text size {0}%</value></data>
 </root>

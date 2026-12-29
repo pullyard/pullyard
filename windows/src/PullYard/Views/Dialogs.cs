@@ -1051,7 +1051,9 @@ public static class Dialogs
         var reset = new HyperlinkButton { Content = L.T("Fix_Reset", "Reset"), Padding = new Thickness(0), FontSize = 12 };
         var boxes = new List<(CheckBox, string)>();
         var charCount = Ui.Text("", 11, "dim");
+        var logNote = Ui.Text("", 12, "amber");
         var updating = false;
+        var staleLogs = false;
         var shownText = "";
         var tickets = new List<PullYard.Core.Jira.JiraIssue>();
 
@@ -1067,6 +1069,15 @@ public static class Dialogs
             return FixPrompt.Build(pr, model.Ref.Repo, chosen, general, options, tickets);
         }
 
+        void ShowLogNote()
+        {
+            if (custom is null) staleLogs = false;
+            logNote.Text = !ci || custom is null ? ""
+                : ciCollecting ? L.T("CiFix_StillLoading", "Logs still loading — your edit won’t include them")
+                : staleLogs ? L.T("CiFix_LoadedAfter", "Logs loaded after your edit — Reset to include them") : "";
+            logNote.Visibility = logNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         void Regenerate()
         {
             updating = true;
@@ -1075,6 +1086,7 @@ public static class Dialogs
             updating = false;
             editedChip.Visibility = custom is not null ? Visibility.Visible : Visibility.Collapsed;
             reset.Visibility = editedChip.Visibility;
+            ShowLogNote();
             charCount.Text = promptBox.Text.Length.ToString();
         }
 
@@ -1090,6 +1102,7 @@ public static class Dialogs
             custom = promptBox.Text;
             editedChip.Visibility = Visibility.Visible;
             reset.Visibility = Visibility.Visible;
+            ShowLogNote();
             charCount.Text = promptBox.Text.Length.ToString();
         };
 
@@ -1223,23 +1236,25 @@ public static class Dialogs
         panel.Children.Add(Ui.H(16, commit, push, resolve));
 
         panel.Children.Add(Ui.Columns((Ui.H(6, Ui.Text(L.T("Fix_Prompt", "Prompt"), 12, "muted", FontWeights.SemiBold), editedChip, reset), Ui.Star), (charCount, Ui.Auto)));
+        panel.Children.Add(logNote);
         panel.Children.Add(promptBox);
+
+        Action destinationChanged = () => { };
+        var destination = new FixDestination(model.Ref.Repo, () => destinationChanged());
+        panel.Children.Add(destination);
 
         var folderText = Ui.Text(L.F("Fix_Looking", "Looking for a local clone of {0}…", model.Ref.Repo.Full), 13, "muted", mono: true);
         var folderWarn = Ui.Text("", 12, "amber");
         var choose = Ui.Button(L.T("Fix_ChooseFolder", "Choose folder…"), () => { });
-        panel.Children.Add(Ui.Card(Ui.Columns((Ui.Glyph("", 14, "teal"), Ui.Auto), (Ui.V(2, folderText, folderWarn), Ui.Star), (choose, Ui.Auto)), 8, "raised", 8));
+        var folderCard = Ui.Card(Ui.Columns((Ui.Glyph("", 14, "teal"), Ui.Auto), (Ui.V(2, folderText, folderWarn), Ui.Star), (choose, Ui.Auto)), 8, "raised", 8);
+        panel.Children.Add(folderCard);
 
-        var isolate = Settings.Shared.GetBool(Keys.AgentFixIsolatedWorktree, true);
-        string? existingWorktree = null;
         var launching = false;
-        var isolateBox = new CheckBox { Content = L.T("Worktree_Isolate", "Work in an isolated git worktree"), IsChecked = isolate };
-        ToolTipService.SetToolTip(isolateBox, L.T("Worktree_IsolateHelp", "PullYard checks out the pull request in a separate worktree under .claude/worktrees, so your current branch and uncommitted changes stay untouched"));
-        var removeWorktree = Ui.Button(L.T("Worktree_Remove", "Remove worktree"), () => { });
-        removeWorktree.Visibility = Visibility.Collapsed;
-        var worktreeCaption = Ui.Text("", 12, "dim", wrap: true);
-        var worktreePath = "";
-        panel.Children.Add(Ui.V(4, Ui.Columns((isolateBox, Ui.Star), (removeWorktree, Ui.Auto)), worktreeCaption));
+        var finished = false;
+        var closed = false;
+        Action<string> removeWorktree = _ => { };
+        var picker = new WorktreePicker(pr.Number, path => removeWorktree(path));
+        panel.Children.Add(picker);
 
         var targets = new ComboBox { Header = L.T("Fix_OpenIn", "Open in"), MinWidth = 200 };
         foreach (var t in Enum.GetValues<ClaudeTarget>().Where(ClaudeLauncher.TargetAvailable)) targets.Items.Add(new ComboBoxItem { Content = t.Title(), Tag = t });
@@ -1260,17 +1275,18 @@ public static class Dialogs
         UpdateModes();
         var error = Ui.Text("", 12, "red", wrap: true);
         panel.Children.Add(Ui.H(12, targets, modes));
-        panel.Children.Add(error);
+        var place = Ui.Text("", 12, "dim", wrap: true);
+        var preparing = Ui.H(8, Ui.Spinner(14), Ui.Text(L.T("Worktree_Preparing", "Preparing the worktree…"), 12, "muted"));
+        preparing.Visibility = Visibility.Collapsed;
+        var scroll = new ScrollViewer { Content = panel, MaxHeight = 580 };
 
         Regenerate();
-        var d = Create(root, "", new ScrollViewer { Content = panel, MaxHeight = 640 }, L.T("Fix_Launch", "Launch"), maxWidth: 820);
+        var d = Create(root, "", Ui.V(10, scroll, error, preparing, place), L.T("Fix_Launch", "Launch"), maxWidth: 820);
         d.Title = null;
 
         void SetFolder(string? f)
         {
             folder = f;
-            worktreePath = "";
-            existingWorktree = null;
             if (f is null)
             {
                 folderText.Text = L.T("Fix_NoClone", "No local clone found");
@@ -1281,44 +1297,28 @@ public static class Dialogs
                 folderText.Text = Fmt.HomeRelative(f);
                 folderWarn.Text = LocalRepoStore.RemoteMatches(f, model.Ref.Repo) ? "" : L.F("Fix_RemoteMismatch", "remote doesn't match {0}", model.Ref.Repo.Full);
             }
+            destination.Use(f);
             Validate();
-            RefreshWorktree().Forget();
-        }
-
-        void UpdateWorktree()
-        {
-            var t = Target();
-            isolateBox.IsEnabled = folder is not null && t != ClaudeTarget.Copy;
-            ToolTipService.SetToolTip(removeWorktree, existingWorktree is null ? null : L.F("Worktree_RemoveHelp", "Check {0} for unsaved work, then remove it", Fmt.HomeRelative(existingWorktree)));
-            removeWorktree.Visibility = existingWorktree is not null ? Visibility.Visible : Visibility.Collapsed;
-            if (folder is not null && isolate && t != ClaudeTarget.Copy)
-            {
-                var where = Fmt.HomeRelative(worktreePath.Length > 0 ? worktreePath : PRWorktrees.NewPath(folder, pr.Number));
-                var branch = PRWorktrees.Branch(pr.Number);
-                worktreeCaption.Text = existingWorktree is null
-                    ? L.F("Worktree_Creates", "Creates {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.", where, branch)
-                    : L.F("Worktree_Reuses", "Reuses {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.", where, branch);
-                worktreeCaption.Visibility = Visibility.Visible;
-            }
-            else worktreeCaption.Visibility = Visibility.Collapsed;
-        }
-
-        async Task RefreshWorktree()
-        {
-            var f = folder;
-            var target = f is null ? ("", false) : await Task.Run(() => PRWorktrees.Target(f, pr.Number));
-            if (f != folder) return;
-            (worktreePath, var exists) = target;
-            existingWorktree = exists ? worktreePath : null;
-            UpdateWorktree();
+            picker.Use(f).Forget();
         }
 
         void Validate()
         {
             var t = Target();
-            UpdateWorktree();
-            d.PrimaryButtonText = t == ClaudeTarget.Copy ? L.T("Fix_Copy", "Copy") : L.T("Fix_Launch", "Launch");
-            d.IsPrimaryButtonEnabled = !launching && promptBox.Text.Trim().Length > 0 && (t == ClaudeTarget.Copy || folder is not null) && !(ci && (ciCollecting || ciSelected.Count == 0));
+            destination.Offer(t == ClaudeTarget.App);
+            var existing = destination.Existing;
+            folderCard.Visibility = existing ? Visibility.Collapsed : Visibility.Visible;
+            modes.Visibility = folderCard.Visibility;
+            picker.Visibility = !existing && folder is not null && t != ClaudeTarget.Copy ? Visibility.Visible : Visibility.Collapsed;
+            scroll.IsEnabled = !launching;
+            preparing.Visibility = launching && picker.Visibility == Visibility.Visible && picker.Place != FixPlace.Main ? Visibility.Visible : Visibility.Collapsed;
+            place.Text = existing
+                ? L.T("Fix_PlaceExisting", "The prompt goes to the chosen agent session on this PC. It keeps its own folder and mode. Nothing passes through PullYard.")
+                : t == ClaudeTarget.Copy
+                    ? L.T("Fix_PlaceCopy", "The prompt goes to your clipboard. Nothing passes through PullYard.")
+                    : L.T("Fix_PlaceNew", "Runs on this PC with your Claude account. You approve each step. Nothing passes through PullYard.");
+            d.PrimaryButtonText = existing ? L.T("Fix_SendToSession", "Send to session") : t == ClaudeTarget.Copy ? L.T("Fix_Copy", "Copy") : L.T("Fix_Launch", "Launch");
+            d.IsPrimaryButtonEnabled = !launching && promptBox.Text.Trim().Length > 0 && (existing ? destination.Choice is not null : t == ClaudeTarget.Copy || folder is not null) && !(ci && (ciCollecting || ciSelected.Count == 0));
         }
 
         string CiCaption(CheckContext c)
@@ -1346,7 +1346,6 @@ public static class Dialogs
         {
             if (ciChecks is null) return;
             ciSpinner.Visibility = ciCollecting ? Visibility.Visible : Visibility.Collapsed;
-            promptBox.IsReadOnly = ciCollecting;
             foreach (var c in ciChecks) ciCaptions[c.Id].Text = CiCaption(c);
             Regenerate();
             Validate();
@@ -1361,6 +1360,7 @@ public static class Dialogs
                 return;
             }
             ciCollecting = true;
+            var before = ciResults.Count;
             ciError.Visibility = Visibility.Collapsed;
             try
             {
@@ -1383,16 +1383,26 @@ public static class Dialogs
             finally
             {
                 ciCollecting = false;
+                staleLogs |= custom is not null && ciResults.Count > before;
             }
             UpdateCi();
         }
 
+        destinationChanged = () =>
+        {
+            error.Text = "";
+            Validate();
+        };
         targets.SelectionChanged += (_, _) => Validate();
         promptBox.TextChanged += (_, _) => Validate();
         var picking = false;
         d.Closed += (_, _) =>
         {
-            if (!picking) cts.Cancel();
+            if (picking) return;
+            closed = true;
+            cts.Cancel();
+            destination.Detach();
+            picker.Detach();
         };
         choose.Click += async (_, _) =>
         {
@@ -1409,17 +1419,15 @@ public static class Dialogs
             open = false;
             await ShowAsync(d);
         };
-        isolateBox.Checked += (_, _) => { isolate = true; Settings.Shared.Set(Keys.AgentFixIsolatedWorktree, true); UpdateWorktree(); };
-        isolateBox.Unchecked += (_, _) => { isolate = false; Settings.Shared.Set(Keys.AgentFixIsolatedWorktree, false); UpdateWorktree(); };
-        removeWorktree.Click += async (_, _) =>
+        removeWorktree = async path =>
         {
-            if (existingWorktree is not { } path || launching) return;
+            if (launching) return;
             picking = true;
             await Swap(d, async () =>
             {
                 picking = false;
                 await WorktreeDialogs.Remove(root, path);
-                await RefreshWorktree();
+                await picker.Use(folder);
             });
         };
         void RecordReviewFix(ClaudeTarget t)
@@ -1428,49 +1436,94 @@ public static class Dialogs
             var ids = (useReviewer && found is not null ? threads : threads.Where(x => selected.Contains(x.Id))).Select(x => x.Id).ToList();
             if (ids.Count > 0) model.ReviewFix = new ReviewFixLaunch(ids, pr.HeadRefOid, DateTimeOffset.Now);
         }
-        d.PrimaryButtonClick += async (_, args) => await RunWhileOpen(d, async () =>
+        void Finish()
         {
+            finished = true;
+            d.Hide();
+        }
+
+        void SendToExisting(string prompt)
+        {
+            if (destination.Send(prompt) is not { } tab) return;
+            if (ci) model.CiFix = new CiFixLaunch(ClaudeTarget.App, tab, pr.HeadRefOid, DateTimeOffset.Now);
+            RecordReviewFix(ClaudeTarget.App);
+            var owner = tab.Profile?.Id ?? ClaudeProfiles.DefaultId;
+            if (app.Claude.AccountFilter is { } filter && filter != owner) app.Claude.AccountFilter = owner;
+            app.Section = Section.Claude;
+            Finish();
+        }
+
+        async Task Launch()
+        {
+            if (launching || finished || closed) return;
             var prompt = promptBox.Text;
+            error.Text = "";
+            if (destination.Existing)
+            {
+                SendToExisting(prompt);
+                return;
+            }
             var t = Target();
             var name = ci ? $"Fix CI on PR #{pr.Number}: {pr.Title}" : $"Fix PR #{pr.Number}: {pr.Title}";
+            var mode = (modes.SelectedItem as ComboBoxItem)?.Tag is ClaudePermissionMode m ? m : ClaudePermissionMode.Standard;
             var launchFolder = folder;
+            string? hook = null;
             launching = true;
             Validate();
-            error.Text = "";
             try
             {
-                if (isolate && t != ClaudeTarget.Copy && folder is { } clone)
+                if (t != ClaudeTarget.Copy && folder is { } clone)
                 {
-                    var worktree = await PRWorktrees.Prepare(clone, model.Ref.Repo, pr.Number);
-                    prompt = PRWorktrees.Adapt(prompt, worktree, pr, model.Ref.Repo);
-                    launchFolder = worktree.Path;
-                    if (worktree.Warning is { } warning) ShellView.Toast(WorktreeDialogs.HookText(warning), true);
+                    if (picker.Selected is { } chosen)
+                    {
+                        if (!await Task.Run(() => FixWorktrees.IsUsable(clone, chosen)))
+                        {
+                            await picker.Use(clone);
+                            throw new GitException(L.F("Worktree_Gone", "The worktree {0} is no longer there. Choose another one.", Fmt.HomeRelative(chosen)));
+                        }
+                        prompt = FixWorktrees.Prompt(prompt, chosen);
+                        launchFolder = chosen;
+                    }
+                    else if (picker.Place == FixPlace.Isolated)
+                    {
+                        var worktree = await Task.Run(() => PRWorktrees.Prepare(clone, model.Ref.Repo, pr.Number));
+                        prompt = PRWorktrees.Adapt(prompt, worktree, pr, model.Ref.Repo);
+                        launchFolder = worktree.Path;
+                        hook = worktree.Warning;
+                    }
                 }
+                if (closed) return;
+                if (hook is not null) ShellView.Toast(WorktreeDialogs.HookText(hook), true);
                 if (t == ClaudeTarget.App && launchFolder is not null)
                 {
                     var tab = app.Claude.NewSession(launchFolder, prompt, name);
                     if (ci) model.CiFix = new CiFixLaunch(t, tab, pr.HeadRefOid, DateTimeOffset.Now);
                     RecordReviewFix(t);
                     app.Section = Section.Claude;
-                    return true;
+                    Finish();
+                    return;
                 }
-                var mode = (modes.SelectedItem as ComboBoxItem)?.Tag is ClaudePermissionMode m ? m : ClaudePermissionMode.Standard;
                 ClaudeLauncher.Launch(prompt, launchFolder ?? "", t, mode, name, null, ClaudeProfiles.Shared.ActiveOverride, WindowInterop.Copy);
                 if (ci && t is ClaudeTarget.Terminal or ClaudeTarget.Desktop) model.CiFix = new CiFixLaunch(t, null, pr.HeadRefOid, DateTimeOffset.Now);
                 RecordReviewFix(t);
-                return true;
+                Finish();
             }
             catch (Exception e)
             {
                 error.Text = e.Message;
-                return false;
             }
             finally
             {
                 launching = false;
-                Validate();
+                if (!finished) Validate();
             }
-        }, args);
+        }
+
+        d.PrimaryButtonClick += (_, args) =>
+        {
+            args.Cancel = true;
+            d.DispatcherQueue.TryEnqueue(() => Launch().Forget());
+        };
         foreach (var (cb, id) in ciBoxes)
         {
             cb.Checked += (_, _) => { ciSelected.Add(id); custom = null; CollectCi().Forget(); };

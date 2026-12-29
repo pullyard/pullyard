@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using PullYard.Core.Api;
 using PullYard.Core.Claude;
 using PullYard.Core.Git;
 using PullYard.Core.Util;
@@ -18,7 +19,7 @@ public static class AgentTour
         var before = ws.SelectedTab;
         var home = Path.Combine(Path.GetTempPath(), "PullYard", "tour-" + Guid.NewGuid().ToString("N")[..8]);
         var repo = Path.Combine(home, "web-app");
-        var saved = new[] { Keys.AgentsUseWorktree, Keys.AgentsAutoSendNow }.ToDictionary(k => k, k => Settings.Shared.Contains(k) ? Settings.Shared.GetBool(k, false) : (bool?)null);
+        var saved = new[] { Keys.AgentsUseWorktree, Keys.AgentsAutoSendNow, Keys.AgentFixIsolatedWorktree }.ToDictionary(k => k, k => Settings.Shared.Contains(k) ? Settings.Shared.GetBool(k, false) : (bool?)null);
         ClaudeTab? tab = null;
 
         async Task Dialog(string name, Task shown, params string[] texts)
@@ -74,6 +75,7 @@ public static class AgentTour
             ChatView.Last?.UpdateComposer();
             await step("22b-auto-send-now", 1500);
             await shot("22b-auto-send-now");
+            await Fix(root, repo, clean, changed, shot, step, fail);
         }
         catch (Exception e)
         {
@@ -93,6 +95,79 @@ public static class AgentTour
             await Task.Run(() => Discard(home));
         }
         await step("agents closed", 500);
+    }
+
+    private static async Task Fix(XamlRoot root, string repo, SessionWorktree clean, SessionWorktree changed, Func<string, Task> shot, Func<string, int, Task> step, Action<string> fail)
+    {
+        if (AppViewModel.Shared.Api is not { } api) return;
+        var ws = AppViewModel.Shared.Claude;
+        var projects = ws.Projects;
+        var target = Settings.Shared.GetString(Keys.ClaudeTarget);
+        var folders = Settings.Shared.GetObject<Dictionary<string, string>>(Keys.LocalRepoPaths);
+        var item = new ItemRef(new RepoRef("acme", "web-app"), 31);
+        var tabs = new[]
+        {
+            new ClaudeTab(clean.Path, ClaudeTabKind.Chat, "Tidy search styles", "tour-idle", ws.GitFor(clean.Path), null),
+            new ClaudeTab(repo, ClaudeTabKind.Terminal, "Dev server", "tour-terminal", ws.GitFor(repo), null)
+        };
+        var shown = Task.CompletedTask;
+
+        async Task Expect(string name, params string[] texts)
+        {
+            if (!await Until(() => texts.All(t => VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is { } child && Shows(child, t))))) fail($"{name}: did not show {string.Join(" and ", texts)}");
+        }
+
+        try
+        {
+            await Git(repo, "remote", "add", "origin", "https://github.com/acme/web-app.git");
+            Settings.Shared.Set(Keys.ClaudeTarget, nameof(ClaudeTarget.App));
+            Settings.Shared.Set(Keys.AgentFixIsolatedWorktree, true);
+            LocalRepoStore.Save(item.Repo, repo);
+            foreach (var tab in tabs) ws.Tabs.Add(tab);
+            tabs[0].Chat!.Running = true;
+            var thread = new ReviewThread { Id = "tour-thread", Path = "search.ts", Line = 1 };
+            thread.Comments.Items = new List<ThreadComment> { new() { Id = "tour-comment", Author = new Actor { Login = "kim-park" }, Body = "Please cancel the older request here." } };
+            var pr = new PullRequestDetail
+            {
+                Id = "tour-fix", Number = item.Number, Title = "Cancel stale search requests", Url = "https://github.com/acme/web-app/pull/31", State = "OPEN",
+                HeadRefName = "cancel-stale-requests", BaseRefName = "main", HeadRefOid = new string('a', 40), HeadRepository = new RepoName { NameWithOwner = item.Repo.Full }
+            };
+            pr.ReviewThreads.Items = new List<ReviewThread> { thread };
+            shown = Dialogs.FixWithClaude(root, new PRDetailViewModel(item, new GitHubPRBackend(api), null) { Pr = pr });
+            await step("24a-fix-existing-session", 200);
+            if (!await Until(() => FixDestination.Last is not null && WorktreePicker.Last is not null)) fail("24a-fix-existing-session: the sheet did not open");
+            FixDestination.Last?.Show(true);
+            await Until(() => !ws.LoadingProjects);
+            ws.Projects = new List<ClaudeProject>
+            {
+                new() { Id = repo, Path = repo, Sessions = { new ClaudeSessionInfo { Id = "tour-past", Title = "Keep filters in the link", Cwd = repo, Modified = DateTimeOffset.Now.AddDays(-2) } } }
+            };
+            await Expect("24a-fix-existing-session", "Tidy search styles", "Dev server", "Recent in web-app", "Keep filters in the link", "It keeps its own folder and mode.");
+            FixDestination.Last?.StartBringIntoView();
+            await step("24a-fix-existing-session settled", 700);
+            await shot("24a-fix-existing-session");
+
+            FixDestination.Last?.Show(false);
+            await Expect("24b-fix-worktree-picker", "New worktree for PR #31");
+            WorktreePicker.Last?.StartBringIntoView();
+            await step("24b-fix-worktree-picker", 700);
+            WorktreePicker.Last?.Open();
+            await Expect("24b-fix-worktree-picker", "Main checkout", "Existing worktrees", clean.Name, changed.Name);
+            await shot("24b-fix-worktree-picker");
+        }
+        finally
+        {
+            WorktreePicker.Last?.Shut();
+            OpenDialog(root)?.Hide();
+            await Task.WhenAny(shown, Task.Delay(5000));
+            foreach (var tab in tabs)
+                if (ws.Tabs.Contains(tab)) ws.Close(tab);
+            ws.Projects = projects;
+            if (target is null) Settings.Shared.Remove(Keys.ClaudeTarget);
+            else Settings.Shared.Set(Keys.ClaudeTarget, target);
+            if (folders is null) Settings.Shared.Remove(Keys.LocalRepoPaths);
+            else Settings.Shared.Set(Keys.LocalRepoPaths, folders);
+        }
     }
 
     private static async Task Git(string dir, params string[] args)

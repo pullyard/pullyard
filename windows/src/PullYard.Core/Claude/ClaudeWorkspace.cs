@@ -562,7 +562,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         return tab;
     }
 
-    public ClaudeTab Resume(ClaudeSessionInfo s, bool fork = false, ClaudeTabKind? kind = null)
+    public ClaudeTab Resume(ClaudeSessionInfo s, bool fork = false, ClaudeTabKind? kind = null, ClaudeMode? mode = null)
     {
         if (!fork && TabForSession(s.Id) is { } open)
         {
@@ -574,7 +574,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         if (k == ClaudeTabKind.Chat)
         {
             tab.Chat?.LoadHistory(s.File);
-            StartChat(tab, s.Id, fork, null, null);
+            StartChat(tab, s.Id, fork, null, mode);
         }
         else
         {
@@ -747,6 +747,20 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         if (!tab.Running) return;
         tab.Terminal?.Write("\u001b[200~" + text + "\u001b[201~");
         if (submit) tab.Terminal?.Write("\r");
+    }
+
+    public ClaudeTab? SendTo(SessionChoice choice, string text)
+    {
+        var tab = choice.Tab is { } open && Tabs.Contains(open) ? open : null;
+        if (choice.Past is { } past)
+        {
+            tab = TabForSession(past.Id);
+            if (tab is null && Directory.Exists(past.Cwd)) tab = Resume(past, kind: ClaudeTabKind.Chat, mode: SessionDestinations.LastMode(past.File));
+        }
+        if (tab?.Chat is null) return null;
+        SelectedTab = tab;
+        Send(text, tab);
+        return tab;
     }
 
     private ClaudeTab MakeTab(string folder, ClaudeTabKind kind, string title, string sessionId, string? configDir, bool select = true)
