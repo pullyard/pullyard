@@ -522,7 +522,7 @@ public sealed class LoginView : Grid
             var credential = p == GitProvider.GitLab ? token.Credential(id) : GitCredential.Of(token.AccessToken);
             await Finish(p, host, credential, null);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
         }
         catch (Exception e)
