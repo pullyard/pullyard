@@ -375,6 +375,7 @@ public static class SmokeTour
     {
         var layout = SidebarLayout.Shared;
         var failures = 0;
+        var keys = SidebarModel.Keys(SidebarModel.Groups(AppViewModel.Shared));
         layout.BeginPreview();
         await Step("sidebar changes", 500);
         for (var i = 0; i < 24; i++)
@@ -382,6 +383,8 @@ public static class SmokeTour
             try
             {
                 layout.SetHidden(Section.Prs(PRFilter.Mentioned).SidebarId(), i % 2 == 0);
+                if (i % 3 == 1) layout.Rename(SidebarIds.Overview, $"Home {i}", "Overview");
+                if (i % 4 == 2) layout.MoveSection(keys, layout.VisibleSections(keys), SidebarIds.CodeSection, i % 8 == 2 ? -1 : 1);
                 await Task.Delay(i % 3 * 200);
                 layout.Rail = !layout.Rail;
             }
