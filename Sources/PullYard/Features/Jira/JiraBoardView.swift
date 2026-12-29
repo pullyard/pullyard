@@ -1272,6 +1272,9 @@ struct JiraIssueOverlay: View {
     @State private var errors: [String: String] = [:]
     @State private var denied: Set<String> = []
     @State private var implementing = false
+    @State private var prompts: [String: JiraImplementPrompt] = [:]
+    @State private var description: JiraDescriptionDraft?
+    @State private var leaving: (() -> Void)?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
 
@@ -1279,6 +1282,13 @@ struct JiraIssueOverlay: View {
     private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     private var shown: JiraIssue { current ?? issue }
+
+    private func leave(_ action: @escaping () -> Void) {
+        if description?.changed == true { leaving = action } else { action() }
+    }
+
+    private func close() { leave(onClose) }
+
     private var full: JiraIssue? { details[shown.url] }
     /// The ticket is scrolled past its own header: shows the pinned title bar (glass only).
     @State private var scrolled = false
@@ -1303,7 +1313,7 @@ struct JiraIssueOverlay: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
-            Button(action: onClose) {
+            Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.syMuted)
@@ -1331,7 +1341,7 @@ struct JiraIssueOverlay: View {
                 Color.black.opacity(glass ? 0.22 : 0.45)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
-                    .onTapGesture(perform: onClose)
+                    .onTapGesture(perform: close)
                     .accessibilityLabel("Close")
                     .accessibilityAddTraits(.isButton)
                 panel(maxHeight: maxHeight)
@@ -1351,9 +1361,23 @@ struct JiraIssueOverlay: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background {
-            Button("Close") { trail.isEmpty ? onClose() : back() }.keyboardShortcut(.cancelAction).hidden()
+            Button("Close") {
+                if implementing {
+                    withAnimation(Motion.fade) { implementing = false }
+                } else if trail.isEmpty {
+                    close()
+                } else {
+                    back()
+                }
+            }.keyboardShortcut(.cancelAction).hidden()
         }
         .task(id: shown.url) { await load(shown) }
+        .confirmationDialog("Discard your changes?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { action in
+            Button("Discard", role: .destructive, action: action)
+            Button("Keep Editing", role: .cancel) {}
+        } message: { _ in
+            Text("The description of \(shown.key) has changes that aren’t saved to Jira.")
+        }
     }
 
     private func load(_ target: JiraIssue) async {
@@ -1425,19 +1449,24 @@ struct JiraIssueOverlay: View {
     }
 
     private func show(_ next: JiraIssue) {
-        trail.append(full ?? shown)
-        current = next
+        leave {
+            trail.append(full ?? shown)
+            current = next
+        }
     }
 
     private func back() {
-        guard let previous = trail.popLast() else { return }
-        current = trail.isEmpty && previous.url == issue.url ? nil : previous
+        leave {
+            guard let previous = trail.popLast() else { return }
+            current = trail.isEmpty && previous.url == issue.url ? nil : previous
+        }
     }
 
     @ViewBuilder
     private func panel(maxHeight: CGFloat) -> some View {
         if implementing {
-            JiraImplementForm(issue: full ?? shown) {
+            let id = shown.url
+            JiraImplementForm(issue: full ?? shown, kept: Binding(get: { prompts[id] ?? JiraImplementPrompt() }, set: { prompts[id] = $0 })) {
                 withAnimation(Motion.fade) { implementing = false }
             } onStarted: {
                 onClose()
@@ -1459,12 +1488,13 @@ struct JiraIssueOverlay: View {
                             JiraIssueCard(
                                 issue: full ?? shown,
                                 flat: true,
-                                onImplement: { withAnimation(Motion.fade) { implementing = true } },
-                                onClose: onClose,
+                                onImplement: { leave { withAnimation(Motion.fade) { implementing = true } } },
+                                onClose: close,
                                 loadingDetails: full == nil && errors[shown.url] == nil,
                                 editable: true,
                                 onOpenRelated: open,
-                                children: children[shown.url]
+                                children: children[shown.url],
+                                onDraft: { description = $0 }
                             ) { updated in
                                 details[updated.url] = updated
                                 if updated.siteBase == issue.siteBase { onChange(updated) }

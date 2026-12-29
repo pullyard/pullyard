@@ -1,15 +1,33 @@
 import AppKit
 import SwiftUI
 
+struct JiraImplementPrompt: Equatable {
+    var text = ""
+    var template = ""
+    var drafted: String?
+    var draftedFolder: String?
+
+    var untouched: Bool { text.isEmpty || text == template || text == drafted }
+
+    mutating func open(template fresh: String) {
+        if text.isEmpty || text == template { text = fresh }
+        template = fresh
+    }
+
+    func wantsDraft(in folder: String) -> Bool {
+        untouched && !(text == drafted && draftedFolder == folder)
+    }
+}
+
 /// Starts an agent session that implements a Jira ticket: pick the project folder, the Claude
 /// account and the mode, edit the prompt, and the session opens under that project in Agents.
 struct JiraImplementForm: View {
     let issue: JiraIssue
+    @Binding var kept: JiraImplementPrompt
     let onCancel: () -> Void
     let onStarted: () -> Void
 
     @Environment(AppModel.self) private var app
-    @State private var prompt = ""
     @State private var folder: String?
     @State private var profileID: String = ClaudeProfiles.shared.activeID
     @State private var mode: ClaudeMode = .plan
@@ -20,8 +38,6 @@ struct JiraImplementForm: View {
     @State private var showAccounts = false
     @State private var drafting = false
     @State private var draftError: String?
-    /// The prompt Haiku wrote last; the user's edits after it stop auto-redrafts.
-    @State private var drafted: String?
     @State private var draftRun: JiraPromptDraftRun?
     /// Haiku's open questions; while set, the form shows them instead of the prompt editor.
     @State private var questions: [JiraDraftQuestion] = []
@@ -44,6 +60,13 @@ struct JiraImplementForm: View {
     private static let modeKey = "jira.implement.mode"
     private static let worktreeKey = "jira.implement.worktree"
     private static func folderKey(_ project: String) -> String { "jira.implement.folder.\(project)" }
+
+    private var prompt: String {
+        get { kept.text }
+        nonmutating set { kept.text = newValue }
+    }
+
+    private var drafted: String? { kept.drafted }
 
     private var projectKey: String { JiraConnections.projectKey(of: issue.key) }
 
@@ -97,7 +120,7 @@ struct JiraImplementForm: View {
                 .padding(.vertical, 14)
         }
         .task {
-            if prompt.isEmpty { prompt = Self.defaultPrompt(issue) }
+            kept.open(template: Self.defaultPrompt(issue))
             if folder == nil { folder = UserDefaults.standard.string(forKey: Self.folderKey(projectKey)).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil } }
             if let saved = UserDefaults.standard.string(forKey: Self.profileKey), ClaudeProfiles.shared.visible.contains(where: { $0.id == saved }) {
                 profileID = saved
@@ -109,16 +132,11 @@ struct JiraImplementForm: View {
         .task(id: folder) {
             // The last project picked for this Jira project wins next time, even if no session was started.
             if let folder { UserDefaults.standard.set(folder, forKey: Self.folderKey(projectKey)) }
-            guard autoDraft, folder != nil, untouched else { return }
+            guard autoDraft, let folder, kept.wantsDraft(in: folder) || prompt == Self.defaultPrompt(issue) else { return }
             draft()
         }
         .onDisappear { draftRun?.cancel(); translateRun?.cancel() }
         .onChange(of: questionLanguage) { translateQuestions() }
-    }
-
-    /// True while the prompt is still what PullYard or Haiku wrote, so redrafting loses nothing.
-    private var untouched: Bool {
-        prompt.isEmpty || prompt == Self.defaultPrompt(issue) || prompt == drafted
     }
 
     private func draft(followUp: JiraDraftFollowUp? = nil) {
@@ -142,7 +160,8 @@ struct JiraImplementForm: View {
                     case .ready(let text):
                         questions = []
                         prompt = text
-                        drafted = text
+                        kept.drafted = text
+                        kept.draftedFolder = folder
                     case .questions(let found, let asked):
                         // Keep what was already learned across rounds.
                         findings = [findings, found].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -445,7 +464,7 @@ struct JiraImplementForm: View {
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.syViolet.opacity(0.45)))
             } else {
             ZStack(alignment: .topLeading) {
-                TextEditor(text: $prompt)
+                TextEditor(text: $kept.text)
                     .font(.syCallout)
                     .lineSpacing(2)
                     .scrollContentBackground(.hidden)

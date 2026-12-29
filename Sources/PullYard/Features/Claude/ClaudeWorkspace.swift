@@ -595,6 +595,7 @@ final class ClaudeWorkspace {
                 let new: ClaudeTab
                 if let info {
                     new = resume(info.retitled(tab.title), kind: .chat, asleep: keepOriginal)
+                    new.chat?.setPermissionMode(chat.permissionMode)
                     new.chat?.announceResume = false
                     if filesChanged {
                         new.chat?.items.append(.notice(id: UUID().uuidString, text: keepOriginal ? "Forked — file changes made after this point are still on disk" : "Conversation rewound — file changes made after this point stay on disk", isError: false))
@@ -607,7 +608,7 @@ final class ClaudeWorkspace {
                     }
                 } else {
                     try? FileManager.default.removeItem(at: file)
-                    new = newSession(folder: tab.folder, prompt: keepOriginal ? nil : replacement, name: tab.title, kind: .chat)
+                    new = newSession(folder: tab.folder, prompt: keepOriginal ? nil : replacement, name: tab.title, mode: ClaudeMode(rawValue: chat.permissionMode), kind: .chat)
                     if keepOriginal { new.chat?.draftText = replacement }
                 }
                 new.title = keepOriginal ? tab.title + " (fork)" : tab.title
@@ -661,6 +662,7 @@ final class ClaudeWorkspace {
     func restart(_ tab: ClaudeTab) {
         guard !tab.running, tab.pipeline == nil else { return }
         if tab.kind == .chat {
+            tab.loadPendingHistory()
             if let chat = tab.chat, chat.sessionId?.isEmpty == false {
                 chat.wake()
             } else {

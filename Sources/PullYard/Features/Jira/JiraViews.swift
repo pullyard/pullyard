@@ -655,6 +655,7 @@ struct JiraIssueCard: View {
     var onCollapse: (() -> Void)?
     var onOpenRelated: ((String) -> Void)?
     var children: [JiraIssue]?
+    var onDraft: ((JiraDescriptionDraft?) -> Void)?
     let onChange: (JiraIssue) -> Void
     @State private var transitions: [JiraTransition] = []
     @State private var loadingTransitions = false
@@ -729,7 +730,7 @@ struct JiraIssueCard: View {
             if editingDescription {
                 JiraDescriptionEditor(issue: issue) {
                     withAnimation(Motion.fade) { editingDescription = false }
-                } onChange: { onChange($0) }
+                } onChange: { onChange($0) } onDraft: { onDraft?($0) }
             } else if !issue.description.isEmpty {
                 description
             } else if loadingDetails {

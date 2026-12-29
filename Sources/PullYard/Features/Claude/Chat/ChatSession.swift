@@ -312,6 +312,10 @@ final class ChatSession {
     /// Forked copies of the chat answering messages sent while Claude works (Send now → fork).
     @ObservationIgnored private var sideQuestions: [ChatSideQuestion] = []
     @ObservationIgnored private var settleTurn: DispatchWorkItem?
+    @ObservationIgnored var newTurnWait: TimeInterval = 20
+    @ObservationIgnored private var modeLookup: Task<Void, Never>?
+    @ObservationIgnored private var startAfterLookup: (() -> Void)?
+    @ObservationIgnored private var modeChosen = false
     @ObservationIgnored private var requestCounter = 0
     @ObservationIgnored private var rollbacks: [String: (label: String, undo: () -> Void)] = [:]
     @ObservationIgnored var transport: (([String: Any]) -> Bool)?
@@ -449,11 +453,19 @@ final class ChatSession {
             resume: sid,
             model: modelValue == "default" || modelValue.isEmpty ? defaults.modelArgument : modelValue,
             effort: effort.isEmpty ? defaults.effortArgument : effort,
-            mode: permissionMode == "default" ? nil : permissionMode
+            mode: permissionMode
         )
     }
 
     func start(resume: String? = nil, fork: Bool = false, model: String?, effort: String?, mode: String?, initialPrompt: String? = nil) {
+        if modeLookup != nil, launchPolicy == nil {
+            guard startAfterLookup == nil else { return }
+            startAfterLookup = { [weak self] in
+                guard let self else { return }
+                self.start(resume: resume, fork: fork, model: model, effort: effort, mode: self.permissionMode, initialPrompt: initialPrompt)
+            }
+            return
+        }
         guard process == nil, let bin = ClaudeLauncher.claudeBinary else {
             if process != nil { return }
             if ClaudeLauncher.claudeBinary == nil { lastError = "Claude Code isn’t installed. Install it, then try again." }
@@ -467,7 +479,7 @@ final class ChatSession {
         if let launchPolicy {
             args += ["--permission-mode", launchPolicy.permissionMode]
             permissionMode = launchPolicy.permissionMode
-        } else if let mode, !mode.isEmpty, mode != "default" { args += ["--permission-mode", mode]; permissionMode = mode }
+        } else if let mode, !mode.isEmpty, resume != nil || mode != "default" { args += ["--permission-mode", mode]; permissionMode = mode }
         if let resume {
             args += ["--resume", resume]
             if fork { args.append("--fork-session") } else { sessionId = resume }
@@ -544,6 +556,7 @@ final class ChatSession {
 
     func stop() {
         intentionalStop = true
+        startAfterLookup = nil
         process?.terminate()
         stopSideQuestions()
     }
@@ -555,6 +568,7 @@ final class ChatSession {
 
     private func terminated(code: Int32) {
         flush()
+        stopSettling()
         defer { onExit?() }
         let wasIntentional = intentionalStop
         intentionalStop = false
@@ -669,6 +683,7 @@ final class ChatSession {
             return
         }
         injectedThisTurn += 1
+        if settleTurn != nil { settle(after: newTurnWait) }
     }
 
     /// Sends a message to a forked copy of this chat first. A question is answered there, so the
@@ -791,6 +806,7 @@ final class ChatSession {
 
     func setPermissionMode(_ mode: String) {
         guard launchPolicy == nil else { return }
+        modeChosen = true
         let previous = permissionMode
         permissionMode = mode
         guard running else { return }
@@ -876,6 +892,7 @@ final class ChatSession {
                     return MCPServerStatus(name: name, status: s["status"] as? String ?? "unknown")
                 }
             }
+            if settleTurn != nil { settle(after: newTurnWait) }
             flushQueue()
         case "status":
             let s = o["status"] as? String
@@ -923,7 +940,7 @@ final class ChatSession {
     }
 
     private func handleStream(_ o: [String: Any]) {
-        continueTurnIfSettling()
+        continueTurnIfSettling(o)
         guard let ev = o["event"] as? [String: Any], let type = ev["type"] as? String else { return }
         let parent = o["parent_tool_use_id"] as? String
         switch type {
@@ -972,7 +989,7 @@ final class ChatSession {
     }
 
     private func handleAssistant(_ o: [String: Any]) {
-        continueTurnIfSettling()
+        continueTurnIfSettling(o)
         guard let msg = o["message"] as? [String: Any], let content = msg["content"] as? [[String: Any]] else { return }
         let parent = o["parent_tool_use_id"] as? String
         let mid = (msg["id"] as? String) ?? "m"
@@ -1129,21 +1146,30 @@ final class ChatSession {
             return
         }
         injectedThisTurn = 0
+        settle(after: 1.5)
+    }
+
+    private func settle(after delay: TimeInterval) {
+        stopSettling()
         let work = DispatchWorkItem { [weak self] in self?.finishTurn() }
         settleTurn = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func stopSettling() {
+        settleTurn?.cancel()
+        settleTurn = nil
     }
 
     private func finishTurn() {
-        settleTurn = nil
+        stopSettling()
         busy = false
         if !flushQueue() { onTurnFinished?() }
     }
 
-    private func continueTurnIfSettling() {
-        guard let work = settleTurn else { return }
-        work.cancel()
-        settleTurn = nil
+    private func continueTurnIfSettling(_ o: [String: Any]) {
+        guard settleTurn != nil, !(o["parent_tool_use_id"] is String) else { return }
+        stopSettling()
         turnStartedAt = Date()
     }
 
@@ -1296,12 +1322,49 @@ final class ChatSession {
     func loadHistory(from file: URL, limit: Int = 600) {
         guard !historyLoading else { return }
         historyLoading = true
+        tightenMode(from: file)
         Task { @MainActor [weak self] in
             let history = await Task.detached(priority: .userInitiated) { ChatSession.parseHistory(file, limit: limit) }.value
             guard let self else { return }
             self.historyLoading = false
             if let history { self.apply(history) }
         }
+    }
+
+    private func tightenMode(from file: URL) {
+        guard !running, launchPolicy == nil, modeLookup == nil else { return }
+        modeLookup = Task { @MainActor [weak self] in
+            let own = await Task.detached(priority: .userInitiated) { ChatSession.lastMode(in: file) }.value
+            guard let self else { return }
+            self.modeLookup = nil
+            if !self.modeChosen, self.launchPolicy == nil, let own { self.permissionMode = Self.stricterMode(own, self.permissionMode) }
+            let start = self.startAfterLookup
+            self.startAfterLookup = nil
+            start?()
+            self.flushQueue()
+        }
+    }
+
+    nonisolated static func stricterMode(_ own: String, _ fallback: String) -> String {
+        let order = ["plan", "dontAsk", "default", "acceptEdits", "auto", "bypassPermissions"]
+        guard let a = order.firstIndex(of: own), let b = order.firstIndex(of: fallback) else { return fallback }
+        return a < b ? own : fallback
+    }
+
+    nonisolated static func lastMode(in file: URL) -> String? {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        let key = Data("\"permissionMode\"".utf8), newline = Data([0x0A])
+        var end = data.endIndex
+        while let hit = data.range(of: key, options: .backwards, in: data.startIndex..<end) {
+            let from = data.range(of: newline, options: .backwards, in: data.startIndex..<hit.lowerBound)?.upperBound ?? data.startIndex
+            let to = data.range(of: newline, in: hit.upperBound..<data.endIndex)?.lowerBound ?? data.endIndex
+            if let o = try? JSONSerialization.jsonObject(with: data.subdata(in: from..<to)) as? [String: Any],
+               o["isSidechain"] as? Bool != true, let mode = o["permissionMode"] as? String {
+                return mode == "manual" ? "default" : mode
+            }
+            end = from
+        }
+        return nil
     }
 
     func apply(_ history: ChatHistory) {

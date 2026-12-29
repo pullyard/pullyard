@@ -13,7 +13,8 @@ final class JiraDescriptionDraft {
     var conflict = false
     private var original = ""
 
-    var canSave: Bool { phase == .ready && !saving && text != original }
+    var changed: Bool { phase == .ready && text != original }
+    var canSave: Bool { changed && !saving }
 
     func load(_ key: String, client: JiraClient?) async {
         phase = .loading

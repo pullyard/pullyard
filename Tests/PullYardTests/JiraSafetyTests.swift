@@ -179,6 +179,23 @@ final class JiraSafetyTests: XCTestCase {
         XCTAssertEqual(old.restoring("K-2", from: old), old)
     }
 
+    func testAnEditedImplementPromptSurvivesGoingBack() {
+        var kept = JiraImplementPrompt()
+        kept.open(template: "short")
+        XCTAssertTrue(kept.wantsDraft(in: "/a"))
+        kept.open(template: "short and description")
+        XCTAssertEqual(kept.text, "short and description")
+        kept.text = "written"
+        kept.drafted = "written"
+        kept.draftedFolder = "/a"
+        XCTAssertFalse(kept.wantsDraft(in: "/a"))
+        XCTAssertTrue(kept.wantsDraft(in: "/b"))
+        kept.text = "mine"
+        kept.open(template: "newer")
+        XCTAssertEqual(kept.text, "mine")
+        XCTAssertFalse(kept.wantsDraft(in: "/b"))
+    }
+
     func testADescriptionThatDidNotLoadCannotBeSaved() async {
         var writes = 0
         var raw = "old", description = 500, meta = #"{"fields":{"description":{}}}"#
@@ -210,7 +227,9 @@ final class JiraSafetyTests: XCTestCase {
         meta = #"{"fields":{"description":{}}}"#
         await draft.load("K-1", client: client)
         XCTAssertEqual(draft.text, "old")
+        XCTAssertFalse(draft.changed)
         draft.text = "mine"
+        XCTAssertTrue(draft.changed)
         raw = "theirs"
         saved = await draft.save("K-1", client: client)
         XCTAssertFalse(saved)

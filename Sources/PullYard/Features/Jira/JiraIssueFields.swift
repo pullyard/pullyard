@@ -378,6 +378,7 @@ struct JiraDescriptionEditor: View {
     let issue: JiraIssue
     let onDone: () -> Void
     let onChange: (JiraIssue) -> Void
+    var onDraft: ((JiraDescriptionDraft?) -> Void)?
     @State private var draft = JiraDescriptionDraft()
     @State private var attempt = 0
 
@@ -438,6 +439,8 @@ struct JiraDescriptionEditor: View {
         .padding(12)
         .workSunken(radius: 12)
         .task(id: attempt) { await draft.load(issue.key, client: client) }
+        .onAppear { onDraft?(draft) }
+        .onDisappear { onDraft?(nil) }
         .alert("Someone changed this description in Jira while you were editing.", isPresented: $draft.conflict) {
             Button("Overwrite", role: .destructive) { save(overwrite: true) }
             Button("Copy My Text") { copyToPasteboard(draft.text) }
