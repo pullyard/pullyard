@@ -9,8 +9,10 @@ use super::indicator::{self, Dot};
 use crate::claude::accounts::{self, Status};
 use crate::claude::sessions::{build_tree, Project, SessionInfo, TreeNode};
 use crate::claude::workspace::{Tab, Workspace, WsEvent};
+use crate::claude::worktree_paths::locate;
 use crate::claude::{desktop, memory, prefs, TabKind};
 use crate::ui::dialogs;
+use crate::ui::worktree_dialogs;
 use crate::ui::menu::{context_menu, Menu};
 use crate::ui::widgets::*;
 use crate::{app, util};
@@ -37,7 +39,7 @@ fn session_details(s: &SessionInfo) -> String {
         parts.push(format!("Branch: {b}"));
     }
     if let Some(w) = s.worktree_name() {
-        parts.push(format!("Worktree: {w}"));
+        parts.push(format!("Works in the worktree {w}"));
     }
     if let Some(n) = s.pr_number {
         parts.push(format!("PR #{n}"));
@@ -123,6 +125,9 @@ fn tab_row(t: &Tab, selected: bool, dot: &Dot) -> gtk::Box {
     let mem = t.memory_bytes();
     if mem > 0 {
         tip.push_str(&format!(" — {}", memory::format(mem)));
+    }
+    if let Some(place) = locate(&t.folder) {
+        tip.push_str(&format!("\nWorks in the worktree {}", place.name));
     }
     b.set_tooltip_text(Some(&tip));
     b
@@ -237,6 +242,7 @@ fn session_menu(s: &SessionInfo) -> Menu {
     if let Some(local) = s.desktop_id.clone().filter(|_| desktop::can_open()) {
         menu.item("Open in Claude Desktop", move || desktop::open(&local));
     }
+    worktree_dialogs::add_menu_item(&mut menu, s);
     menu.section(None);
     let id = s.id.clone();
     menu.item("Copy session ID", move || util::copy(&id));
@@ -565,15 +571,18 @@ impl Column {
                     ws.new_session_as(&path, None, None, None, None, filter.as_deref());
                 },
             );
-            if accounts::has_several() && p.exists() {
+            if p.exists() {
                 context_menu(&header, move || {
-                    let m = Menu::ctx();
-                    for profile in accounts::visible() {
+                    let mut m = Menu::ctx();
+                    for profile in accounts::visible().into_iter().filter(|_| accounts::has_several()) {
                         let (f, id) = (header_path.clone(), profile.id.clone());
                         m.item(&format!("New session as {}", profile.label), move || {
                             app::get().claude.new_session_as(&f, None, None, None, None, Some(&id));
                         });
                     }
+                    m.section(None);
+                    let f = header_path.clone();
+                    m.item("Worktrees…", move || worktree_dialogs::list(&f));
                     m
                 });
             }

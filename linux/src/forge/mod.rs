@@ -600,7 +600,7 @@ impl From<ForgeItem> for SearchItem {
             created_at: f.created,
             updated_at: f.updated,
             base_ref_name: f.base,
-            author: f.author.map(|login| Actor { login, avatar_url: f.avatar }),
+            author: f.author.map(|login| Actor { login, avatar_url: f.avatar, ..Default::default() }),
             repository: RepoName { name_with_owner: f.repo, default_branch_ref: None },
             review_decision: f.review,
             additions: None,
@@ -608,6 +608,9 @@ impl From<ForgeItem> for SearchItem {
             comments: Count { total_count: f.comments.unwrap_or(0) },
             labels: if f.labels.is_empty() { None } else { Some(Nodes { nodes: f.labels, total_count: None }) },
             commits: None,
+            node_id: None,
+            mergeable: None,
+            last_approval: None,
             forge: true,
         }
     }

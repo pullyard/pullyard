@@ -232,6 +232,11 @@ pub fn icon_tile(icon_name: &str, color: &str, size: i32) -> gtk::Box {
     b
 }
 
+pub fn decor<W: IsA<gtk::Widget>>(w: W) -> W {
+    w.add_css_class("decor");
+    w
+}
+
 pub fn state_badge(state: VisualState, compact: bool) -> gtk::Widget {
     if compact {
         let b = fixed_box(&["state-dot", state.css()], 22, 22);
@@ -524,7 +529,7 @@ pub fn empty_state(icon_name: &str, color: &str, title: &str, subtitle: Option<&
     b.set_vexpand(true);
     b.set_hexpand(true);
     pad(&b, 24);
-    b.append(&icon_tile(icon_name, color, 52));
+    b.append(&decor(icon_tile(icon_name, color, 52)));
     let t = label_with(title, &["sy-muted"]);
     t.set_xalign(0.5);
     t.set_justify(gtk::Justification::Center);

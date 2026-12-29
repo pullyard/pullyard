@@ -9,12 +9,13 @@ fn section(container: &gtk::Box, popover: &gtk::Popover, title: &str, count: i64
     let head = gtk::Button::new();
     head.add_css_class("flat");
     let hb = hbox(6);
-    hb.append(&icon_tile(filter.icon(), filter.tint(), 16));
+    hb.append(&decor(icon_tile(filter.icon(), filter.tint(), 16)));
     let t = label_with(&title.to_uppercase(), &["sy-muted", "sy-tiny", "sy-bold"]);
     t.set_hexpand(true);
     hb.append(&t);
     let count_class = if count > 0 { format!("fg-{}", filter.tint()) } else { "sy-dim".to_string() };
-    hb.append(&label_with(&count.to_string(), &[count_class.as_str(), "sy-small", "sy-bold"]));
+    let number = label_with(&count.to_string(), &[count_class.as_str(), "sy-small", "sy-bold"]);
+    hb.append(&if filter == PrFilter::ReviewRequested { number } else { decor(number) });
     head.set_child(Some(&hb));
     let p = popover.clone();
     head.connect_clicked(move |_| {
@@ -91,13 +92,13 @@ fn fill(container: &gtk::Box, popover: &gtk::Popover) {
     let n = gtk::Button::new();
     n.add_css_class("flat");
     let row = hbox(8);
-    row.append(&icon_tile("sy-bell-symbolic", "amber", 16));
+    row.append(&decor(icon_tile("sy-bell-symbolic", "amber", 16)));
     let l = label_with(inbox_title, &["sy-text"]);
     l.set_hexpand(true);
     row.append(&l);
     if unread > 0 {
         let shown = if provider.is_github() { crate::list_sort::capped(unread, crate::api::NOTIFICATION_PAGE_SIZE) } else { unread.to_string() };
-        row.append(&chip(&shown, "amber", None, false));
+        row.append(&decor(chip(&shown, "amber", None, false)));
     }
     n.set_child(Some(&row));
     let p = popover.clone();

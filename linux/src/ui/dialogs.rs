@@ -1,5 +1,7 @@
 use adw::prelude::*;
+use gtk::glib;
 
+use super::jira::layout::PreferredWidth;
 use super::widgets::*;
 
 pub struct Sheet {
@@ -35,6 +37,35 @@ impl Sheet {
         Sheet { dialog, body, header, footer }
     }
 
+    pub fn follow_content(&self, width: i32) {
+        let Some(view) = self.dialog.child().and_downcast::<adw::ToolbarView>() else { return };
+        let Some(scroll) = view.content().and_downcast::<gtk::ScrolledWindow>() else { return };
+        self.dialog.set_child(None::<&gtk::Widget>);
+        let sized = adw::Bin::new();
+        sized.set_child(Some(&view));
+        sized.set_layout_manager(Some(PreferredWidth::new(width)));
+        self.dialog.set_child(Some(&sized));
+        self.dialog.set_follows_content_size(true);
+        let Some(window) = crate::app::main_window() else { return };
+        scroll.set_max_content_height(content_limit(window.height()));
+        let Some(surface) = window.surface() else { return };
+        let weak = scroll.downgrade();
+        let resized = surface.connect_layout(move |_, _, _| {
+            let (scroll, window) = (weak.clone(), window.downgrade());
+            glib::idle_add_local_once(move || {
+                if let (Some(scroll), Some(window)) = (scroll.upgrade(), window.upgrade()) {
+                    scroll.set_max_content_height(content_limit(window.height()));
+                }
+            });
+        });
+        let resized = std::cell::Cell::new(Some(resized));
+        self.dialog.connect_closed(move |_| {
+            if let Some(id) = resized.take() {
+                surface.disconnect(id);
+            }
+        });
+    }
+
     pub fn present(&self) {
         let w = crate::app::main_window();
         self.dialog.present(w.as_ref());
@@ -53,6 +84,10 @@ impl Sheet {
         self.footer.append(&b);
         b
     }
+}
+
+fn content_limit(window_height: i32) -> i32 {
+    (window_height * 7 / 10).max(200)
 }
 
 pub fn confirm(heading: &str, body: Option<&str>, confirm_label: &str, destructive: bool, on_confirm: impl Fn() + 'static) {

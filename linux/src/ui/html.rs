@@ -4,13 +4,41 @@ use std::rc::Rc;
 use adw::prelude::*;
 use webkit6::prelude::*;
 
-pub const FOCUS_THREAD_SCRIPT: &str = "(function(){var t=[].slice.call(document.querySelectorAll('details.thread[data-unresolved]'));if(!t.length)return 0;var y=window.scrollY+20;var n=t.find(function(e){return e.getBoundingClientRect().top+window.scrollY>y;})||t[0];n.open=true;n.scrollIntoView({block:'start',behavior:'smooth'});t.forEach(function(e){e.classList.remove('focus');});n.classList.add('focus');setTimeout(function(){n.classList.remove('focus');},1600);return t.length;})()";
+pub const FOCUS_THREAD_SCRIPT: &str = "(function(){var t=[].slice.call(document.querySelectorAll('details.thread[data-unresolved]'));if(!t.length)return 0;var y=window.scrollY+20;var n=t.find(function(e){return (e.closest('.item[data-bot]:not(.open)')||e).getBoundingClientRect().top+window.scrollY>y;})||t[0];if(window.pyReveal)pyReveal(n);n.open=true;n.scrollIntoView({block:'start',behavior:'smooth'});t.forEach(function(e){e.classList.remove('focus');});n.classList.add('focus');setTimeout(function(){n.classList.remove('focus');},1600);return t.length;})()";
+
+const SCROLL_TOP: &str = "window.scrollTo(0,0)";
+const SCROLL_NEWEST: &str = "(function(){var e=document.getElementById('py-latest');if(e)e.scrollIntoView({block:'start'});else window.scrollTo(0,document.body.scrollHeight);})()";
+const PAGE_STATE: &str = "JSON.stringify({y:window.scrollY,open:window.pyOpen?pyOpen():[]})";
+
+thread_local! {
+    static HIDE_BOTS: crate::signal::Signal<bool> = const { crate::signal::Signal::new() };
+}
+
+fn hides_bots() -> bool {
+    crate::settings::read(|s| s.conversation_hide_bots)
+}
+
+pub fn set_hide_bots(hide: bool) {
+    if hides_bots() != hide {
+        crate::settings::update(|s| s.conversation_hide_bots = hide);
+    }
+    HIDE_BOTS.with(|h| h.emit(&hide));
+}
+
+fn with_bots(html: &str, hide: bool) -> String {
+    if hide {
+        html.replacen("<body>", "<body class=\"hide-bots\">", 1)
+    } else {
+        html.to_string()
+    }
+}
 
 pub struct HtmlView {
     pub view: webkit6::WebView,
     html: RefCell<String>,
     restore_y: Cell<Option<f64>>,
-    scroll_bottom: Cell<bool>,
+    open_bots: RefCell<Vec<serde_json::Value>>,
+    scroll_to: Cell<Option<&'static str>>,
     loading: Cell<bool>,
     focus_pending: Cell<bool>,
     on_action: RefCell<Option<Rc<dyn Fn(String, String)>>>,
@@ -42,7 +70,8 @@ impl HtmlView {
             view,
             html: RefCell::new(String::new()),
             restore_y: Cell::new(None),
-            scroll_bottom: Cell::new(false),
+            open_bots: RefCell::new(vec![]),
+            scroll_to: Cell::new(None),
             loading: Cell::new(false),
             focus_pending: Cell::new(false),
             on_action: RefCell::new(None),
@@ -55,10 +84,14 @@ impl HtmlView {
             let text = value.to_str().to_string();
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return };
             let t = v.get("type").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if t == "hideBots" {
+                set_hide_bots(id == "1");
+                return;
+            }
             if !matches!(t.as_str(), "reply" | "resolve" | "unresolve" | "file") {
                 return;
             }
-            let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
             let f = me.on_action.borrow().clone();
             if let Some(f) = f {
                 f(t, id);
@@ -98,9 +131,14 @@ impl HtmlView {
             if event != webkit6::LoadEvent::Finished {
                 return;
             }
-            if me.scroll_bottom.replace(false) {
-                view.evaluate_javascript("window.scrollTo(0, document.body.scrollHeight)", None, None, None::<&gtk::gio::Cancellable>, |_| {});
-            } else if let Some(y) = me.restore_y.take() {
+            let open = std::mem::take(&mut *me.open_bots.borrow_mut());
+            if !open.is_empty() && hides_bots() {
+                me.eval(&format!("window.pyBots&&pyBots(true,{})", serde_json::Value::Array(open)));
+            }
+            let restore = me.restore_y.take();
+            if let Some(script) = me.scroll_to.take() {
+                me.eval(script);
+            } else if let Some(y) = restore {
                 view.evaluate_javascript(&format!("window.scrollTo(0, {y})"), None, None, None::<&gtk::gio::Cancellable>, |_| {});
             }
             me.loading.set(false);
@@ -108,7 +146,21 @@ impl HtmlView {
                 view.evaluate_javascript(FOCUS_THREAD_SCRIPT, None, None, None::<&gtk::gio::Cancellable>, |_| {});
             }
         });
+        let weak = Rc::downgrade(&me);
+        HIDE_BOTS.with(|h| {
+            h.connect(move |hide| match weak.upgrade() {
+                Some(me) => {
+                    me.eval(&format!("window.pyBots&&pyHides()!=={hide}&&pyBots({hide})"));
+                    true
+                }
+                None => false,
+            })
+        });
         me
+    }
+
+    fn eval(&self, script: &str) {
+        self.view.evaluate_javascript(script, None, None, None::<&gtk::gio::Cancellable>, |_| {});
     }
 
     pub fn on_action(&self, f: impl Fn(String, String) + 'static) {
@@ -127,22 +179,28 @@ impl HtmlView {
         *self.html.borrow_mut() = html.to_string();
         self.loading.set(true);
         if first {
-            self.view.load_html(html, Some("https://github.com/"));
+            self.view.load_html(&with_bots(html, hides_bots()), Some("https://github.com/"));
             return;
         }
         let weak = Rc::downgrade(self);
-        self.view.evaluate_javascript("window.scrollY", None, None, None::<&gtk::gio::Cancellable>, move |res| {
+        self.view.evaluate_javascript(PAGE_STATE, None, None, None::<&gtk::gio::Cancellable>, move |res| {
             let Some(me) = weak.upgrade() else { return };
-            if let Ok(v) = res {
-                me.restore_y.set(Some(v.to_double()));
+            let state = res.ok().and_then(|v| serde_json::from_str::<serde_json::Value>(&v.to_str()).ok()).unwrap_or_default();
+            if let Some(y) = state["y"].as_f64() {
+                me.restore_y.set(Some(y));
             }
-            let html = me.html.borrow().clone();
+            *me.open_bots.borrow_mut() = state["open"].as_array().cloned().unwrap_or_default();
+            let html = with_bots(&me.html.borrow(), hides_bots());
             me.view.load_html(&html, Some("https://github.com/"));
         });
     }
 
-    pub fn scroll_to_bottom_after_load(&self) {
-        self.scroll_bottom.set(true);
+    pub fn scroll_to_newest_after_load(&self) {
+        self.scroll_to.set(Some(SCROLL_NEWEST));
+    }
+
+    pub fn scroll_to_top_after_load(&self) {
+        self.scroll_to.set(Some(SCROLL_TOP));
     }
 
     pub fn focus_next_unresolved(&self) {

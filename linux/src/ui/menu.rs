@@ -68,6 +68,23 @@ impl Menu {
         self
     }
 
+    pub fn live_item(&self, label: &str, f: impl Fn() + 'static) -> (gio::SimpleAction, gio::Menu) {
+        let name = self.action_name();
+        let action = gio::SimpleAction::new(&name, None);
+        action.connect_activate(move |_, _| f());
+        self.group.add_action(&action);
+        self.current.append(Some(label), Some(&format!("{}.{name}", self.prefix)));
+        (action, self.current.clone())
+    }
+
+    pub fn disabled_name(&self) -> String {
+        let name = self.action_name();
+        let action = gio::SimpleAction::new(&name, None);
+        action.set_enabled(false);
+        self.group.add_action(&action);
+        format!("{}.{name}", self.prefix)
+    }
+
     pub fn section(&mut self, title: Option<&str>) -> &mut Self {
         let s = gio::Menu::new();
         self.model.append_section(title, &s);
@@ -86,6 +103,10 @@ impl Menu {
 
     pub fn attach<W: IsA<gtk::Widget>>(&self, widget: &W) {
         widget.insert_action_group(&self.prefix, Some(&self.group));
+    }
+
+    pub fn detach<W: IsA<gtk::Widget>>(&self, widget: &W) {
+        widget.insert_action_group(&self.prefix, None::<&gio::SimpleActionGroup>);
     }
 
     pub fn button(&self, icon_name: &str, tooltip: &str) -> gtk::MenuButton {

@@ -149,12 +149,14 @@ pub struct Login {
     pub login: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Actor {
     pub login: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
+    #[serde(rename = "__typename", default, skip_serializing_if = "Option::is_none")]
+    pub typename: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -322,8 +324,20 @@ pub struct SearchItem {
     pub labels: Option<Nodes<LabelInfo>>,
     #[serde(default)]
     pub commits: Option<Nodes<RollupCommitNode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_approval: Option<Nodes<Approval>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forge: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Approval {
+    #[serde(default)]
+    pub author: Option<Actor>,
 }
 
 impl SearchItem {
@@ -1807,7 +1821,7 @@ mod tests {
         let files: Vec<PrFile> = serde_json::from_str(crate::fixtures::PR_FILES).unwrap();
         assert_eq!(files[1].previous_filename.as_deref(), Some("README.txt"));
         assert!(files[2].patch.is_none());
-        let html = crate::conversation_html::render_pr(&pr, crate::conversation_html::Look { dark: true, brand: true });
+        let html = crate::conversation_html::render_pr(&pr, crate::conversation_html::Look { dark: true, brand: true, newest_first: true });
         assert!(html.contains("requested changes"));
         assert!(crate::fix_prompt::latest(&pr).is_some());
     }

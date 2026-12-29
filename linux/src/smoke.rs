@@ -128,6 +128,7 @@ pub fn run(_app: Rc<App>) {
         Section::Prs(PrFilter::Mentioned),
         Section::Prs(PrFilter::Reviewed),
         Section::MyPrsByRepo,
+        Section::AllPrs,
         Section::Stacks,
         Section::Issues(IssueFilter::Assigned),
         Section::Issues(IssueFilter::Mine),
@@ -136,6 +137,7 @@ pub fn run(_app: Rc<App>) {
         Section::Repos,
         Section::Projects,
         Section::Claude,
+        Section::Jira,
         Section::Prs(PrFilter::Mine),
     ];
     for s in sections {
@@ -201,6 +203,17 @@ pub fn run(_app: Rc<App>) {
         crate::settings::update(|s| {
             s.jira_connections = vec![crate::jira::JiraConnection { id: "smoke".into(), name: "Smoke".into(), site: "https://smoke.invalid".into(), display_name: Some("Smoke".into()), project_keys: vec!["SMOKE".into()], ..Default::default() }];
         });
+        let related = |key: &str, summary: &str, category: &str| crate::jira::JiraIssue {
+            key: key.into(),
+            summary: summary.into(),
+            status: "Smoke status".into(),
+            status_category: category.into(),
+            kind: Some("Sub-task".into()),
+            url: format!("https://smoke.invalid/browse/{key}"),
+            connection_id: Some("smoke".into()),
+            is_subtask: true,
+            ..Default::default()
+        };
         crate::jira::remember(&crate::jira::JiraIssue {
             key: "SMOKE-1".into(),
             summary: "Smoke ticket".into(),
@@ -217,6 +230,9 @@ pub fn run(_app: Rc<App>) {
             parent_key: Some("SMOKE-0".into()),
             parent_summary: Some("Smoke epic".into()),
             connection_id: Some("smoke".into()),
+            subtasks: vec![related("SMOKE-3", "Smoke subtask", "done"), related("SMOKE-4", "Open smoke subtask", "new")],
+            links: vec![crate::jira::JiraIssueLink { relation: "blocks".into(), issue: related("SMOKE-5", "Linked smoke ticket", "new") }],
+            ..Default::default()
         });
         crate::jira::remember(&crate::jira::JiraIssue {
             key: "SMOKE-2".into(),
@@ -234,9 +250,19 @@ pub fn run(_app: Rc<App>) {
             parent_key: None,
             parent_summary: None,
             connection_id: Some("smoke".into()),
+            ..Default::default()
         });
         crate::jira::set_linked(&url, vec!["SMOKE-1".into(), "SMOKE-2".into()]);
         crate::jira::changed();
+    });
+    step(next(400), "jira work item window", || {
+        if let (Some(t), Some(issue)) = (crate::ui::jira::last(), crate::jira::cached("SMOKE-1", None)) {
+            t.open_item(issue);
+        }
+    });
+    step(next(800), "jira work item window close", || {
+        println!("smoke: jira window reports the missing token: {}", crate::tour::jira_page_shows("SMOKE-1", "Smoke has no token"));
+        crate::tour::close_dialog();
     });
     step(next(400), "jira cleanup", move || {
         let url = pr().pr.borrow().as_ref().map(|p| p.url.clone()).unwrap_or_default();
@@ -349,6 +375,8 @@ pub fn run(_app: Rc<App>) {
         }
     });
     step(next(300), "fix with claude sheet", move || crate::ui::fix_claude::show(pr()));
+    step(next(300), "fix sheet sessions", crate::ui::fix_claude::preview_sessions);
+    step(next(300), "fix sheet worktrees", || crate::ui::fix_claude::preview_worktrees("/tmp", crate::tour_lists::worktrees()));
     step(next(300), "job log sheet", move || {
         let m = pr();
         let c = m.pr.borrow().as_ref().map(|p| p.checks()[0].clone());
@@ -373,6 +401,56 @@ pub fn run(_app: Rc<App>) {
         crate::theme::apply();
         crate::settings::update(|s| s.appearance = "auto".into());
         crate::theme::apply();
+    });
+    step(next(300), "all prs picker", || {
+        crate::tour::close_dialog();
+        crate::ui::all_prs::begin_preview(crate::tour_lists::projects(), &[]);
+        app::set_section(Section::AllPrs);
+    });
+    step(next(400), "all prs list", || {
+        crate::ui::lists::set_preview(Some(crate::tour_lists::pulls()));
+        crate::ui::all_prs::begin_preview(crate::tour_lists::projects(), &["acme/web", "acme/api"]);
+    });
+    step(next(400), "all prs authors", || {
+        if let Some(p) = crate::ui::all_prs::last() {
+            p.hide_panels();
+            p.show_authors();
+        }
+    });
+    step(next(400), "all prs close", || {
+        crate::ui::all_prs::end_preview();
+        crate::ui::lists::set_preview(None);
+        app::set_section(Section::Prs(PrFilter::Mine));
+    });
+    step(next(300), "conversation order and bots", move || {
+        app::select(Some(Route::Pr(ItemRef { repo: RepoRef::new("octocat", "Hello-World"), number: 1 })));
+        pr().set_tab(PrTab::Conversation);
+        for on in [false, true] {
+            crate::ui::conversation_order::set_newest_first(on);
+            crate::ui::html::set_hide_bots(!on);
+        }
+    });
+    step(next(300), "whats new", || crate::ui::whats_new::preview(crate::tour_lists::release()));
+    step(next(400), "whats new latest", || {
+        crate::tour::close_dialog();
+        crate::ui::whats_new::show();
+    });
+    step(next(300), "sidebar customised", || {
+        crate::tour::close_dialog();
+        crate::ui::sidebar::edit(|l| {
+            l.rename("prs/mine", "My work", "Created by me");
+            l.set_hidden("prs/mentioned", true);
+            l.set_group_hidden("issues", true);
+        });
+    });
+    step(next(300), "sidebar customize dialog", crate::ui::sidebar_customize::show);
+    step(next(300), "sidebar rail", || {
+        crate::tour::close_dialog();
+        crate::ui::sidebar::set_rail(true);
+    });
+    step(next(300), "sidebar reset", || {
+        crate::ui::sidebar::set_rail(false);
+        crate::ui::sidebar::edit(|l| l.reset());
     });
     step(next(300), "claude section", || app::set_section(Section::Claude));
     step(next(300), "claude chat tab", || {
@@ -504,6 +582,7 @@ pub fn run(_app: Rc<App>) {
         step(next(250), "forge section", move || app::set_section(s));
     }
     step(next(250), "forge claude section", || app::set_section(Section::Claude));
+    step(next(250), "forge jira section", || app::set_section(Section::Jira));
     step(next(300), "account menu", || {
         crate::ui::accounts::menu();
     });

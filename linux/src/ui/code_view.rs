@@ -23,12 +23,52 @@ pub struct CodeView {
     blame_handler: BlameHandler,
 }
 
-fn scheme_id() -> &'static str {
-    if crate::theme::is_dark() {
-        "Adwaita-dark"
-    } else {
-        "Adwaita"
+thread_local! {
+    static SCHEMES_READY: Cell<bool> = const { Cell::new(false) };
+}
+
+fn scheme_ids(brand: bool, dark: bool) -> &'static [&'static str] {
+    match (brand, dark) {
+        (true, true) => &["pullyard-dark", "Adwaita-dark"],
+        (true, false) => &["pullyard-light", "Adwaita"],
+        (false, true) => &["Adwaita-dark"],
+        (false, false) => &["Adwaita"],
     }
+}
+
+fn scheme_xml(dark: bool) -> String {
+    let ids = scheme_ids(true, dark);
+    let color = |name: &str| crate::theme::brand_hex(name, dark);
+    let (text, code, gutter, muted, bar, accent) = (color("text"), color("sunken"), color("gutter"), color("muted"), color("bar"), color("accent"));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="{}" name="{}" version="1.0" parent-scheme="{}">
+  <style name="text" foreground="{text}" background="{code}"/>
+  <style name="cursor" foreground="{accent}"/>
+  <style name="current-line" background="{bar}"/>
+  <style name="line-numbers" foreground="{gutter}" background="{code}"/>
+  <style name="current-line-number" foreground="{muted}" background="{code}"/>
+</style-scheme>
+"#,
+        ids[0], ids[0], ids[1]
+    )
+}
+
+fn install_schemes() {
+    if SCHEMES_READY.replace(true) {
+        return;
+    }
+    let dir = crate::settings::cache_dir().join("styles").join(crate::brand::VERSION);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    for dark in [false, true] {
+        let (path, xml) = (dir.join(format!("{}.xml", scheme_ids(true, dark)[0])), scheme_xml(dark));
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(xml.as_str()) {
+            let _ = std::fs::write(&path, xml);
+        }
+    }
+    sourceview5::StyleSchemeManager::default().prepend_search_path(&dir.to_string_lossy());
 }
 
 fn heat_color() -> &'static str {
@@ -45,7 +85,10 @@ fn blame_markup(b: &Blame, line: u32, label: bool) -> String {
     }
     let author = glib::markup_escape_text(&blame::fit(&r.commit.author_name(), BLAME_AUTHOR_CHARS));
     let date = glib::markup_escape_text(&blame::fit(&crate::util::rel(r.commit.committed_date), BLAME_DATE_CHARS));
-    format!("{stripe}{author} <span fgalpha=\"60%\">{date}</span>")
+    match (crate::theme::token_hex("muted"), crate::theme::token_hex("dim")) {
+        (Some(name), Some(when)) => format!("{stripe}<span foreground=\"{name}\">{author}</span> <span foreground=\"{when}\">{date}</span>"),
+        _ => format!("{stripe}{author} <span fgalpha=\"60%\">{date}</span>"),
+    }
 }
 
 fn blame_tooltip(r: &BlameRange) -> String {
@@ -97,7 +140,10 @@ impl CodeView {
     }
 
     pub fn apply_scheme(&self) {
-        if let Some(s) = sourceview5::StyleSchemeManager::default().scheme(scheme_id()) {
+        install_schemes();
+        let manager = sourceview5::StyleSchemeManager::default();
+        let ids = scheme_ids(crate::theme::brand_active(), crate::theme::is_dark());
+        if let Some(s) = ids.iter().find_map(|id| manager.scheme(id)) {
             self.buffer.set_style_scheme(Some(&s));
         }
         if let Some(r) = self.blame_renderer.borrow().as_ref() {
@@ -203,5 +249,20 @@ impl CodeView {
 impl Default for CodeView {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_schemes_follow_the_palette() {
+        for dark in [false, true] {
+            let xml = scheme_xml(dark);
+            assert!(xml.contains(&format!("parent-scheme=\"{}\"", scheme_ids(false, dark)[0])));
+            assert!(xml.contains(&format!("background=\"{}\"", crate::theme::brand_hex("sunken", dark))));
+            assert!(!xml.contains("#808080"));
+        }
     }
 }

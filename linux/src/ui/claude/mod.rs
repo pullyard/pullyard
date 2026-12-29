@@ -1,6 +1,8 @@
 pub mod auth_view;
 pub mod chat_view;
 pub mod column;
+pub mod composer_worktree;
+pub mod fold;
 pub mod indicator;
 pub mod inspector;
 pub mod open_in;

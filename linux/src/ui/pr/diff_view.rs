@@ -87,9 +87,9 @@ fn rgb(hex: &str) -> Option<(u16, u16, u16)> {
 fn token_rgb(token: Token) -> Option<(u16, u16, u16)> {
     let dark = crate::theme::is_dark();
     let (name, light_hex, dark_hex) = match token {
-        Token::Keyword => ("coral", "#D8513F", "#EE6F5F"),
-        Token::Number => ("violet", "#6B55D6", "#9D8CF0"),
-        Token::Str => ("green", "#2E8A57", "#5DBE8A"),
+        Token::Keyword => ("ink_coral", "#D8513F", "#EE6F5F"),
+        Token::Number => ("ink_violet", "#6B55D6", "#9D8CF0"),
+        Token::Str => ("ink_green", "#2E8A57", "#5DBE8A"),
         Token::Comment => return None,
     };
     crate::theme::token_hex(name).and_then(rgb).or_else(|| rgb(if dark { dark_hex } else { light_hex }))

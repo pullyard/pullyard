@@ -263,7 +263,7 @@ fn entry_row(e: &StackEntry) -> gtk::Box {
     b.add_css_class("stack-entry");
     margins(&b, 4, 0, 4, 0);
     let top = hbox(6);
-    top.append(&colored_icon("sy-stack-symbolic", 14, "indigo"));
+    top.append(&decor(colored_icon("sy-stack-symbolic", 14, "indigo")));
     let root = e.tree.nodes.get(&e.tree.root).map(|n| format!("#{} {}", n.number, n.title)).unwrap_or_default();
     let t = ellipsized(&root, &["sy-bold", "sy-text"]);
     t.set_hexpand(true);

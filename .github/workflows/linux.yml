@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - 'linux/**'
+      - 'docs/changelog.html'
       - 'Resources/Brand/**'
       - '.github/tour/**'
       - 'scripts/check_tour.sh'
@@ -207,6 +208,7 @@ jobs:
           PULLYARD_DEMO_REPO: migueldeicaza/SwiftTerm
           PULLYARD_TOUR_PR: migueldeicaza/SwiftTerm#753
           PULLYARD_TOUR_CHAT: ${{ github.workspace }}/.github/tour/claude-chat.jsonl
+          PULLYARD_TOUR_JIRA: ${{ github.workspace }}/.github/tour/jira.json
           PULLYARD_TOUR_PROMPT: Searching quickly shows results for an older query. Cancel stale requests.
           WEBKIT_DISABLE_COMPOSITING_MODE: '1'
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
@@ -217,14 +219,15 @@ jobs:
           export PULLYARD_DEMO_FOLDER="$HOME/code/web-app"
           tar -C dist -xzf dist/*.tar.gz
           bin=$(find dist -path '*/bin/*' -type f | head -1)
+          extra=$(sed -nE 's/.*\.shot\("([^"]+)"\).*/\1/p' linux/src/tour_*.rs)
           failed=()
           for scheme in dark light; do
             for attempt in 1 2; do
               mkdir -p "shots/${scheme}"
               code=0
-              ADW_DEBUG_COLOR_SCHEME="prefer-${scheme}" timeout 300 xvfb-run -a -s "-screen 0 1600x1000x24" \
+              ADW_DEBUG_COLOR_SCHEME="prefer-${scheme}" timeout 480 xvfb-run -a -s "-screen 0 1600x1000x24" \
                 dbus-run-session -- "$bin" --tour="$PWD/shots/${scheme}" || code=$?
-              if bash scripts/check_tour.sh shots linux/src/tour.rs "shots/${scheme}" && [ "$code" = 0 ]; then
+              if bash scripts/check_tour.sh shots linux/src/tour.rs "shots/${scheme}" $extra && [ "$code" = 0 ]; then
                 continue 2
               fi
               echo "::warning::tour (${scheme}, attempt ${attempt}) exited with ${code} or missed screenshots"

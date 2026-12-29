@@ -7,6 +7,7 @@ pub mod sheets;
 pub mod stack_graph;
 pub mod stack_notes;
 pub mod stack_tab;
+pub mod wanted_merge;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -237,6 +238,17 @@ impl PrPage {
             None => false,
         });
         let w = Rc::downgrade(&me);
+        super::conversation_order::on_change(move |_| match w.upgrade() {
+            Some(me) => {
+                if let Some(c) = me.conversation.borrow().as_ref() {
+                    c.html.scroll_to_top_after_load();
+                }
+                me.model.rerender_html();
+                true
+            }
+            None => false,
+        });
+        let w = Rc::downgrade(&me);
         crate::theme::on_change(move |_| match w.upgrade() {
             Some(me) => {
                 me.model.rerender_html();
@@ -258,6 +270,7 @@ impl PrPage {
                 if self.model.tab.get() == PrTab::Files {
                     self.model.ensure_files();
                 }
+                wanted_merge::open(&self.model);
             }
             Change::Busy => {
                 self.status.update(self.model.last_updated.get(), self.model.loading.get() || self.model.busy.get(), self.model.refresh_error.borrow().clone());
@@ -266,7 +279,7 @@ impl PrPage {
             Change::Tab => self.show_tab(),
             Change::ScrollBottom => {
                 if let Some(c) = self.conversation.borrow().as_ref() {
-                    c.html.scroll_to_bottom_after_load();
+                    c.html.scroll_to_newest_after_load();
                 }
             }
             Change::FocusThread => {
@@ -429,6 +442,7 @@ impl PrPage {
         row.append(&send);
         let next = gtk::Button::new();
         next.add_css_class("sy-small");
+        next.add_css_class("thread-next");
         next.set_halign(gtk::Align::End);
         next.set_valign(gtk::Align::End);
         pad(&next, 10);
@@ -441,6 +455,7 @@ impl PrPage {
         overlay.add_overlay(&next);
         overlay.set_vexpand(true);
         let widget = vbox(0);
+        widget.append(&super::conversation_order::switch());
         widget.append(&overlay);
         widget.append(&line());
         widget.append(&row);
@@ -1737,6 +1752,7 @@ fn timeline_rail(index: usize, first: bool, last: bool) -> gtk::DrawingArea {
         cr.move_to(x, if first { dot_y } else { 0.0 });
         cr.line_to(x, if last { dot_y } else { h as f64 });
         let _ = cr.stroke();
+        let (r, g, b) = if crate::theme::is_brand() { crate::brand::rgb(crate::theme::brand_hex("dim", crate::theme::is_dark())) } else { (r, g, b) };
         cr.set_source_rgb(r, g, b);
         cr.arc(x, dot_y, 4.5, 0.0, std::f64::consts::TAU);
         let _ = cr.fill();
@@ -1937,7 +1953,7 @@ pub fn stack_strip(model: &Rc<PrModel>, tree: &StackTree, interactive: bool) -> 
     show.add_css_class("flat");
     show.set_hexpand(true);
     let c = hbox(8);
-    c.append(&colored_icon("sy-stack-symbolic", 14, "indigo"));
+    c.append(&decor(colored_icon("sy-stack-symbolic", 14, "indigo")));
     c.append(&label_with("Stack", &["sy-bold", "sy-text"]));
     c.append(&label_with(&format!("{} of {}", index + 1, line.len()), &["sy-muted"]));
     let pills = hbox(3);

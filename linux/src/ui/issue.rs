@@ -123,8 +123,8 @@ impl IssuePage {
         meta.append(&state_badge(issue.visual_state(), false));
         meta.append(&avatar(issue.author.as_ref().and_then(|a| a.avatar_url.as_deref()), 18, None));
         meta.append(&label_with(issue.author.as_ref().map(|a| a.login.as_str()).unwrap_or("ghost"), &["sy-bold", "sy-text"]));
-        meta.append(&chip(&self.r.repo.full(), "teal", Some("sy-repo-symbolic"), false));
-        meta.append(&chip(&util::plural(issue.comments.total_count, "comment", "comments"), "sky", Some("sy-comment-symbolic"), false));
+        meta.append(&decor(chip(&self.r.repo.full(), "teal", Some("sy-repo-symbolic"), false)));
+        meta.append(&decor(chip(&util::plural(issue.comments.total_count, "comment", "comments"), "sky", Some("sy-comment-symbolic"), false)));
         meta.append(&spacer());
         let created = label_with(&util::rel(Some(issue.created_at)), &["sy-muted"]);
         created.set_tooltip_text(Some(&util::full_date(issue.created_at)));
@@ -216,7 +216,7 @@ impl IssuePage {
                 Ok(()) => {
                     if mutation.is_empty() {
                         me.composer.set_text("");
-                        me.html.scroll_to_bottom_after_load();
+                        me.html.scroll_to_newest_after_load();
                     }
                     me.load();
                 }
@@ -247,6 +247,7 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
     let main = vbox(0);
     main.append(&header);
     main.append(&line());
+    main.append(&super::conversation_order::switch());
     main.append(&html.view);
     main.append(&row);
     let body = gtk::Stack::new();
@@ -337,6 +338,17 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
             app::on_live_visible(&tv, f);
         }
     }
+    let w = Rc::downgrade(&me);
+    super::conversation_order::on_change(move |_| match w.upgrade() {
+        Some(me) => {
+            if let Some(issue) = me.issue.borrow().as_ref() {
+                me.html.scroll_to_top_after_load();
+                me.html.set_html(&conversation_html::render_issue(issue, Look::current()));
+            }
+            true
+        }
+        None => false,
+    });
     me.load();
     keep_alive(&tv, me);
     bin.upcast()

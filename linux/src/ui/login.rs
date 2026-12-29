@@ -152,7 +152,7 @@ impl Login {
         if let Some(old) = self.device_title_icon.first_child() {
             self.device_title_icon.remove(&old);
         }
-        self.device_title_icon.append(&icon_tile(if one_click { "emblem-system-symbolic" } else { "sy-globe-symbolic" }, "indigo", 22));
+        self.device_title_icon.append(&decor(icon_tile(if one_click { "emblem-system-symbolic" } else { "sy-globe-symbolic" }, "indigo", 22)));
         self.device_help.set_text(p.device_help());
         self.client.set_placeholder_text(Some(p.client_id_placeholder()));
         self.client.set_text(&client_id_for(p));
@@ -300,7 +300,7 @@ impl Login {
 
 fn card_title(title: &str, icon_name: &str, color: &str) -> (gtk::Box, gtk::Label) {
     let b = hbox(8);
-    b.append(&icon_tile(icon_name, color, 22));
+    b.append(&decor(icon_tile(icon_name, color, 22)));
     let l = label_with(title, &["heading"]);
     b.append(&l);
     (b, l)
@@ -469,7 +469,7 @@ fn welcome_features(pace: f64) -> gtk::Box {
     for (i, (icon_name, color, title, detail)) in FEATURES.iter().enumerate() {
         let card = vbox(8);
         card.add_css_class("onboarding-card");
-        let tile = icon_tile(icon_name, color, 28);
+        let tile = decor(icon_tile(icon_name, color, 28));
         tile.set_halign(gtk::Align::Start);
         decorative(&tile);
         card.append(&tile);
@@ -584,7 +584,7 @@ pub fn form(embedded: bool, on_done: Option<Rc<dyn Fn()>>) -> gtk::Box {
     let expander = gtk::Expander::new(None);
     let device_title_row = hbox(8);
     let device_title_icon = hbox(0);
-    device_title_icon.append(&icon_tile("sy-globe-symbolic", "indigo", 22));
+    device_title_icon.append(&decor(icon_tile("sy-globe-symbolic", "indigo", 22)));
     let device_title = label_with("Sign in via browser (OAuth Device Flow)", &["heading"]);
     device_title_row.append(&device_title_icon);
     device_title_row.append(&device_title);

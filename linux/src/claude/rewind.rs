@@ -21,6 +21,8 @@ pub fn session_file(id: &str, roots: &[PathBuf]) -> Option<PathBuf> {
 }
 
 pub fn prompt_text(o: &Value) -> Option<String> {
+    let sent_now = super::send_now::attached(o);
+    let o = sent_now.as_ref().unwrap_or(o);
     let flag = |k: &str| o.get(k).and_then(|v| v.as_bool()) == Some(true);
     if o.get("type").and_then(|t| t.as_str()) != Some("user") || flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
         return None;
@@ -76,7 +78,7 @@ pub fn cut_index(lines: &[&[u8]], text: &str, occurrence_from_end: usize) -> Opt
     let target = text.trim();
     let mut seen = 0;
     for i in (0..lines.len()).rev() {
-        if !contains(lines[i], b"\"user\"") {
+        if !contains(lines[i], b"\"user\"") && !contains(lines[i], b"\"queued_command\"") {
             continue;
         }
         let Ok(o) = serde_json::from_slice::<Value>(lines[i]) else {

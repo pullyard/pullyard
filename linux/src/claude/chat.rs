@@ -2,14 +2,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{ChildStdin, Stdio};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
-use super::{accounts, payload, session_cost, ship, usage_ledger};
+use super::{accounts, payload, send_now, session_cost, sessions, ship, usage_ledger, ClaudeMode};
 use crate::host;
 use crate::signal::Signal;
 
@@ -249,12 +249,19 @@ enum Raw {
 
 const BATCH_WINDOW: Duration = Duration::from_millis(50);
 const MAX_ITEMS: usize = 2000;
-const UNDELIVERED: &str = "Message wasn't delivered — the Claude process isn't responding. Reconnect and send it again.";
+const NEW_TURN_WAIT: Duration = Duration::from_secs(20);
+
+type Timer = Box<dyn Fn(Duration, Box<dyn FnOnce()>)>;
+const UNDELIVERED: &str = "Message wasn’t delivered — the Claude process isn’t responding. Reconnect and send it again.";
 
 struct QueuedPrompt {
     id: String,
     text: String,
     images: Vec<ChatImage>,
+}
+
+fn auto_send_now() -> bool {
+    crate::settings::read(|s| s.agents_auto_send_now)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -334,6 +341,31 @@ fn pump(raw: mpsc::Receiver<Raw>, window: Duration, mut emit: impl FnMut(Incomin
     }
 }
 
+struct Launch {
+    resume: Option<String>,
+    fork: bool,
+    model: Option<String>,
+    effort: Option<String>,
+    prompt: Option<String>,
+}
+
+fn preferred_mode() -> String {
+    ClaudeMode::from_key(&crate::settings::read(|s| s.claude_mode.clone())).unwrap_or(ClaudeMode::Standard).key().to_string()
+}
+
+fn launch_args(resume: Option<&str>, fork: bool, model: Option<&str>, effort: Option<&str>, mode: Option<&str>) -> Vec<String> {
+    let mut args = vec!["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
+    for (name, value) in [("--model", model), ("--effort", effort), ("--permission-mode", mode), ("--resume", resume)] {
+        if let Some(value) = value {
+            args.extend([name, value]);
+        }
+    }
+    if fork && resume.is_some() {
+        args.push("--fork-session");
+    }
+    args.into_iter().map(str::to_string).collect()
+}
+
 pub struct ChatSession {
     pub folder: String,
     pub config_dir: Option<String>,
@@ -364,6 +396,7 @@ pub struct ChatSession {
     pub memory_bytes: Cell<i64>,
     pub created_pr: RefCell<Option<String>>,
     pub draft: RefCell<Option<String>>,
+    pub draft_images: RefCell<Vec<ChatImage>>,
     pub expanded: RefCell<HashMap<String, bool>>,
     pid: Cell<u32>,
     stdin: RefCell<Option<ChildStdin>>,
@@ -373,11 +406,23 @@ pub struct ChatSession {
     tool_streams: RefCell<HashMap<String, String>>,
     message_texts: RefCell<HashMap<String, Vec<Rc<ChatText>>>>,
     queued: RefCell<Vec<QueuedPrompt>>,
+    me: Weak<ChatSession>,
+    injected: Cell<u32>,
+    settling: Cell<bool>,
+    settle_turn: Cell<u64>,
+    timer: RefCell<Option<Timer>>,
+    auto_send_now: Cell<fn() -> bool>,
     rollbacks: RefCell<HashMap<String, Rollback>>,
     pub(crate) transport: RefCell<Option<Box<dyn Fn(&Value) -> bool>>>,
     request_counter: Cell<u64>,
     intentional_stop: Cell<bool>,
     generation: Cell<u64>,
+    mode_chosen: Cell<bool>,
+    finding_mode: Cell<bool>,
+    waiting: RefCell<Option<Launch>>,
+    preferred_mode: Cell<fn() -> String>,
+    #[cfg(test)]
+    launched: RefCell<Option<Box<dyn Fn(Vec<String>)>>>,
     pub on_session_id: RefCell<Option<Rc<dyn Fn(String)>>>,
     pub on_turn_finished: RefCell<Option<Rc<dyn Fn()>>>,
     pub on_attention: RefCell<Option<Rc<dyn Fn()>>>,
@@ -398,6 +443,17 @@ fn xml_tag(text: &str, name: &str) -> Option<String> {
     Some(decode_entities(inner).trim().to_string())
 }
 
+fn user_message(text: &str, images: &[ChatImage]) -> Value {
+    let mut content: Vec<Value> = images
+        .iter()
+        .map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": base64::engine::general_purpose::STANDARD.encode(&i.data) } }))
+        .collect();
+    if !text.is_empty() {
+        content.push(json!({ "type": "text", "text": text }));
+    }
+    json!({ "type": "user", "message": { "role": "user", "content": content } })
+}
+
 pub fn clean_user_text(raw: &str) -> String {
     let mut text = raw.to_string();
     if let Ok(re) = regex::Regex::new(r"(?s)<system-reminder>.*?</system-reminder>") {
@@ -406,7 +462,7 @@ pub fn clean_user_text(raw: &str) -> String {
     if let Ok(re) = regex::Regex::new(r"</?pasted_content[^>]*>") {
         text = re.replace_all(&text, "").to_string();
     }
-    text.trim().to_string()
+    send_now::strip(&text).trim().to_string()
 }
 
 pub fn is_hidden_prompt(text: &str) -> bool {
@@ -465,7 +521,7 @@ pub fn result_text(content: Option<&Value>) -> Option<String> {
 
 impl ChatSession {
     pub fn new(folder: &str, config_dir: Option<String>) -> Rc<Self> {
-        Rc::new(ChatSession {
+        Rc::new_cyclic(|me| ChatSession {
             folder: folder.to_string(),
             config_dir,
             session_id: RefCell::new(None),
@@ -495,6 +551,7 @@ impl ChatSession {
             memory_bytes: Cell::new(0),
             created_pr: RefCell::new(None),
             draft: RefCell::new(None),
+            draft_images: RefCell::new(vec![]),
             expanded: RefCell::new(HashMap::new()),
             pid: Cell::new(0),
             stdin: RefCell::new(None),
@@ -504,11 +561,23 @@ impl ChatSession {
             tool_streams: RefCell::new(HashMap::new()),
             message_texts: RefCell::new(HashMap::new()),
             queued: RefCell::new(vec![]),
+            me: me.clone(),
+            injected: Cell::new(0),
+            settling: Cell::new(false),
+            settle_turn: Cell::new(0),
+            timer: RefCell::new(None),
+            auto_send_now: Cell::new(auto_send_now),
             rollbacks: RefCell::new(HashMap::new()),
             transport: RefCell::new(None),
             request_counter: Cell::new(0),
             intentional_stop: Cell::new(false),
             generation: Cell::new(0),
+            mode_chosen: Cell::new(false),
+            finding_mode: Cell::new(false),
+            waiting: RefCell::new(None),
+            preferred_mode: Cell::new(preferred_mode),
+            #[cfg(test)]
+            launched: RefCell::new(None),
             on_session_id: RefCell::new(None),
             on_turn_finished: RefCell::new(None),
             on_attention: RefCell::new(None),
@@ -544,12 +613,20 @@ impl ChatSession {
         self.kill();
     }
 
+    pub fn cancel_start(&self) {
+        if self.waiting.take().is_some() {
+            self.sleeping.set(self.session_id.borrow().is_some());
+        }
+    }
+
     pub fn stop(&self) {
+        self.cancel_start();
         self.intentional_stop.set(true);
         self.kill();
     }
 
     fn kill(&self) {
+        self.stop_settling();
         let pid = self.pid.get();
         if pid > 0 && self.running.get() {
             let group = -(pid as i32);
@@ -572,19 +649,92 @@ impl ChatSession {
         }
         let model = self.model_value.borrow().clone();
         let effort = self.effort.borrow().clone();
-        let mode = self.permission_mode.borrow().clone();
+        let shown = self.permission_mode.borrow().clone();
+        let mode = if self.mode_chosen.get() { shown } else { sessions::stricter_mode(&shown, &(self.preferred_mode.get())()) };
         self.start(
             Some(sid),
             false,
             if model == "default" || model.is_empty() { None } else { Some(model) },
             if effort.is_empty() { None } else { Some(effort) },
-            if mode == "default" { None } else { Some(mode) },
+            Some(mode),
             None,
         );
     }
 
+    pub fn known_mode(&self) -> Option<String> {
+        (self.mode_chosen.get() || !self.finding_mode.get()).then(|| self.permission_mode.borrow().clone())
+    }
+
+    pub fn chosen_mode(&self) -> Option<String> {
+        self.mode_chosen.get().then(|| self.permission_mode.borrow().clone())
+    }
+
+    pub fn keep_mode(&self) {
+        self.mode_chosen.set(true);
+    }
+
+    pub fn find_mode(self: &Rc<Self>, file: &std::path::Path) {
+        if !self.expect_mode() {
+            return;
+        }
+        let (weak, file) = (Rc::downgrade(self), file.to_path_buf());
+        crate::rt::spawn_local(async move {
+            let own = crate::rt::blocking(move || sessions::last_mode(&file)).await;
+            if let Some(me) = weak.upgrade() {
+                me.found_mode(own);
+            }
+        });
+    }
+
+    fn expect_mode(&self) -> bool {
+        if self.running.get() || self.finding_mode.replace(true) {
+            return false;
+        }
+        if !self.mode_chosen.get() {
+            *self.permission_mode.borrow_mut() = (self.preferred_mode.get())();
+        }
+        true
+    }
+
+    fn found_mode(self: &Rc<Self>, own: Option<String>) {
+        self.finding_mode.set(false);
+        if !self.mode_chosen.get() {
+            let preferred = (self.preferred_mode.get())();
+            *self.permission_mode.borrow_mut() = own.map_or(preferred.clone(), |own| sessions::stricter_mode(&own, &preferred));
+        }
+        let mode = self.permission_mode.borrow().clone();
+        if let Some(next) = self.waiting.take() {
+            self.start(next.resume, next.fork, next.model, next.effort, Some(mode), next.prompt);
+        }
+        self.emit(Event::State);
+    }
+
     pub fn start(self: &Rc<Self>, resume: Option<String>, fork: bool, model: Option<String>, effort: Option<String>, mode: Option<String>, initial_prompt: Option<String>) {
         if self.running.get() {
+            return;
+        }
+        let (model, effort) = (model.filter(|m| !m.is_empty()), effort.filter(|e| !e.is_empty()));
+        if self.finding_mode.get() {
+            if self.waiting.borrow().is_none() {
+                if let Some(sid) = resume.clone().filter(|_| !fork) {
+                    *self.session_id.borrow_mut() = Some(sid);
+                }
+                if let Some(m) = &model {
+                    *self.model_value.borrow_mut() = m.clone();
+                }
+                if let Some(e) = &effort {
+                    *self.effort.borrow_mut() = e.clone();
+                }
+                self.sleeping.set(false);
+                *self.waiting.borrow_mut() = Some(Launch { resume, fork, model, effort, prompt: initial_prompt });
+            }
+            return;
+        }
+        let mode = mode.filter(|m| !m.is_empty() && (resume.is_some() || m != ClaudeMode::Standard.key()));
+        #[cfg(test)]
+        if let Some(launched) = self.launched.borrow().as_ref() {
+            launched(launch_args(resume.as_deref(), fork, model.as_deref(), effort.as_deref(), mode.as_deref()));
+            self.running.set(true);
             return;
         }
         let Some(bin) = host::claude_binary() else {
@@ -592,30 +742,20 @@ impl ChatSession {
             self.emit(Event::State);
             return;
         };
+        self.stop_settling();
         self.cost_base.set(self.total_cost.get());
-        let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        if let Some(m) = model.filter(|m| !m.is_empty()) {
-            args.extend(["--model".into(), m.clone()]);
+        let mut args = launch_args(resume.as_deref(), fork, model.as_deref(), effort.as_deref(), mode.as_deref());
+        if let Some(m) = model {
             *self.model_value.borrow_mut() = m;
         }
-        if let Some(e) = effort.filter(|e| !e.is_empty()) {
-            args.extend(["--effort".into(), e.clone()]);
+        if let Some(e) = effort {
             *self.effort.borrow_mut() = e;
         }
-        if let Some(m) = mode.filter(|m| !m.is_empty() && m != "default") {
-            args.extend(["--permission-mode".into(), m.clone()]);
+        if let Some(m) = mode {
             *self.permission_mode.borrow_mut() = m;
         }
-        if let Some(r) = resume {
-            args.extend(["--resume".into(), r.clone()]);
-            if fork {
-                args.push("--fork-session".into());
-            } else {
-                *self.session_id.borrow_mut() = Some(r);
-            }
+        if let Some(r) = resume.filter(|_| !fork) {
+            *self.session_id.borrow_mut() = Some(r);
         }
         args.extend(crate::stack::mcp::chat_args());
         let cmd = accounts::command(&bin, self.config_dir.as_deref()).args(args).cwd(&self.folder);
@@ -726,6 +866,7 @@ impl ChatSession {
     }
 
     fn terminated(&self, code: i32) {
+        self.stop_settling();
         self.cost_base.set(self.total_cost.get());
         let intentional = self.intentional_stop.replace(false);
         self.running.set(false);
@@ -796,9 +937,13 @@ impl ChatSession {
         if self.budget_paused.get() {
             self.held.borrow_mut().push(QueuedPrompt { id, text: trimmed, images });
         } else if !self.running.get() || self.busy.get() {
-            self.queued.borrow_mut().push(QueuedPrompt { id, text: trimmed, images });
+            let now = self.running.get() && (self.auto_send_now.get())() && !send_now::is_command(&trimmed);
+            self.queued.borrow_mut().push(QueuedPrompt { id: id.clone(), text: trimmed, images });
+            if now {
+                self.send_queued_now(&id);
+            }
         } else {
-            self.deliver(&trimmed, &images);
+            self.deliver(QueuedPrompt { id, text: trimmed, images });
         }
         self.emit(Event::Appended);
         self.emit(Event::State);
@@ -830,17 +975,134 @@ impl ChatSession {
         self.queued.borrow().iter().chain(self.held.borrow().iter()).any(|q| q.id == id)
     }
 
-    pub fn cancel_queued(&self, id: &str) -> Option<String> {
-        let prompt = [&self.queued, &self.held].into_iter().find_map(|list| {
+    fn take_queued(&self, id: &str) -> Option<QueuedPrompt> {
+        [&self.queued, &self.held].into_iter().find_map(|list| {
             let mut list = list.borrow_mut();
             let index = list.iter().position(|q| q.id == id)?;
             Some(list.remove(index))
-        })?;
+        })
+    }
+
+    pub fn has_conversation(&self) -> bool {
+        self.items.borrow().iter().any(|i| !matches!(i, ChatItem::Notice { .. }))
+    }
+
+    pub fn can_send_now(&self, id: &str) -> bool {
+        self.queued.borrow().iter().chain(self.held.borrow().iter()).any(|q| q.id == id && !send_now::is_command(&q.text))
+    }
+
+    pub fn send_queued_now(&self, id: &str) {
+        if self.running.get() && self.busy.get() && !self.settling.get() {
+            if self.can_send_now(id) {
+                self.inject(id);
+            }
+            return;
+        }
+        let Some(prompt) = self.take_queued(id) else { return };
+        self.queued.borrow_mut().insert(0, prompt);
+        if self.settling.get() {
+            self.stop_settling();
+            self.busy.set(false);
+        }
+        if self.running.get() && self.budget_paused.get() {
+            self.continue_past_budget();
+        } else if !self.flush_queue() {
+            self.emit(Event::State);
+        }
+    }
+
+    fn inject(&self, id: &str) {
+        let Some(index) = self.queued.borrow().iter().position(|q| q.id == id) else { return };
+        let prompt = self.queued.borrow_mut().remove(index);
+        if self.write(user_message(&send_now::wrap(&prompt.text), &prompt.images)) {
+            self.injected.set(self.injected.get() + 1);
+            self.last_activity.set(Instant::now());
+            self.move_to_end(id);
+        } else {
+            self.queued.borrow_mut().insert(index, prompt);
+            self.push_notice(UNDELIVERED, true);
+        }
+        self.emit(Event::Appended);
+        self.emit(Event::Updated(format!("u{id}")));
+        self.emit(Event::State);
+    }
+
+    fn stop_settling(&self) {
+        self.injected.set(0);
+        self.settling.set(false);
+        self.settle_turn.set(self.settle_turn.get() + 1);
+    }
+
+    fn settle(&self, delay: Duration) {
+        self.stop_settling();
+        self.settling.set(true);
+        let (turn, weak) = (self.settle_turn.get(), self.me.clone());
+        let fire: Box<dyn FnOnce()> = Box::new(move || {
+            if let Some(me) = weak.upgrade().filter(|me| me.settling.get() && me.settle_turn.get() == turn) {
+                me.finish_turn();
+            }
+        });
+        match self.timer.borrow().as_ref() {
+            Some(timer) => timer(delay, fire),
+            None => {
+                gtk::glib::timeout_add_local_once(delay, fire);
+            }
+        }
+    }
+
+    fn turn_continues(&self, o: &Value) {
+        if !self.settling.get() || o.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+            return;
+        }
+        match s(o, "type").as_deref() {
+            Some("stream_event" | "assistant") => {
+                self.stop_settling();
+                self.turn_started.set(Some(Instant::now()));
+            }
+            Some("system") if s(o, "subtype").as_deref() == Some("init") => self.settle(NEW_TURN_WAIT),
+            _ => {}
+        }
+    }
+
+    fn finish_turn(&self) {
+        self.stop_settling();
+        self.busy.set(false);
+        self.emit(Event::State);
+        if self.flush_queue() {
+            return;
+        }
+        let cb = self.on_turn_finished.borrow().clone();
+        if let Some(cb) = cb {
+            cb();
+        }
+    }
+
+    fn move_to_end(&self, id: &str) {
+        let item_id = format!("u{id}");
+        let mut items = self.items.borrow_mut();
+        if let Some(index) = items.iter().position(|i| i.id() == item_id) {
+            let item = items.remove(index);
+            items.push(item);
+        }
+    }
+
+    fn push_notice(&self, text: &str, is_error: bool) {
+        self.items.borrow_mut().push(ChatItem::Notice { id: uuid::Uuid::new_v4().to_string(), text: text.into(), is_error });
+    }
+
+    pub fn notice(&self, text: &str, is_error: bool) {
+        self.push_notice(text, is_error);
+        self.emit(Event::Appended);
+        self.emit(Event::State);
+    }
+
+    pub fn cancel_queued(&self, id: &str) -> Option<(String, Vec<ChatImage>)> {
+        let prompt = self.take_queued(id)?;
         let item_id = format!("u{id}");
         self.items.borrow_mut().retain(|i| i.id() != item_id);
         self.emit(Event::Appended);
         self.emit(Event::State);
-        Some(prompt.text)
+        Some((prompt.text, prompt.images))
     }
 
     fn flush_queue(&self) -> bool {
@@ -855,38 +1117,26 @@ impl ChatSession {
             queued.remove(0)
         };
         let item_id = format!("u{}", next.id);
-        {
-            let mut items = self.items.borrow_mut();
-            if let Some(index) = items.iter().position(|i| i.id() == item_id) {
-                if index + 1 != items.len() {
-                    let item = items.remove(index);
-                    items.push(item);
-                }
-            }
-        }
-        self.deliver(&next.text, &next.images);
+        self.move_to_end(&next.id);
+        let delivered = self.deliver(next);
         self.emit(Event::Appended);
         self.emit(Event::Updated(item_id));
         self.emit(Event::State);
-        true
+        delivered
     }
 
-    fn deliver(&self, trimmed: &str, images: &[ChatImage]) {
-        let mut content: Vec<Value> = images
-            .iter()
-            .map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": base64::engine::general_purpose::STANDARD.encode(&i.data) } }))
-            .collect();
-        if !trimmed.is_empty() {
-            content.push(json!({ "type": "text", "text": trimmed }));
-        }
-        if !self.write(json!({ "type": "user", "message": { "role": "user", "content": content } })) {
-            self.items.borrow_mut().push(ChatItem::Notice { id: uuid::Uuid::new_v4().to_string(), text: UNDELIVERED.into(), is_error: true });
+    fn deliver(&self, prompt: QueuedPrompt) -> bool {
+        self.stop_settling();
+        if !self.write(user_message(&prompt.text, &prompt.images)) {
+            self.queued.borrow_mut().insert(0, prompt);
+            self.push_notice(UNDELIVERED, true);
             self.busy.set(false);
-            return;
+            return false;
         }
         self.busy.set(true);
         *self.status.borrow_mut() = None;
         self.turn_started.set(Some(Instant::now()));
+        true
     }
 
     pub fn trim_items(&self, limit: usize) {
@@ -914,6 +1164,11 @@ impl ChatSession {
 
     pub fn interrupt(&self) {
         self.control("interrupt", Map::new());
+        if self.settling.get() {
+            self.finish_turn();
+        } else {
+            self.injected.set(0);
+        }
     }
 
     pub fn stop_task(&self, call: &ToolCall) {
@@ -944,6 +1199,7 @@ impl ChatSession {
     }
 
     pub fn set_permission_mode(&self, mode: &str) {
+        self.mode_chosen.set(true);
         let previous = self.permission_mode.replace(mode.to_string());
         let mut m = Map::new();
         m.insert("mode".into(), Value::String(mode.into()));
@@ -997,6 +1253,7 @@ impl ChatSession {
 
     fn handle(&self, o: &Value) {
         self.last_activity.set(Instant::now());
+        self.turn_continues(o);
         match o.get("type").and_then(|t| t.as_str()) {
             Some("system") => self.handle_system(o),
             Some("stream_event") => self.handle_stream(o),
@@ -1284,7 +1541,7 @@ impl ChatSession {
     }
 
     fn handle_result(&self, o: &Value) {
-        self.busy.set(false);
+        let mut waits = self.injected.replace(0) > 0;
         *self.status.borrow_mut() = None;
         let before = self.total_cost.get();
         if let Some(c) = o.get("total_cost_usd").and_then(|v| v.as_f64()) {
@@ -1306,6 +1563,7 @@ impl ChatSession {
             let text = if sub == "error_during_execution" { "Stopped".to_string() } else { s(o, "result").unwrap_or(sub.clone()) };
             if sub != "error_during_execution" && payload::is_auth_error(&text) {
                 *self.last_error.borrow_mut() = Some(text);
+                waits = false;
             } else {
                 self.items.borrow_mut().push(ChatItem::Notice { id: uuid::Uuid::new_v4().to_string(), text, is_error: sub != "error_during_execution" });
                 self.emit(Event::Appended);
@@ -1313,13 +1571,11 @@ impl ChatSession {
         }
         self.control("get_context_usage", Map::new());
         self.trim_items(MAX_ITEMS);
-        self.emit(Event::State);
-        if self.flush_queue() {
-            return;
-        }
-        let cb = self.on_turn_finished.borrow().clone();
-        if let Some(cb) = cb {
-            cb();
+        if waits && self.busy.get() && !self.budget_paused.get() {
+            self.settle(send_now::SETTLE_DELAY);
+            self.emit(Event::State);
+        } else {
+            self.finish_turn();
         }
     }
 
@@ -1528,7 +1784,10 @@ impl ChatSession {
         let mut loaded: Vec<ChatItem> = vec![];
         let mut map: HashMap<String, Rc<ToolCall>> = HashMap::new();
         for line in data.split(|b| *b == b'\n') {
-            let Ok(o) = serde_json::from_slice::<Value>(line) else { continue };
+            let Ok(mut o) = serde_json::from_slice::<Value>(line) else { continue };
+            if let Some(sent_now) = send_now::attached(&o) {
+                o = sent_now;
+            }
             if o.get("isSidechain").and_then(|v| v.as_bool()) == Some(true) || o.get("isMeta").and_then(|v| v.as_bool()) == Some(true) {
                 continue;
             }
@@ -1613,6 +1872,10 @@ impl ChatSession {
         self.emit(Event::Reset);
     }
 }
+
+#[cfg(test)]
+#[path = "send_now_tests.rs"]
+mod send_now_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1705,6 +1968,7 @@ mod tests {
     fn session(delivers: bool) -> (Rc<ChatSession>, Rc<RefCell<Vec<Value>>>) {
         let chat = ChatSession::new("/tmp", None);
         chat.budget_source.set(no_budget);
+        chat.auto_send_now.set(|| false);
         chat.running.set(true);
         let sent: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(Vec::new()));
         let log = sent.clone();
@@ -1784,6 +2048,101 @@ mod tests {
         assert_eq!(notices, vec!["Couldn't change permission mode".to_string(), "Couldn't change effort: Not supported".to_string()]);
     }
 
+    fn past(preferred: fn() -> String) -> (Rc<ChatSession>, Rc<RefCell<Vec<Vec<String>>>>) {
+        let chat = ChatSession::new("/tmp", None);
+        chat.preferred_mode.set(preferred);
+        *chat.transport.borrow_mut() = Some(Box::new(|_| false));
+        let started: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
+        let log = started.clone();
+        *chat.launched.borrow_mut() = Some(Box::new(move |args| log.borrow_mut().push(args)));
+        (chat, started)
+    }
+
+    fn resume(chat: &Rc<ChatSession>) {
+        chat.start(Some("s-1".into()), false, Some("opus".into()), None, Some("auto".into()), None);
+    }
+
+    fn mode_of(args: &[String]) -> Option<&str> {
+        args.iter().position(|a| a == "--permission-mode").map(|i| args[i + 1].as_str())
+    }
+
+    #[test]
+    fn a_past_session_waits_for_its_mode_and_starts_once() {
+        let (chat, started) = past(|| "auto".into());
+        assert!(chat.expect_mode() && !chat.expect_mode());
+        resume(&chat);
+        chat.wake();
+        resume(&chat);
+        assert!(started.borrow().is_empty() && chat.known_mode().is_none());
+        chat.found_mode(Some("plan".into()));
+        chat.wake();
+        assert_eq!(started.borrow().len(), 1);
+        assert_eq!(started.borrow()[0][11..], ["--model", "opus", "--permission-mode", "plan", "--resume", "s-1"]);
+        assert_eq!(chat.known_mode().as_deref(), Some("plan"));
+    }
+
+    #[test]
+    fn a_past_session_is_never_looser_than_the_settings() {
+        for (preferred, own, mode) in [
+            ((|| "plan".to_string()) as fn() -> String, Some("auto"), "plan"),
+            (|| "default".to_string(), Some("bypassPermissions"), "default"),
+            (|| "auto".to_string(), Some("default"), "default"),
+            (|| "auto".to_string(), None, "auto"),
+        ] {
+            let (chat, started) = past(preferred);
+            chat.expect_mode();
+            resume(&chat);
+            chat.found_mode(own.map(str::to_string));
+            assert_eq!(mode_of(&started.borrow()[0]), Some(mode));
+        }
+    }
+
+    #[test]
+    fn a_stopped_chat_does_not_start_when_its_mode_is_found() {
+        let (chat, started) = past(|| "auto".into());
+        chat.expect_mode();
+        resume(&chat);
+        chat.stop();
+        chat.found_mode(Some("plan".into()));
+        assert!(started.borrow().is_empty() && chat.sleeping.get());
+        chat.wake();
+        assert_eq!(started.borrow().len(), 1);
+        assert_eq!(started.borrow()[0][11..], ["--model", "opus", "--permission-mode", "plan", "--resume", "s-1"]);
+    }
+
+    #[test]
+    fn a_mode_picked_by_hand_wins() {
+        let (chat, started) = past(|| "default".into());
+        chat.expect_mode();
+        resume(&chat);
+        chat.set_permission_mode("auto");
+        chat.found_mode(Some("plan".into()));
+        assert_eq!(mode_of(&started.borrow()[0]), Some("auto"));
+        chat.running.set(false);
+        chat.wake();
+        assert_eq!(mode_of(&started.borrow()[1]), Some("auto"));
+    }
+
+    #[test]
+    fn a_wake_follows_stricter_settings() {
+        let (chat, started) = past(|| "default".into());
+        *chat.session_id.borrow_mut() = Some("s-1".into());
+        *chat.permission_mode.borrow_mut() = "auto".into();
+        chat.wake();
+        assert_eq!(mode_of(&started.borrow()[0]), Some("default"));
+    }
+
+    #[test]
+    fn only_a_resumed_chat_names_the_ask_mode() {
+        let (chat, started) = past(|| "auto".into());
+        let ask = || Some("default".to_string());
+        chat.start(None, false, None, None, ask(), None);
+        chat.running.set(false);
+        chat.start(Some("s-1".into()), true, None, None, ask(), None);
+        assert_eq!(mode_of(&started.borrow()[0]), None);
+        assert_eq!(started.borrow()[1][11..], ["--permission-mode", "default", "--resume", "s-1", "--fork-session"]);
+    }
+
     #[test]
     fn accepted_mode_change_sticks() {
         let (chat, sent) = session(true);
@@ -1856,8 +2215,8 @@ mod tests {
         chat.send("first", vec![]);
         chat.send("second", vec![]);
         let second = user_ids(&chat)[1].clone();
-        assert_eq!(chat.cancel_queued(&second).as_deref(), Some("second"));
-        assert_eq!(chat.cancel_queued(&second), None);
+        assert_eq!(chat.cancel_queued(&second).map(|(text, _)| text).as_deref(), Some("second"));
+        assert!(chat.cancel_queued(&second).is_none());
         assert_eq!(chat.queued_count(), 0);
         assert_eq!(chat.items.borrow().len(), 1);
         let finished = Rc::new(Cell::new(0));

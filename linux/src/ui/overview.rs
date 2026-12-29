@@ -65,6 +65,10 @@ impl Tile {
         }
     }
 
+    fn is_state(&self) -> bool {
+        matches!(self, Tile::ReadyToMerge | Tile::Failing | Tile::ChangesRequested)
+    }
+
     fn tint(&self) -> &'static str {
         match self {
             Tile::Mine => "violet",
@@ -244,7 +248,8 @@ impl Overview {
             b.add_css_class("next-card");
             let inner = vbox(6);
             let top = hbox(8);
-            top.append(&icon_tile(t.icon(), t.tint(), 26));
+            let tile = icon_tile(t.icon(), t.tint(), 26);
+            top.append(&if t.is_state() { tile } else { decor(tile) });
             top.append(&spacer());
             inner.append(&top);
             let n = label_with("–", &["sy-title", "sy-meta-num"]);

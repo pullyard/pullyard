@@ -53,3 +53,6 @@ modules:
           - linux/target
           - .git
           - docs
+      - type: file
+        path: ../../../docs/changelog.html
+        dest: docs

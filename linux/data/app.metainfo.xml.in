@@ -33,8 +33,8 @@
     <control>pointing</control>
   </supports>
   <branding>
-    <color type="primary" scheme_preference="light">#f7f5f0</color>
-    <color type="primary" scheme_preference="dark">#0c1220</color>
+    <color type="primary" scheme_preference="light">#f5f6f8</color>
+    <color type="primary" scheme_preference="dark">#0f1116</color>
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
