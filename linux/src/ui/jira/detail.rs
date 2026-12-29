@@ -60,6 +60,7 @@ struct Page {
     head: Slot,
     summary: Slot,
     fields: Slot,
+    info: Slot,
     body: Slot,
     problem: Slot,
     children: Slot,
@@ -77,6 +78,7 @@ struct Window {
     trail: RefCell<Trail>,
     pages: RefCell<Vec<Rc<Page>>>,
     infos: RefCell<HashMap<String, Rc<EditInfo>>>,
+    info_errors: RefCell<HashMap<String, String>>,
     asks: RefCell<HashMap<String, u64>>,
     saving: RefCell<HashMap<String, Field>>,
     implement: RefCell<Option<Rc<ImplementForm>>>,
@@ -153,7 +155,7 @@ pub(super) fn open(issue: JiraIssue, preferred: Option<String>, complete: bool, 
     dialog.set_follows_content_size(true);
     let nav = adw::NavigationView::new();
     dialog.set_child(Some(&nav));
-    let me = Rc::new(Window { dialog: dialog.clone(), nav, trail: RefCell::new(Trail::default()), pages: RefCell::new(vec![]), infos: RefCell::default(), asks: RefCell::default(), saving: RefCell::default(), implement: RefCell::default(), wants_implement: Cell::new(false), offers_implement: implement });
+    let me = Rc::new(Window { dialog: dialog.clone(), nav, trail: RefCell::new(Trail::default()), pages: RefCell::new(vec![]), infos: RefCell::default(), info_errors: RefCell::default(), asks: RefCell::default(), saving: RefCell::default(), implement: RefCell::default(), wants_implement: Cell::new(false), offers_implement: implement });
     let weak = Rc::downgrade(&me);
     me.nav.connect_popped(move |_, page| {
         if let Some(me) = weak.upgrade() {
@@ -167,8 +169,11 @@ pub(super) fn open(issue: JiraIssue, preferred: Option<String>, complete: bool, 
         if weak.upgrade().is_some_and(|me| me.pages.borrow().iter().any(|p| p.is_saving())) {
             return;
         }
-        let closing = dialog.downgrade();
+        let (closing, weak) = (dialog.downgrade(), weak.clone());
         ask_discard(dialog, move || {
+            if let Some(form) = weak.upgrade().and_then(|me| me.implement.borrow().clone()) {
+                form.abandon();
+            }
             if let Some(d) = closing.upgrade() {
                 d.force_close();
             }
@@ -249,10 +254,7 @@ impl Window {
             *pages = kept;
             gone
         };
-        let implement = self.implement.borrow().as_ref().is_some_and(|f| f.page == *page);
-        if implement {
-            self.implement.take();
-        }
+        self.wants_implement.set(false);
         for page in &gone {
             self.trail.borrow_mut().leave(page.step);
         }
@@ -265,7 +267,20 @@ impl Window {
             page.page.set_can_pop(!dirty);
             page.back.set_visible(dirty && i > 0);
         }
-        self.dialog.set_can_close(!pages.iter().any(|p| p.is_dirty()));
+        self.dialog.set_can_close(!pages.iter().any(|p| p.is_dirty()) && !self.prompt_edited());
+    }
+
+    fn prompt_edited(&self) -> bool {
+        self.implement.borrow().as_ref().is_some_and(|f| f.is_edited())
+    }
+
+    fn discard_drafts(self: &Rc<Self>) {
+        let pages: Vec<Rc<Page>> = self.pages.borrow().iter().filter(|p| p.is_dirty()).cloned().collect();
+        for page in &pages {
+            page.editor.take();
+            self.render(page);
+        }
+        self.guard();
     }
 
     fn step_back(self: &Rc<Self>, page: &Rc<Page>) {
@@ -305,6 +320,7 @@ impl Window {
         if self.trail.borrow().shows(&issue.url) {
             return;
         }
+        self.wants_implement.set(false);
         let from = self.trail.borrow().current().and_then(|i| i.issue.connection_id.clone());
         self.show(issue, from, false);
         self.settle();
@@ -385,6 +401,9 @@ impl Window {
             *ask += 1;
             *ask
         };
+        if self.info_errors.borrow_mut().remove(&address).is_some() {
+            self.render_all(&address);
+        }
         let weak = Rc::downgrade(self);
         rt::spawn_local(async move {
             let info = jira::edit_info(&issue).await;
@@ -392,10 +411,18 @@ impl Window {
             if me.asks.borrow().get(&address) != Some(&ask) {
                 return;
             }
-            if let Ok(info) = info {
-                me.infos.borrow_mut().insert(address.clone(), Rc::new(info));
-                me.render_all(&address);
+            match info {
+                Ok(info) => {
+                    me.infos.borrow_mut().insert(address.clone(), Rc::new(info));
+                }
+                Err(text) => {
+                    if let Some(page) = me.visible().filter(|p| me.trail.borrow().address(p.step) == Some(address.as_str())) {
+                        page.page.upcast_ref::<gtk::Widget>().announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
+                    }
+                    me.info_errors.borrow_mut().insert(address.clone(), text);
+                }
             }
+            me.render_all(&address);
         });
     }
 
@@ -518,22 +545,69 @@ impl Window {
                 Saved::Busy => editor.fail(Some("This work item is being saved. Try again in a moment.")),
             }
             me.guard();
+            if page.editor.borrow().is_some() {
+                me.wants_implement.set(false);
+            } else {
+                me.implement_if_ready();
+            }
         });
     }
 
     fn implement_if_ready(self: &Rc<Self>) {
-        if !self.wants_implement.get() || self.implement.borrow().is_some() {
+        if !self.wants_implement.get() || self.pages.borrow().iter().any(|p| p.is_saving()) {
             return;
         }
         let Some(item) = self.trail.borrow().current().cloned().filter(|i| i.phase == Phase::Loaded) else { return };
         self.wants_implement.set(false);
-        let dialog = self.dialog.downgrade();
-        let form = ImplementForm::new(item.issue, move || {
-            if let Some(d) = dialog.upgrade() {
-                d.force_close();
+        let known = self.implement.borrow().clone();
+        let same = known.as_ref().is_some_and(|f| f.address() == item.issue.url);
+        let drafts = self.pages.borrow().iter().any(|p| p.is_dirty());
+        if drafts || (!same && self.prompt_edited()) {
+            let weak = Rc::downgrade(self);
+            return ask_discard(&self.dialog, move || {
+                let Some(me) = weak.upgrade() else { return };
+                if !same {
+                    me.drop_form();
+                }
+                me.discard_drafts();
+                me.show_implement(item.issue.clone());
+            });
+        }
+        self.show_implement(item.issue);
+    }
+
+    fn drop_form(&self) {
+        if let Some(form) = self.implement.take() {
+            form.abandon();
+            self.nav.remove(&form.page);
+        }
+    }
+
+    fn show_implement(self: &Rc<Self>, issue: JiraIssue) {
+        let known = self.implement.borrow().clone().filter(|f| f.address() == issue.url);
+        let form = match known {
+            Some(form) => {
+                form.item_changed(&issue, &issue.url);
+                form
             }
-        });
-        *self.implement.borrow_mut() = Some(form.clone());
+            None => {
+                self.drop_form();
+                let (weak, dialog) = (Rc::downgrade(self), self.dialog.downgrade());
+                let changed = move || {
+                    if let Some(me) = weak.upgrade() {
+                        me.guard();
+                    }
+                };
+                let form = ImplementForm::new(issue, changed, move || {
+                    if let Some(d) = dialog.upgrade() {
+                        d.force_close();
+                    }
+                });
+                self.nav.add(&form.page);
+                *self.implement.borrow_mut() = Some(form.clone());
+                form
+            }
+        };
         self.dialog.set_title(&form.page.title());
         self.nav.push(&form.page);
     }
@@ -562,13 +636,14 @@ impl Window {
         content.add_css_class("jira-window");
         pad(&content, 18);
         let (error_row, show_error) = error_line();
-        let (summary, fields, problem) = (Slot::new(), Slot::new(), Slot::new());
+        let (summary, fields, info, problem) = (Slot::new(), Slot::new(), Slot::new(), Slot::new());
         let (parent, head, body, children, links, footer) = (Slot::new(), Slot::new(), Slot::new(), Slot::new(), Slot::new(), Slot::new());
         content.append(&parent.widget);
         content.append(&head.widget);
         content.append(&error_row);
         content.append(&summary.widget);
         content.append(&fields.widget);
+        content.append(&info.widget);
         content.append(&body.widget);
         content.append(&problem.widget);
         content.append(&children.widget);
@@ -598,6 +673,7 @@ impl Window {
             head,
             summary,
             fields,
+            info,
             body,
             problem,
             children,
@@ -658,7 +734,7 @@ impl Window {
     }
 
     fn render_no_access(self: &Rc<Self>, page: &Page, issue: &JiraIssue, site_connected: bool) {
-        for slot in [&page.parent, &page.head, &page.summary, &page.fields, &page.problem, &page.children, &page.links, &page.footer] {
+        for slot in [&page.parent, &page.head, &page.summary, &page.fields, &page.info, &page.problem, &page.children, &page.links, &page.footer] {
             slot.empty();
         }
         (page.show_error)(None);
@@ -761,6 +837,16 @@ impl Window {
         } else {
             page.fields.empty();
         }
+        let info_error = self.info_errors.borrow().get(&issue.url).cloned().filter(|_| item.phase == Phase::Loaded);
+        page.info.show(info_error.clone().unwrap_or_default(), |b| {
+            let Some(text) = &info_error else { return };
+            let (weak, address) = (Rc::downgrade(self), issue.url.clone());
+            b.append(&retry_line(text, &focus_name("retry-info", &issue.url), move || {
+                if let Some(me) = weak.upgrade() {
+                    me.load_info(&address);
+                }
+            }));
+        });
         self.render_description(page, item, loading);
         match &item.phase {
             Phase::Failed(message) => page.problem.show(message.clone(), |b| {

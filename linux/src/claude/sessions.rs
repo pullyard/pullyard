@@ -1,11 +1,13 @@
-use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+
+use super::ClaudeMode;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionInfo {
@@ -57,6 +59,31 @@ static CACHE: LazyLock<Mutex<HashMap<String, (SystemTime, Option<SessionInfo>)>>
 
 pub fn project_root(cwd: &str) -> String {
     super::worktree_paths::locate(cwd).map(|p| p.root).unwrap_or_else(|| cwd.to_string())
+}
+
+pub fn missing_folders(projects: &[Project], exists: impl Fn(&str) -> bool) -> HashSet<String> {
+    let folders: HashSet<&str> = projects.iter().flat_map(|p| &p.sessions).map(|s| s.cwd.as_str()).collect();
+    folders.into_iter().filter(|f| !exists(f)).map(str::to_string).collect()
+}
+
+pub fn last_mode(file: &Path) -> Option<ClaudeMode> {
+    let mut lines = BufReader::new(std::fs::File::open(file).ok()?);
+    let mut line = vec![];
+    let mut mode = None;
+    while lines.read_until(b'\n', &mut line).ok()? > 0 {
+        if String::from_utf8_lossy(&line).contains("\"permissionMode\"") {
+            let entry = serde_json::from_slice::<Value>(&line).ok();
+            if let Some(key) = entry.as_ref().and_then(|e| e.get("permissionMode")).and_then(Value::as_str) {
+                mode = Some(ClaudeMode::from_key(key).unwrap_or(ClaudeMode::Standard));
+            }
+        }
+        line.clear();
+    }
+    mode
+}
+
+pub fn mode_to_resume(last: Option<ClaudeMode>, preferred: ClaudeMode) -> ClaudeMode {
+    last.unwrap_or(if preferred == ClaudeMode::Plan { ClaudeMode::Plan } else { ClaudeMode::Standard })
 }
 
 pub fn load_accounts(roots: Vec<(String, PathBuf)>) -> Vec<Project> {
@@ -384,6 +411,43 @@ mod tests {
             archived: false,
             profile_id: None,
         }
+    }
+
+    #[test]
+    fn reads_the_last_mode_of_a_past_session() {
+        let file = std::env::temp_dir().join(format!("sy-mode-{}.jsonl", uuid::Uuid::new_v4()));
+        assert_eq!(last_mode(&file), None);
+        for (text, mode) in [
+            ("{\"type\":\"user\"}\n", None),
+            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"plan\"}\n{\"message\":{\"permissionMode\":\"auto\"}}\n{\"permissionMode\":\n", Some(ClaudeMode::Plan)),
+            ("{\"permissionMode\":\"plan\"}\n{\"permissionMode\":\"acceptEdits\"}", Some(ClaudeMode::AcceptEdits)),
+            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"bypassPermissions\"}\n", Some(ClaudeMode::Standard)),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(last_mode(&file), mode, "{text}");
+        }
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn an_unknown_mode_is_never_looser_than_ask() {
+        assert_eq!(mode_to_resume(Some(ClaudeMode::Plan), ClaudeMode::Auto), ClaudeMode::Plan);
+        assert_eq!(mode_to_resume(Some(ClaudeMode::Auto), ClaudeMode::Plan), ClaudeMode::Auto);
+        for (preferred, mode) in [(ClaudeMode::Auto, ClaudeMode::Standard), (ClaudeMode::AcceptEdits, ClaudeMode::Standard), (ClaudeMode::Standard, ClaudeMode::Standard), (ClaudeMode::Plan, ClaudeMode::Plan)] {
+            assert_eq!(mode_to_resume(None, preferred), mode);
+        }
+    }
+
+    #[test]
+    fn folders_that_are_gone_are_found_once() {
+        let at = |id: &str, cwd: &str| SessionInfo { cwd: cwd.into(), ..info(id, None, 1) };
+        let projects = vec![Project { id: "/p".into(), path: "/p".into(), sessions: vec![at("a", "/p"), at("b", "/p/gone"), at("c", "/p/gone")] }];
+        let asked = std::cell::Cell::new(0);
+        let missing = missing_folders(&projects, |f| {
+            asked.set(asked.get() + 1);
+            f == "/p"
+        });
+        assert_eq!((missing, asked.get()), (HashSet::from(["/p/gone".to_string()]), 2));
     }
 
     #[test]

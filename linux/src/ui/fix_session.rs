@@ -10,6 +10,7 @@ use crate::claude::{accounts, prefs, TabKind, TabState};
 use crate::fix_destination::{preselect, Matcher, OpenChat, Pick};
 use crate::{app, util};
 
+const GONE: &str = "The folder of that session is no longer there. Pick another session.";
 pub const UNAVAILABLE: &str = "That session can’t receive prompts. Pick a chat session.";
 const TERMINAL_NOTE: &str = "Terminal sessions can’t receive prompts from here";
 const RECENT: usize = 10;
@@ -148,7 +149,7 @@ impl SessionPicker {
             projects
                 .iter()
                 .flat_map(|x| x.sessions.iter())
-                .filter(|s| s.parent_id.is_none() && !open.contains(&s.id) && !p.is_archived(s) && m.contains(&s.cwd))
+                .filter(|s| s.parent_id.is_none() && !open.contains(&s.id) && !p.is_archived(s) && m.contains(&s.cwd) && ws.has_folder(s))
                 .map(|s| SessionInfo { title: p.title(s), ..s.clone() })
                 .collect()
         });
@@ -265,13 +266,33 @@ impl SessionPicker {
         self.warning.set_text(&other.map(|f| format!("This session works in {}", util::tilde(&f))).unwrap_or_default());
     }
 
-    pub fn send(&self, prompt: &str) -> Option<Rc<Tab>> {
+    async fn receiver(self: &Rc<Self>, wanted: impl Fn() -> bool) -> Result<Option<Rc<Tab>>, &'static str> {
         let ws = app::get().claude.clone();
-        let tab = match self.pick.borrow().clone()? {
-            Pick::Open(id) => ws.tabs.borrow().iter().find(|t| t.id == id).cloned(),
-            Pick::Past(id) => ws.tab_for_session(&id).or_else(|| ws.find_session(&id).map(|s| ws.resume(&s, false, Some(TabKind::Chat)))),
-        }?;
-        let chat = tab.chat.clone().filter(|_| receives(&tab))?;
+        let pick = self.pick.borrow().clone();
+        let id = match pick.ok_or(UNAVAILABLE)? {
+            Pick::Open(id) => return ws.tabs.borrow().iter().find(|t| t.id == id).cloned().map(Some).ok_or(UNAVAILABLE),
+            Pick::Past(id) => id,
+        };
+        if let Some(open) = ws.tab_for_session(&id) {
+            return Ok(Some(open));
+        }
+        let session = ws.find_session(&id).ok_or(UNAVAILABLE)?;
+        let mode = ws.mode_of_past(&session).await;
+        if !wanted() {
+            return Ok(None);
+        }
+        let Some(mode) = mode else {
+            self.render();
+            self.tell();
+            return Err(GONE);
+        };
+        Ok(Some(ws.resume_in(&session, false, Some(TabKind::Chat), Some(mode))))
+    }
+
+    pub async fn send(self: &Rc<Self>, prompt: &str, wanted: impl Fn() -> bool) -> Result<Option<Rc<Tab>>, &'static str> {
+        let ws = app::get().claude.clone();
+        let Some(tab) = self.receiver(wanted).await? else { return Ok(None) };
+        let chat = tab.chat.clone().filter(|_| receives(&tab)).ok_or(UNAVAILABLE)?;
         if !chat.running.get() {
             chat.wake();
         }
@@ -280,6 +301,6 @@ impl SessionPicker {
         if let Some(owner) = owner.filter(|o| ws.account_filter().is_some_and(|f| f != *o)) {
             ws.set_account_filter(Some(owner));
         }
-        Some(tab)
+        Ok(Some(tab))
     }
 }

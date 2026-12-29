@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -221,6 +222,7 @@ pub struct Workspace {
     pub tabs: RefCell<Vec<Rc<Tab>>>,
     pub selected: Cell<Option<u64>>,
     pub projects: RefCell<Vec<Project>>,
+    missing: RefCell<HashSet<String>>,
     pub loading_projects: Cell<bool>,
     pub projects_updated: Cell<Option<chrono::DateTime<chrono::Utc>>>,
     pub show_inspector: Cell<bool>,
@@ -239,6 +241,7 @@ impl Workspace {
             tabs: RefCell::new(vec![]),
             selected: Cell::new(None),
             projects: RefCell::new(vec![]),
+            missing: RefCell::default(),
             loading_projects: Cell::new(false),
             projects_updated: Cell::new(None),
             show_inspector: Cell::new(true),
@@ -578,7 +581,12 @@ impl Workspace {
         self.emit(WsEvent::Loading);
         let roots = history_roots();
         let scope = roots.clone();
-        let loaded = crate::rt::blocking(move || sessions::load_accounts(roots)).await;
+        let (loaded, missing) = crate::rt::blocking(move || {
+            let loaded = sessions::load_accounts(roots);
+            let missing = sessions::missing_folders(&loaded, |f| Path::new(f).is_dir());
+            (loaded, missing)
+        })
+        .await;
         self.loading_projects.set(false);
         if scope != history_roots() {
             return;
@@ -588,7 +596,8 @@ impl Workspace {
             None => loaded,
         };
         self.projects_updated.set(Some(chrono::Utc::now()));
-        if *self.projects.borrow() == next {
+        let same_folders = self.missing.replace(missing.clone()) == missing;
+        if same_folders && *self.projects.borrow() == next {
             self.emit(WsEvent::Loading);
             return;
         }
@@ -628,6 +637,25 @@ impl Workspace {
 
     pub fn find_session(&self, id: &str) -> Option<SessionInfo> {
         self.projects.borrow().iter().flat_map(|p| p.sessions.iter()).find(|s| s.id == id).cloned()
+    }
+
+    pub fn has_folder(&self, s: &SessionInfo) -> bool {
+        !self.missing.borrow().contains(&s.cwd)
+    }
+
+    pub async fn mode_of_past(&self, s: &SessionInfo) -> Option<ClaudeMode> {
+        let (folder, file) = (s.cwd.clone(), s.file.clone());
+        let found = crate::rt::blocking(move || Path::new(&folder).is_dir().then(|| sessions::last_mode(&file))).await;
+        match found {
+            Some(last) => {
+                self.missing.borrow_mut().remove(&s.cwd);
+                Some(sessions::mode_to_resume(last, self.mode()))
+            }
+            None => {
+                self.missing.borrow_mut().insert(s.cwd.clone());
+                None
+            }
+        }
     }
 
     pub fn tab_for_session(&self, id: &str) -> Option<Rc<Tab>> {
@@ -708,6 +736,10 @@ impl Workspace {
     }
 
     pub fn resume(self: &Rc<Self>, s: &SessionInfo, fork: bool, kind: Option<TabKind>) -> Rc<Tab> {
+        self.resume_in(s, fork, kind, None)
+    }
+
+    pub fn resume_in(self: &Rc<Self>, s: &SessionInfo, fork: bool, kind: Option<TabKind>, mode: Option<ClaudeMode>) -> Rc<Tab> {
         if !fork {
             if let Some(open) = self.tab_for_session(&s.id) {
                 self.select(open.id);
@@ -720,13 +752,13 @@ impl Workspace {
             if let Some(c) = &tab.chat {
                 c.load_history(&s.file, 600);
             }
-            self.start_chat(&tab, Some(s.id.clone()), fork, None, None);
+            self.start_chat(&tab, Some(s.id.clone()), fork, None, mode);
         } else {
             let mut args = vec!["--resume".to_string(), s.id.clone()];
             if fork {
                 args.push("--fork-session".into());
             }
-            self.launch_terminal(&tab, args, None);
+            self.launch_terminal(&tab, args, mode);
         }
         tab
     }

@@ -23,6 +23,7 @@ const PAST: usize = 10;
 const CHOOSE_PROJECT: &str = "Choose a project to start";
 const TERMINAL_NOTE: &str = "Terminal sessions can’t receive prompts from here";
 const NOT_A_CHAT: &str = "That session can’t receive prompts. Pick a chat session.";
+const SESSION_GONE: &str = "The folder of that session is no longer there. Pick another session.";
 const FOLDER_GONE: &str = "That folder is no longer there. Choose another project.";
 
 #[derive(Clone)]
@@ -64,6 +65,9 @@ pub(super) struct ImplementForm {
     starting: Cell<bool>,
     edited: Cell<bool>,
     filling: Cell<bool>,
+    filled: RefCell<String>,
+    abandoned: Cell<bool>,
+    changed: Box<dyn Fn()>,
     close: Box<dyn Fn()>,
     ui: Parts,
 }
@@ -133,6 +137,25 @@ fn prefs() -> ImplementPrefs {
     settings::read(|s| s.jira_implement.clone())
 }
 
+fn logged_in() -> bool {
+    app::get().state.borrow().phase == app::Phase::LoggedIn
+}
+
+fn tell_unused(worktree: &str) {
+    let text = format!("The session was not started. The new worktree is still in {}.", util::tilde(worktree));
+    let app = app::get();
+    if app.state.borrow().phase != app::Phase::Locked {
+        return app::toast_error(&text);
+    }
+    app.phase_changed.connect(move |phase| {
+        if *phase == app::Phase::Locked {
+            return true;
+        }
+        app::toast_error(&text);
+        false
+    });
+}
+
 fn of_folder(folder: Option<&str>, of: &str) -> bool {
     folder.is_some_and(|f| project_root(of) == project_root(f))
 }
@@ -140,7 +163,7 @@ fn of_folder(folder: Option<&str>, of: &str) -> bool {
 type Runner = Rc<dyn Fn(Box<dyn Fn(&Rc<ImplementForm>)>)>;
 
 impl ImplementForm {
-    pub fn new(issue: JiraIssue, close: impl Fn() + 'static) -> Rc<Self> {
+    pub fn new(issue: JiraIssue, changed: impl Fn() + 'static, close: impl Fn() + 'static) -> Rc<Self> {
         let slot: Rc<RefCell<std::rc::Weak<ImplementForm>>> = Rc::default();
         let on: Runner = {
             let slot = slot.clone();
@@ -180,6 +203,9 @@ impl ImplementForm {
             run(Box::new(move |me| {
                 me.existing.set(on);
                 me.sync();
+                if on {
+                    rt::spawn_local(async { app::get().claude.clone().reload_projects().await });
+                }
             }));
         });
         let (project_button, project) = chooser("Project", parts_of(|me| me.project_parts()));
@@ -317,16 +343,21 @@ impl ImplementForm {
             starting: Cell::new(false),
             edited: Cell::new(false),
             filling: Cell::new(false),
+            filled: RefCell::default(),
+            abandoned: Cell::new(false),
+            changed: Box::new(changed),
             close: Box::new(close),
             ui,
         });
         *slot.borrow_mut() = Rc::downgrade(&me);
         me.ui.prompt.buffer().connect_changed(move |_| {
             on(Box::new(|me| {
-                if !me.filling.get() {
-                    me.edited.set(true);
+                if me.filling.get() {
+                    return;
                 }
+                me.edited.set(me.text() != *me.filled.borrow());
                 me.sync();
+                (me.changed)();
             }))
         });
         me.fill_prompt();
@@ -350,7 +381,34 @@ impl ImplementForm {
         buffer.set_text(&text);
         buffer.place_cursor(&buffer.start_iter());
         self.filling.set(false);
+        *self.filled.borrow_mut() = self.text();
         self.sync();
+        (self.changed)();
+    }
+
+    pub fn address(&self) -> String {
+        self.issue.borrow().url.clone()
+    }
+
+    pub fn is_edited(&self) -> bool {
+        self.edited.get()
+    }
+
+    pub fn abandon(&self) {
+        self.abandoned.set(true);
+    }
+
+    fn stop(&self) {
+        self.starting.set(false);
+        self.sync();
+    }
+
+    fn fail(&self, text: &str) {
+        self.stop();
+        self.show_error(Some(text));
+        if !self.page.is_mapped() {
+            app::toast_error(text);
+        }
     }
 
     pub fn item_changed(self: &Rc<Self>, issue: &JiraIssue, before: &str) {
@@ -543,7 +601,7 @@ impl ImplementForm {
             .iter()
             .filter(|p| of_folder(folder.as_deref(), &p.path))
             .flat_map(|p| p.sessions.iter())
-            .filter(|s| !s.archived && s.parent_id.is_none() && !running.contains(&s.id))
+            .filter(|s| !s.archived && s.parent_id.is_none() && !running.contains(&s.id) && ws.has_folder(s))
             .take(PAST)
             .cloned()
             .collect();
@@ -589,30 +647,26 @@ impl ImplementForm {
         rt::spawn_local(async move {
             let name = jira::session_name(&issue);
             let mut place = folder.clone();
+            let mut made = None;
             if worktree {
                 let (from, title) = (folder.clone(), name.clone());
                 match rt::blocking(move || session_worktree::create(&Git::shared(), &from, &title)).await {
-                    Ok(made) => {
-                        place = made.work_folder;
-                        if let Some(warning) = made.warning {
-                            app::toast_error(&warning);
-                        }
+                    Ok(worktree) => {
+                        place = worktree.work_folder.clone();
+                        made = Some(worktree);
                     }
-                    Err(reason) => {
-                        me.starting.set(false);
-                        me.sync();
-                        let text = format!("Couldn’t create a worktree: {reason}");
-                        if me.page.is_mapped() {
-                            me.show_error(Some(&text));
-                        } else {
-                            app::toast_error(&text);
-                        }
-                        return;
-                    }
+                    Err(reason) => return me.fail(&format!("Couldn’t create a worktree: {reason}")),
                 }
             }
-            if app::get().state.borrow().phase != app::Phase::LoggedIn {
+            if me.abandoned.get() || !logged_in() {
+                me.stop();
+                if let Some(worktree) = made {
+                    tell_unused(&worktree.path);
+                }
                 return;
+            }
+            if let Some(warning) = made.and_then(|w| w.warning) {
+                app::toast_error(&warning);
             }
             let ws = app::get().claude.clone();
             if ws.account_filter().is_some_and(|id| id != profile) {
@@ -625,18 +679,44 @@ impl ImplementForm {
 
     fn send(self: &Rc<Self>) {
         let ws = app::get().claude.clone();
-        let target = self.target.borrow().clone();
-        let tab = match target {
-            Some(Target::Open(id, _)) => ws.tabs.borrow().iter().find(|t| t.id == id).cloned(),
-            Some(Target::Past(session)) => Some(ws.resume(&session, false, Some(TabKind::Chat))),
-            None => None,
+        let (target, text) = (self.target.borrow().clone(), self.text());
+        let session = match target {
+            Some(Target::Open(id, _)) => {
+                let tab = ws.tabs.borrow().iter().find(|t| t.id == id).cloned();
+                return self.deliver(tab, &text);
+            }
+            Some(Target::Past(session)) => session,
+            None => return self.deliver(None, &text),
         };
-        let Some((tab, chat)) = tab.and_then(|t| Some((t.clone(), t.chat.clone()?))) else { return self.show_error(Some(NOT_A_CHAT)) };
+        if let Some(open) = ws.tab_for_session(&session.id) {
+            return self.deliver(Some(open), &text);
+        }
+        self.starting.set(true);
+        self.sync();
+        let me = self.clone();
+        rt::spawn_local(async move {
+            let mode = ws.mode_of_past(&session).await;
+            if me.abandoned.get() || !logged_in() {
+                return me.stop();
+            }
+            match mode {
+                Some(mode) => me.deliver(Some(ws.resume_in(&session, false, Some(TabKind::Chat), Some(mode))), &text),
+                None => {
+                    me.target.take();
+                    me.fail(SESSION_GONE);
+                }
+            }
+        });
+    }
+
+    fn deliver(&self, tab: Option<Rc<Tab>>, text: &str) {
+        let ws = app::get().claude.clone();
+        let Some((tab, chat)) = tab.and_then(|t| Some((t.clone(), t.chat.clone()?))) else { return self.fail(NOT_A_CHAT) };
         self.starting.set(true);
         if !chat.running.get() {
             chat.wake();
         }
-        chat.send(&self.text(), vec![]);
+        chat.send(text, vec![]);
         let owner = accounts::by_config_dir(tab.config_dir.as_deref()).map(|p| p.id);
         if let Some(owner) = owner.filter(|o| ws.account_filter().is_some_and(|f| f != *o)) {
             ws.set_account_filter(Some(owner));
@@ -645,6 +725,7 @@ impl ImplementForm {
     }
 
     fn finish(&self, tab: u64) {
+        self.edited.set(false);
         (self.close)();
         app::set_section(Section::Claude);
         app::get().claude.select(tab);

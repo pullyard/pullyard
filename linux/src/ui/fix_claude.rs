@@ -205,7 +205,7 @@ impl State {
         self.launch.set_sensitive(!self.launching.get() && !p.trim().is_empty() && !loading && !empty && (if sending { self.sessions.ready() } else { target == Target::Copy || self.folder.borrow().is_some() }));
         self.launch.set_tooltip_text(if loading {
             Some("Collecting CI logs…")
-        } else if self.launching.get() {
+        } else if self.launching.get() && !sending {
             Some("Preparing the worktree…")
         } else {
             None
@@ -352,14 +352,21 @@ impl State {
         app::get().claude.select(tab.id);
     }
 
-    fn send(&self, dialog: &adw::Dialog, prompt: &str) {
-        match self.sessions.send(prompt) {
-            Some(tab) => {
-                self.opened(&tab);
-                dialog.close();
+    fn send(self: &Rc<Self>, dialog: &adw::Dialog, prompt: String) {
+        self.set_launching(true, None);
+        let (me, dialog) = (self.clone(), dialog.clone());
+        crate::rt::spawn_local(async move {
+            let sent = me.sessions.send(&prompt, || !me.closed.get() && app::get().state.borrow().phase == app::Phase::LoggedIn).await;
+            me.set_launching(false, None);
+            match sent {
+                Ok(Some(tab)) => {
+                    me.opened(&tab);
+                    dialog.close();
+                }
+                Ok(None) => {}
+                Err(text) => dialogs::error(text),
             }
-            None => dialogs::error(super::fix_session::UNAVAILABLE),
-        }
+        });
     }
 
     fn record_review_fix(&self) {
@@ -836,7 +843,7 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
         }
         let prompt = st.prompt();
         if st.sending() {
-            return st.send(&d, &prompt);
+            return st.send(&d, prompt);
         }
         let name = if st.ci.is_some() { format!("Fix CI on PR #{}: {}", st.pr.number, st.pr.title) } else { format!("Fix PR #{}: {}", st.pr.number, st.pr.title) };
         let folder = st.folder.borrow().clone();

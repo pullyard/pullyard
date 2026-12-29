@@ -210,7 +210,7 @@ fn view_of(sheet: &Sheet<Backlog>) -> BacklogView {
     let mut backlog = sheet.base.clone().unwrap_or_default();
     backlog.sections = apply_backlog(&backlog.sections, sheet.changes.operations());
     let state = match (&sheet.base, &sheet.load_error) {
-        (None, Some(text)) if sheet.load.is_none() => BacklogState::Failed(text.clone()),
+        (None, Some(text)) => BacklogState::Failed(text.clone()),
         (None, _) => BacklogState::Loading,
         (Some(base), _) if base.missing => BacklogState::Missing,
         _ => BacklogState::Ready,
@@ -245,7 +245,11 @@ pub fn refresh_backlog() {
     match shown() {
         Some(shown) => {
             SHEETS.with(|s| {
-                s.borrow_mut().entry(shown.clone()).or_default();
+                let mut s = s.borrow_mut();
+                let sheet = s.entry(shown.clone()).or_default();
+                if sheet.base.is_none() {
+                    sheet.load_error = None;
+                }
             });
             start_load(&shown);
         }
@@ -306,9 +310,13 @@ fn load_if_old(shown: &Shown) {
     }
 }
 
+fn begin_load(wanted: &Shown) -> Option<(Board, u64)> {
+    let board = board_view().page.board.clone().filter(|_| shown().as_ref() == Some(wanted))?;
+    Some((board, with_sheet(wanted, |s| s.begin_load())?))
+}
+
 fn start_load(shown: &Shown) {
-    let Some(load) = with_sheet(shown, |s| s.begin_load()) else { return };
-    let Some(board) = board_view().page.board.clone().filter(|b| b.id == shown.1) else { return };
+    let Some((board, load)) = begin_load(shown) else { return };
     touch();
     let shown = shown.clone();
     rt::spawn_local(async move {
@@ -580,6 +588,32 @@ mod tests {
         let sprints: Vec<Sprint> = (1..=9).map(|id| sprint(id, "future")).collect();
         assert_eq!(block_on(all_sprint_issues(&client, 1, &sprints)).map(|f| f.len()).ok(), Some(9));
         assert_eq!(client.asked().len(), 9);
+    }
+
+    #[test]
+    fn only_the_backlog_of_the_open_board_starts_loading() {
+        let here = shelve(sections());
+        for other in [("a".to_string(), 2), ("b".to_string(), 1)] {
+            SHEETS.with(|s| s.borrow_mut().insert(other.clone(), Sheet::default()));
+            assert!(begin_load(&other).is_none());
+            assert_eq!(with_sheet(&other, |s| s.load), Some(None));
+        }
+        assert_eq!(begin_load(&here).map(|(board, _)| board.id), Some(1));
+        assert_eq!(with_sheet(&here, |s| s.load.is_some()), Some(true));
+    }
+
+    #[test]
+    fn a_quiet_retry_keeps_the_error_of_an_empty_backlog() {
+        let shown = shelve(sections());
+        let load = with_sheet(&shown, |s| {
+            s.base = None;
+            s.begin_load()
+        })
+        .expect("sheet");
+        with_sheet(&shown, |s| s.fail(load, "down".into(), false));
+        assert!(begin_load(&shown).is_some());
+        touch();
+        assert_eq!((backlog_view().state.clone(), backlog_view().loading), (BacklogState::Failed("down".into()), true));
     }
 
     #[test]

@@ -113,13 +113,18 @@ pub fn plan_move(issues: &[JiraIssue], columns: &[Column], key: &str, target: us
     Plan::Move { transition, rank, order }
 }
 
-pub fn neighbour_step(visible: &[String], key: &str, down: bool) -> Option<Option<String>> {
+pub fn column_keys(issues: &[JiraIssue], column: &Column) -> Vec<String> {
+    issues.iter().filter(|i| column.holds(i.status_id.as_deref())).map(|i| i.key.clone()).collect()
+}
+
+pub fn neighbour_step(visible: &[String], whole: &[String], key: &str, down: bool) -> Option<Option<String>> {
     let at = visible.iter().position(|k| k == key)?;
-    if down {
-        (at + 1 < visible.len()).then(|| visible.get(at + 2).cloned())
-    } else {
-        at.checked_sub(1).map(|i| visible.get(i).cloned())
+    if !down {
+        return at.checked_sub(1).map(|i| visible.get(i).cloned());
     }
+    let next = visible.get(at + 1)?;
+    let behind = || whole.iter().skip_while(|k| *k != next).skip(1).find(|k| *k != key);
+    Some(visible.get(at + 2).or_else(behind).cloned())
 }
 
 pub fn choose_transition(transitions: &[JiraTransition], column: &Column) -> Choice {
@@ -372,10 +377,24 @@ mod tests {
     #[test]
     fn steps_go_among_visible_cards() {
         let visible = strings(&["K-1", "K-2", "K-3"]);
-        assert_eq!(neighbour_step(&visible, "K-2", false), Some(Some("K-1".into())));
-        assert_eq!(neighbour_step(&visible, "K-1", true), Some(Some("K-3".into())));
-        assert_eq!(neighbour_step(&visible, "K-2", true), Some(None));
-        assert_eq!((neighbour_step(&visible, "K-1", false), neighbour_step(&visible, "K-3", true), neighbour_step(&visible, "K-9", true)), (None, None, None));
+        let step = |key: &str, down: bool| neighbour_step(&visible, &visible, key, down);
+        assert_eq!(step("K-2", false), Some(Some("K-1".into())));
+        assert_eq!(step("K-1", true), Some(Some("K-3".into())));
+        assert_eq!(step("K-2", true), Some(None));
+        assert_eq!((step("K-1", false), step("K-3", true), step("K-9", true)), (None, None, None));
+    }
+
+    #[test]
+    fn the_last_step_down_stops_before_hidden_cards() {
+        let issues = [card("K-1", "1"), card("K-2", "1"), card("K-3", "3"), card("K-4", "1"), card("K-5", "1")];
+        let whole = column_keys(&issues, &columns()[0]);
+        assert_eq!(whole, strings(&["K-1", "K-2", "K-4", "K-5"]));
+        let before = neighbour_step(&strings(&["K-1", "K-2"]), &whole, "K-1", true).expect("step");
+        assert_eq!(before.as_deref(), Some("K-4"));
+        let Plan::Move { transition, rank, order } = plan_move(&issues, &columns(), "K-1", 0, before.as_deref()) else { panic!("a move") };
+        assert_eq!((transition, rank), (false, Some(Rank::Before("K-4".into()))));
+        assert_eq!(order, strings(&["K-2", "K-3", "K-1", "K-4", "K-5"]));
+        assert_eq!(neighbour_step(&strings(&["K-1", "K-5"]), &whole, "K-1", true), Some(None));
     }
 
     #[test]

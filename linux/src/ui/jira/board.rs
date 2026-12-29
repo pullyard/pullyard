@@ -815,7 +815,9 @@ impl Screen {
     }
 
     fn step(&self, column: usize, key: &str, down: bool) -> Option<Option<String>> {
-        jira::neighbour_step(&self.columns.borrow().get(column)?.keys(), key, down)
+        let columns = self.columns.borrow();
+        let view = columns.get(column)?;
+        jira::neighbour_step(&view.keys(), &jira::column_keys(&jira::board_view().page.issues, &view.column), key, down)
     }
 
     fn shift(self: &Rc<Self>, column: usize, issue: &JiraIssue, down: bool) {

@@ -173,6 +173,12 @@ impl BoardModel {
         self.sheet.base.as_ref().map(|b| apply(&b.issues, self.sheet.changes.operations(), &b.columns)).unwrap_or_default()
     }
 
+    fn forget_failure(&mut self) {
+        if self.sheet.base.as_ref().is_none_or(|b| b.fetched_at.is_none()) {
+            self.sheet.load_error = None;
+        }
+    }
+
     fn show(&mut self, boards: Vec<Board>, board: Option<Board>, me: Option<Person>) {
         self.sheet.changes.drop_places();
         let columns = board.as_ref().and_then(|b| self.columns.get(&b.id)).cloned().unwrap_or_default();
@@ -230,8 +236,8 @@ impl BoardModel {
         let mut page = self.sheet.base.clone().unwrap_or_default();
         page.issues = self.issues();
         let state = match (&page.fetched_at, &self.sheet.load_error) {
-            (None, Some(text)) if self.sheet.load.is_none() && self.sheet.no_token => BoardState::NoToken(text.clone()),
-            (None, Some(text)) if self.sheet.load.is_none() => BoardState::Failed(text.clone()),
+            (None, Some(text)) if self.sheet.no_token => BoardState::NoToken(text.clone()),
+            (None, Some(text)) => BoardState::Failed(text.clone()),
             (None, _) => BoardState::Loading,
             _ if page.board.is_none() => BoardState::NoBoards,
             _ if page.by_sprint && page.sprint.is_none() => BoardState::NoSprint,
@@ -371,6 +377,7 @@ pub fn open_board() {
 
 pub fn refresh_board() {
     if let Some(id) = active_connection() {
+        with_model(&id, BoardModel::forget_failure);
         start_load(&id, true);
     }
 }
@@ -908,6 +915,31 @@ pub(super) mod tests {
         stage("a", BoardPage::default());
         assert!(!load(&client));
         assert_eq!(board_view().state, BoardState::Failed("Jira isn’t responding properly right now. Try again in a minute.".into()));
+    }
+
+    #[test]
+    fn a_quiet_retry_keeps_the_error_page_and_try_again_shows_loading() {
+        stage("a", BoardPage::default());
+        let failed = begin_board_load("a");
+        with_model("a", |m| m.sheet.fail(failed, "down".into(), false));
+        let quiet = begin_board_load("a");
+        touch();
+        assert_eq!((board_view().state.clone(), board_view().loading), (BoardState::Failed("down".into()), true));
+        with_model("a", |m| m.sheet.fail(quiet, "no token".into(), true));
+        begin_board_load("a");
+        touch();
+        assert_eq!(board_view().state, BoardState::NoToken("no token".into()));
+        with_model("a", BoardModel::forget_failure);
+        touch();
+        assert_eq!(board_view().state, BoardState::Loading);
+        stage("a", page(vec![card("KR-1", "1", 0)]));
+        let failed = begin_board_load("a");
+        with_model("a", |m| {
+            m.sheet.fail(failed, "down".into(), false);
+            m.forget_failure();
+        });
+        touch();
+        assert_eq!((board_view().state.clone(), board_view().load_error.as_deref()), (BoardState::Ready, Some("down")));
     }
 
     #[test]
