@@ -288,6 +288,7 @@ pub fn remove(path: &str, on_removed: impl Fn() + 'static) {
 
 pub fn remove_with(path: &str, git: Git, on_removed: impl Fn() + 'static) {
     let sheet = Sheet::new(&format!("Remove the worktree “{}”?", util::last_component(path)), 560, 0);
+    sheet.follow_content(560);
     let me = Rc::new(RemoveSheet { sheet, path: path.to_string(), git, report: RefCell::new(None), busy: Cell::new(false), on_removed: Rc::new(on_removed) });
     let open = RefCell::new(Some(me.clone()));
     me.sheet.dialog.connect_closed(move |_| {
@@ -379,6 +380,7 @@ fn fill(body: &gtk::Box, project: &str, git: &Git) {
 
 pub fn list(project: &str) {
     let sheet = Sheet::new("Worktrees", 640, 0);
+    sheet.follow_content(640);
     sheet.add_footer_spacer();
     let close = button("Close");
     let d = sheet.dialog.clone();

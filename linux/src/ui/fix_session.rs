@@ -67,6 +67,7 @@ impl SessionPicker {
         scroll.set_child(Some(&list));
         scroll.set_propagate_natural_height(true);
         scroll.set_max_content_height(170);
+        scroll.set_min_content_height(170);
         body.append(&frame(&scroll, "sy-card-flat"));
         let warning = wrap_label("", &["fg-amber", "sy-small"]);
         body.append(&warning);

@@ -125,6 +125,14 @@ fn sees(texts: &'static [&'static str]) -> impl Fn() -> bool {
     move || app::main_window().is_some_and(|w| texts.iter().all(|t| tour::shows(w.upcast_ref(), t)))
 }
 
+fn sees_whole(texts: &'static [&'static str]) -> impl Fn() -> bool {
+    move || {
+        let Some(dialog) = app::main_window().and_downcast::<adw::ApplicationWindow>().and_then(|w| w.visible_dialog()) else { return false };
+        let clipped = |w: &gtk::Widget| w.downcast_ref::<gtk::ScrolledWindow>().is_some_and(|s| s.vadjustment().upper() > s.vadjustment().page_size() + 1.0);
+        texts.iter().all(|t| tour::shows(dialog.upcast_ref(), t)) && tour::find(dialog.upcast_ref(), &clipped).is_none()
+    }
+}
+
 fn composer(f: impl FnOnce(&ComposerWorktree)) {
     match chat_view::last() {
         Some(v) => f(v.worktree()),
@@ -165,28 +173,28 @@ pub(crate) fn plan(p: &mut Plan) {
         composer(|c| c.preview(false));
         s.remove(|m| &m.clean, Git::shared());
     })
-    .until("the clean worktree", sees(&["Your main checkout is not touched."]))
+    .until("the clean worktree, not clipped", sees_whole(&["Your main checkout is not touched."]))
     .wait(600)
     .shot("21c-worktree-remove-clean")
     .act(tour::close_dialog)
     .wait(600);
     let s = scene.clone();
     p.act(move || s.remove(|m| &m.changed, Git::shared()))
-        .until("the unsaved work", sees(&["1 changed file is not committed", ".env", "1 commit that is nowhere else", "1 stash"]))
+        .until("the unsaved work, not clipped", sees_whole(&["1 changed file is not committed", ".env", "1 commit that is nowhere else", "1 stash"]))
         .wait(600)
         .shot("21d-worktree-remove-changes")
         .act(tour::close_dialog)
         .wait(600);
     let s = scene.clone();
     p.act(move || s.remove(|m| &m.changed, s.missing_git()))
-        .until("the failed check", sees(&["Nothing was deleted."]))
+        .until("the failed check, not clipped", sees_whole(&["Nothing was deleted."]))
         .wait(600)
         .shot("21e-worktree-check-failed")
         .act(tour::close_dialog)
         .wait(600);
     let s = scene.clone();
     p.act(move || worktree_dialogs::list(&s.repo()))
-        .until("both worktrees", sees(&["tidy-search-styles", "cancel-stale-searches", "clean", "changed files"]))
+        .until("both worktrees, not clipped", sees_whole(&["tidy-search-styles", "cancel-stale-searches", "clean", "changed files"]))
         .wait(600)
         .shot("21f-worktrees-list")
         .act(tour::close_dialog)

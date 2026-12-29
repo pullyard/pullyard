@@ -38,19 +38,27 @@ fn popovers(within: &gtk::Widget, found: &mut Vec<gtk::Popover>) {
     }
 }
 
-pub(crate) fn draw_popovers(window: &gtk::Window, snapshot: &gtk::Snapshot) {
+pub(crate) fn draw_popovers(window: &gtk::Window, snapshot: &gtk::Snapshot) -> bool {
     let mut open = vec![];
     popovers(window.upcast_ref(), &mut open);
     let (left, top) = window.surface_transform();
+    let mut complete = true;
     for p in open {
         let Some(popup) = p.surface().and_downcast::<gdk::Popup>() else { continue };
         let (x, y) = p.surface_transform();
         let at = graphene::Point::new((popup.position_x() as f64 + x - left) as f32, (popup.position_y() as f64 + y - top) as f32);
+        let own = gtk::Snapshot::new();
+        gtk::WidgetPaintable::new(Some(&p)).snapshot(&own, p.width() as f64, p.height() as f64);
+        let Some(node) = own.to_node() else {
+            complete = false;
+            continue;
+        };
         snapshot.save();
         snapshot.translate(&at);
-        gtk::WidgetPaintable::new(Some(&p)).snapshot(snapshot, p.width() as f64, p.height() as f64);
+        snapshot.append_node(&node);
         snapshot.restore();
     }
+    complete
 }
 
 pub(crate) fn projects() -> all_prs::Fixture {
@@ -186,6 +194,7 @@ pub(crate) fn plan(p: &mut Plan) {
         all_prs::begin_preview(projects(), &["acme/web", "acme/api", "northwind/web"]);
     })
     .until("the list of all pull requests", sees(&["3 projects", "northwind/web", "Cancel stale requests"]))
+    .until("the open counts of the projects", || app::main_window().is_some_and(|w| tour::find(w.upcast_ref(), &|w| w.tooltip_text().is_some_and(|t| t == "acme/api · 5 open")).is_some()))
     .wait(800)
     .shot("23a-all-prs");
     p.act(|| page(|p| p.show_projects()))

@@ -20,7 +20,7 @@ mod describe;
 mod detail;
 mod fields;
 mod implement;
-mod layout;
+pub mod layout;
 mod people;
 mod pick;
 mod required;

@@ -67,6 +67,9 @@ pub fn begin_preview(fixture: Fixture, projects: &[&str]) {
     }
     PREVIEW.with(|p| *p.borrow_mut() = Some((m, Rc::new(fixture))));
     changed();
+    if let Some(page) = last().filter(|p| p.root.is_mapped()) {
+        page.load(false);
+    }
 }
 
 pub fn end_preview() {
@@ -225,7 +228,6 @@ pub struct Page {
     root: adw::ToolbarView,
     title: adw::WindowTitle,
     projects: gtk::MenuButton,
-    bar: gtk::ScrolledWindow,
     chips: gtk::Box,
     chip_list: RefCell<Vec<Chip>>,
     author_row: gtk::Box,
@@ -268,26 +270,22 @@ impl Page {
         author_row.append(&author);
         author_row.append(&every_author);
 
-        let chips = hbox(4);
+        let chips = hbox(0);
+        chips.set_layout_manager(Some(super::jira::layout::Wrap::new(4, 4)));
         margins(&chips, 2, 10, 8, 10);
-        let bar = gtk::ScrolledWindow::new();
-        bar.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-        bar.set_propagate_natural_height(true);
-        bar.set_child(Some(&chips));
 
         let host = vbox(0);
         host.set_vexpand(true);
         let (root, header, title) = toolbar_page("All pull requests", "", &host);
         header.set_show_end_title_buttons(false);
         header.pack_end(&projects);
-        root.add_top_bar(&bar);
+        root.add_top_bar(&chips);
         root.add_top_bar(&author_row);
 
         let me = Rc::new(Page {
             root,
             title,
             projects,
-            bar,
             chips,
             chip_list: RefCell::new(vec![]),
             author_row,
@@ -361,11 +359,14 @@ impl Page {
         });
         let weak = Rc::downgrade(self);
         app::on_live_visible(&self.root, move |_| {
-            if weak.upgrade().is_none() {
-                return false;
+            let Some(me) = weak.upgrade() else { return false };
+            let switched = model().borrow_mut().use_account(&account());
+            if switched {
+                changed();
+                me.load(false);
+            } else {
+                crate::rt::spawn_local(load_counts());
             }
-            apply(|m| m.use_account(&account()));
-            crate::rt::spawn_local(load_counts());
             true
         });
     }
@@ -458,7 +459,7 @@ impl Page {
     }
 
     fn render_chips(self: &Rc<Self>, m: &AllPrsModel) {
-        self.bar.set_visible(!m.projects().is_empty());
+        self.chips.set_visible(!m.projects().is_empty());
         if self.chip_list.borrow().iter().map(|c| &c.repo).ne(m.projects().iter()) {
             let focused = self.chip_list.borrow().iter().find(|c| c.button.has_focus()).map(|c| c.repo.clone());
             clear(&self.chips);
@@ -491,7 +492,7 @@ impl Page {
         let owner = all_prs::owner_of(repo);
         let content = hbox(6);
         content.append(&decor(avatar(Some(&face_url(&owner)), 18, Some(&owner))));
-        content.append(&gtk::Label::new(Some(&all_prs::chip_name(repo, chosen))));
+        content.append(&ellipsized(&all_prs::chip_name(repo, chosen), &[]));
         let count = label_with("", &["sy-small", "sy-muted"]);
         content.append(&count);
         let button = gtk::ToggleButton::new();
@@ -668,6 +669,7 @@ impl Picker {
             me.field.set_text("");
             me.render();
             me.field.grab_focus();
+            crate::rt::spawn_local(load_catalog(false));
         });
         let weak = Rc::downgrade(self);
         self.owners.connect_selected_notify(move |d| {

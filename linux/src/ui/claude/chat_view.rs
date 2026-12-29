@@ -15,6 +15,7 @@ use crate::claude::workspace::{Tab, WsEvent};
 use crate::claude::{accounts, payload, prompt_library, relogin, rewind, session_cost, ship, ClaudeMode, TabKind};
 use crate::diff::{DiffLine, LineKind};
 use crate::ui::claude::composer_worktree::{auto_send_switch, ComposerWorktree};
+use crate::ui::claude::fold;
 use crate::ui::markdown;
 use crate::ui::menu::Menu;
 use crate::ui::pr::files::line_widget;
@@ -2135,8 +2136,8 @@ impl ChatComposer {
         bottom.append(&left);
         let worktree = ComposerWorktree::new(tab.clone(), chat.clone());
         let auto_send = auto_send_switch();
-        bottom.append(&worktree.toggle);
-        bottom.append(&auto_send);
+        bottom.append(&fold::whole_or_smallest(&worktree.toggle));
+        bottom.append(&fold::whole_or_smallest(&auto_send));
         bottom.append(&spacer());
         let stop = gtk::Button::new();
         crate::icons::set_button_icon(&stop, "sy-stop-symbolic");

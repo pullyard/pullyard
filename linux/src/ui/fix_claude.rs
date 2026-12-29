@@ -313,10 +313,23 @@ impl State {
 
     fn update_place(self: &Rc<Self>) {
         let (target, sending) = (self.target.get(), self.sending());
+        let turned = sending && self.folder_row.get_visible();
         self.sessions.root.set_visible(target == Target::App);
+        self.folder_row.set_visible(!sending);
         self.place_row.set_visible(!sending && target != Target::Copy);
         self.mode_row.set_visible(!sending);
         self.update();
+        if turned {
+            self.reveal();
+        }
+    }
+
+    fn reveal(&self) {
+        let Some(scroller) = self.sessions.root.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() else { return };
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+            let v = scroller.vadjustment();
+            v.set_value(v.upper() - v.page_size());
+        });
     }
 
     fn set_launching(&self, on: bool, error: Option<String>) {
@@ -403,6 +416,7 @@ pub fn preview_worktrees(folder: &str, places: Vec<Place>) {
         st.target.set(Target::App);
         st.update_place();
         st.worktree.preview(folder, places);
+        st.reveal();
     }
 }
 
@@ -516,7 +530,10 @@ fn ci_section(state: &Rc<State>, ci: &Rc<CiFix>, body: &gtk::Box) {
 
 fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
     let pr = model.pr.borrow().clone()?;
-    let sheet = Sheet::new("Fix with agent", 780, 680);
+    let sheet = Sheet::new("Fix with agent", 780, 800);
+    if let Some(viewport) = sheet.body.parent().and_downcast::<gtk::Viewport>() {
+        viewport.set_vscroll_policy(gtk::ScrollablePolicy::Natural);
+    }
     let head = hbox(10);
     head.append(&icon_tile("sy-sparkles-symbolic", "coral", 30));
     let hc = vbox(1);
@@ -690,7 +707,8 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
     }
     let cs = gtk::ScrolledWindow::new();
     cs.set_child(Some(&checks));
-    cs.set_max_content_height(130);
+    cs.set_max_content_height(150);
+    cs.set_min_content_height((threads.len() + usize::from(!general.is_empty())).clamp(1, 4) as i32 * 30 + 16);
     cs.set_propagate_natural_height(true);
     composed_box.append(&frame(&cs, "sy-card-flat"));
     let boxes = Rc::new(boxes);
@@ -752,7 +770,7 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
     sheet.body.append(&ph);
     let ps = gtk::ScrolledWindow::new();
     ps.set_child(Some(&prompt_view));
-    ps.set_min_content_height(220);
+    ps.set_min_content_height(180);
     ps.set_vexpand(true);
     sheet.body.append(&frame(&ps, "sy-sunken"));
     let st = state.clone();
@@ -766,10 +784,10 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
     });
     let st = state.clone();
     reset.connect_clicked(move |_| st.refresh_prompt());
+    sheet.body.append(&state.sessions.root);
     sheet.body.append(&folder_row);
     state.place_row.append(&state.worktree.root);
     sheet.body.append(&state.place_row);
-    sheet.body.append(&state.sessions.root);
     let weak = Rc::downgrade(&state);
     state.sessions.on_change(move || {
         if let Some(st) = weak.upgrade() {

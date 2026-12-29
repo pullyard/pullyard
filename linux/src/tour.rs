@@ -15,6 +15,7 @@ use crate::ui::pr::model::{Change, PrModel, PrTab};
 use crate::{jira, rt};
 
 const APPEAR_LIMIT: Duration = Duration::from_secs(10);
+const DRAW_LIMIT: Duration = Duration::from_secs(4);
 const JIRA_SITE: &str = "https://acme.atlassian.net";
 const JIRA_NAME: &str = "Acme";
 const JIRA_KEY: &str = "WEB-42";
@@ -84,22 +85,39 @@ fn dir() -> Option<PathBuf> {
     DIR.with(|d| d.borrow().clone())
 }
 
-pub fn capture(name: &str) {
-    let Some(dir) = dir() else { return };
-    let Some(window) = app::main_window() else { return };
+async fn shoot(name: &str) -> bool {
+    let started = Instant::now();
+    loop {
+        let last = started.elapsed() > DRAW_LIMIT;
+        if capture(name, last) {
+            return true;
+        }
+        if last {
+            eprintln!("tour: {name}: nothing to draw");
+            return false;
+        }
+        rt::sleep(Duration::from_millis(23)).await;
+    }
+}
+
+fn capture(name: &str, incomplete: bool) -> bool {
+    let Some(dir) = dir() else { return true };
+    let Some(window) = app::main_window() else { return false };
     let (w, h) = (window.width(), window.height());
     if w <= 0 || h <= 0 {
-        return;
+        return false;
     }
     let paintable = gtk::WidgetPaintable::new(Some(&window));
     let snapshot = gtk::Snapshot::new();
     paintable.snapshot(&snapshot, w as f64, h as f64);
-    crate::tour_lists::draw_popovers(&window, &snapshot);
-    let Some(node) = snapshot.to_node() else {
-        eprintln!("tour: {name}: nothing to draw");
-        return;
-    };
-    let Some(renderer) = window.renderer() else { return };
+    let Some(content) = snapshot.to_node() else { return false };
+    let snapshot = gtk::Snapshot::new();
+    snapshot.append_node(&content);
+    if !crate::tour_lists::draw_popovers(&window, &snapshot) && !incomplete {
+        return false;
+    }
+    let Some(node) = snapshot.to_node() else { return false };
+    let Some(renderer) = window.renderer() else { return false };
     let texture = renderer.render_texture(&node, Some(&gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32)));
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(format!("{name}.png"));
@@ -111,6 +129,7 @@ pub fn capture(name: &str) {
         let x11 = dir.join(format!("{name}-x11.png"));
         let _ = std::process::Command::new("import").arg("-window").arg("root").arg(&x11).status();
     }
+    true
 }
 
 pub fn close_dialog() {
@@ -180,10 +199,10 @@ impl Plan {
                 Step::Shot(name) => match missing.take() {
                     Some(what) => {
                         eprintln!("tour: {name}: {what} did not appear within {} s", APPEAR_LIMIT.as_secs());
-                        capture(&format!("{name}-failed"));
+                        shoot(&format!("{name}-failed")).await;
                         complete = false;
                     }
-                    None => capture(name),
+                    None => complete &= shoot(name).await,
                 },
             }
         }

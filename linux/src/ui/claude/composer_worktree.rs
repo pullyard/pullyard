@@ -8,6 +8,7 @@ use crate::claude::git_runner::Git;
 use crate::claude::workspace::{Tab, WsEvent};
 use crate::claude::session_worktree::{self, Readiness};
 use crate::claude::titler;
+use crate::ui::claude::fold;
 use crate::ui::widgets::*;
 use crate::ui::worktree_dialogs::hook_text;
 use crate::{app, host, rt, settings};
@@ -36,9 +37,7 @@ pub struct ComposerWorktree {
 }
 
 fn switch(icon: &str, text: &str, help: &str) -> gtk::ToggleButton {
-    let row = hbox(4);
-    row.append(&crate::icons::image(icon, 12));
-    row.append(&ellipsized(text, &[]));
+    let row = fold::icon_and_text(&crate::icons::image(icon, 12), &label_with(text, &[]), 4);
     let b = gtk::ToggleButton::new();
     b.add_css_class("flat");
     b.set_child(Some(&row));

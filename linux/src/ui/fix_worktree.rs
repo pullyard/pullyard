@@ -258,7 +258,7 @@ impl WorktreeRow {
         self.show(Found { isolated: (worktree::new_path(folder, self.number), false), others: places });
         let change = self.change.borrow().clone();
         if let Some(b) = change {
-            gtk::glib::idle_add_local_once(move || b.popup());
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || b.popup());
         }
     }
 }
