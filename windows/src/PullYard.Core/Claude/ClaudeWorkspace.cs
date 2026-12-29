@@ -521,7 +521,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
     public static string? ConfigDirFor(string? profileId) =>
         profileId is null ? ClaudeProfiles.Shared.ActiveOverride : ClaudeProfiles.Shared.Profile(profileId) is { } p ? p.ConfigDir : ClaudeProfiles.Shared.ActiveOverride;
 
-    public ClaudeTab NewSession(string folder, string? prompt = null, string? name = null, ClaudeMode? mode = null, ClaudeTabKind? kind = null, string? profileId = null)
+    public ClaudeTab NewSession(string folder, string? prompt = null, string? name = null, ClaudeMode? mode = null, ClaudeTabKind? kind = null, string? profileId = null, ChatSession? modeOf = null)
     {
         var k = kind ?? PreferredKind;
         var configDir = ConfigDirFor(profileId);
@@ -529,6 +529,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         if (k == ClaudeTabKind.Chat)
         {
             var tab = MakeTab(folder, ClaudeTabKind.Chat, title, "", configDir);
+            if (modeOf is not null) tab.Chat?.KeepMode(modeOf);
             StartChat(tab, null, false, prompt, mode);
             return tab;
         }
@@ -549,6 +550,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         var tab = MakeTab(folder, ClaudeTabKind.Chat, title, "", from.ConfigDir, select: false);
         if (index >= 0) Tabs.Move(Tabs.IndexOf(tab), index + 1);
         var old = from.Chat;
+        if (old is { ModeChosen: true }) tab.Chat?.KeepMode(old);
         StartChat(tab, null, false, null, null, old);
         if (tab.Chat is { } chat && (draft.Trim().Length > 0 || draftImages is { Count: > 0 }))
         {
@@ -562,7 +564,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         return tab;
     }
 
-    public ClaudeTab Resume(ClaudeSessionInfo s, bool fork = false, ClaudeTabKind? kind = null, ClaudeMode? mode = null)
+    public ClaudeTab Resume(ClaudeSessionInfo s, bool fork = false, ClaudeTabKind? kind = null, bool withText = false, ChatSession? modeOf = null)
     {
         if (!fork && TabForSession(s.Id) is { } open)
         {
@@ -574,7 +576,8 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         if (k == ClaudeTabKind.Chat)
         {
             tab.Chat?.LoadHistory(s.File);
-            StartChat(tab, s.Id, fork, null, mode);
+            if ((modeOf ?? (fork ? TabForSession(s.Id)?.Chat : null)) is { ModeKnown: true } from) tab.Chat?.KeepMode(from);
+            ResumeChat(tab, s.Id, fork, s.File, withText);
         }
         else
         {
@@ -600,7 +603,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         tab.Terminal?.Dispose();
         var c = MakeTab(tab.Folder, ClaudeTabKind.Chat, tab.Title, tab.SessionId, tab.ConfigDir, select: false);
         if (SessionsById.TryGetValue(tab.SessionId, out var info)) c.Chat?.LoadHistory(info.File);
-        StartChat(c, tab.SessionId, false, null, null);
+        ResumeChat(c, tab.SessionId, false, info?.File);
         Replace(tab, c);
     }
 
@@ -622,11 +625,12 @@ public sealed partial class ClaudeWorkspace : ObservableObject
 
     public void Restart(ClaudeTab tab)
     {
-        if (tab.Running) return;
+        if (tab.Running || tab.Chat is { Resuming: true }) return;
         if (tab.Kind == ClaudeTabKind.Chat)
         {
             if (tab.Chat is { } chat && !string.IsNullOrEmpty(chat.SessionId)) chat.Wake();
-            else StartChat(tab, string.IsNullOrEmpty(tab.SessionId) ? null : tab.SessionId, false, null, null);
+            else if (!string.IsNullOrEmpty(tab.SessionId)) ResumeChat(tab, tab.SessionId, false, null);
+            else StartChat(tab, null, false, null, null);
         }
         else
         {
@@ -687,7 +691,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
             ClaudeTab next;
             if (info is not null)
             {
-                next = Resume(info.With(title: tab.Title, profileId: tab.Profile?.Id), kind: ClaudeTabKind.Chat);
+                next = Resume(info.With(title: tab.Title, profileId: tab.Profile?.Id), kind: ClaudeTabKind.Chat, modeOf: chat);
                 if (next.Chat is { } c)
                 {
                     c.Items.RemoveAll(i => i.Id == "nresumed");
@@ -704,7 +708,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
                 catch
                 {
                 }
-                next = NewSession(tab.Folder, prompt: replacement, name: tab.Title, kind: ClaudeTabKind.Chat, profileId: tab.Profile?.Id);
+                next = NewSession(tab.Folder, prompt: replacement, name: tab.Title, kind: ClaudeTabKind.Chat, profileId: tab.Profile?.Id, modeOf: chat);
             }
             tab.Chat?.Stop();
             tab.Terminal?.Dispose();
@@ -758,9 +762,9 @@ public sealed partial class ClaudeWorkspace : ObservableObject
             if (tab is null)
             {
                 var account = ConfigDirFor(past.ProfileId);
-                var (exists, mode) = await Task.Run(() => Directory.Exists(past.Cwd) ? (true, SessionDestinations.LastMode(past.File)) : (false, null));
+                var exists = await Task.Run(() => Directory.Exists(past.Cwd));
                 if (wanted?.Invoke() == false || ConfigDirFor(past.ProfileId) != account) return null;
-                tab = TabForSession(past.Id) ?? (exists ? Resume(past, kind: ClaudeTabKind.Chat, mode: mode) : null);
+                tab = TabForSession(past.Id) ?? (exists ? Resume(past, kind: ClaudeTabKind.Chat, withText: true) : null);
             }
         }
         if (tab?.Chat is null) return null;
@@ -778,6 +782,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         };
         if (tab.Chat is { } chat)
         {
+            Prepare?.Invoke(chat);
             chat.AttentionRequested += () =>
             {
                 AttentionRequested?.Invoke(tab);
@@ -793,22 +798,38 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         return tab;
     }
 
+    private static void Listen(ClaudeTab tab, ChatSession chat)
+    {
+        chat.OnSessionId += sid => tab.SessionId = sid;
+        chat.OnTurnFinished += () => tab.Git.Refresh().Forget();
+    }
+
+    private void ResumeChat(ClaudeTab tab, string id, bool fork, string? file, bool withText = false)
+    {
+        if (tab.Chat is not { } chat) return;
+        Listen(tab, chat);
+        chat.Resume(id, fork, ModelValue.Length == 0 ? null : ModelValue, Effort == ClaudeEffort.Standard ? null : Effort.Raw(), file, withText).Forget();
+        tab.UpdateState();
+    }
+
+    internal Action<ChatSession>? Prepare { get; set; }
+
     private void StartChat(ClaudeTab tab, string? resume, bool fork, string? prompt, ClaudeMode? modeOverride, ChatSession? like = null)
     {
         if (tab.Chat is not { } chat) return;
-        chat.OnSessionId += sid => tab.SessionId = sid;
-        chat.OnTurnFinished += () => tab.Git.Refresh().Forget();
+        Listen(tab, chat);
         if (like is not null)
         {
             chat.Start(resume, fork, like.ModelValue is "default" or "" ? null : like.ModelValue, like.Effort.Length == 0 ? null : like.Effort, like.PermissionMode, prompt);
             tab.UpdateState();
             return;
         }
-        var m = modeOverride ?? Mode;
+        var m = modeOverride?.Raw() ?? (chat.ModeChosen ? chat.PermissionMode : Mode.Raw());
+        if (modeOverride is { } picked) chat.SetPermissionMode(picked.Raw());
         chat.Start(resume, fork,
             ModelValue.Length == 0 ? null : ModelValue,
             Effort == ClaudeEffort.Standard ? null : Effort.Raw(),
-            m == ClaudeMode.Standard ? null : m.Raw(),
+            m,
             prompt);
         tab.UpdateState();
     }

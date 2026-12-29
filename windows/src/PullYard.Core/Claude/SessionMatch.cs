@@ -77,9 +77,9 @@ public static class SessionDestinations
         ?? past.FirstOrDefault()
         ?? open.FirstOrDefault(c => c.CanReceive);
 
-    public static ClaudeMode? LastMode(string file)
+    public static string? LastMode(string file)
     {
-        ClaudeMode? mode = null;
+        string? mode = null;
         try
         {
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -90,8 +90,8 @@ public static class SessionDestinations
                 try
                 {
                     using var json = JsonDocument.Parse(line);
-                    if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("permissionMode", out var value) && value.ValueKind == JsonValueKind.String)
-                        mode = ClaudeEnums.ParseMode(value.GetString());
+                    if (json.RootElement.ValueKind == JsonValueKind.Object && !(json.RootElement.TryGetProperty("isSidechain", out var side) && side.ValueKind == JsonValueKind.True) && json.RootElement.TryGetProperty("permissionMode", out var value) && value.ValueKind == JsonValueKind.String)
+                        mode = ResumeMode.Known(value.GetString());
                 }
                 catch (JsonException)
                 {

@@ -173,9 +173,11 @@ public sealed class SessionMatchTests : WorktreeSandbox
         File.WriteAllText(file, "{\"type\":\"user\"}\n");
         Assert.Null(SessionDestinations.LastMode(file));
         File.WriteAllText(file, "{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"plan\"}\n{\"message\":{\"permissionMode\":\"auto\"}}\n{\"permissionMode\":\n");
-        Assert.Equal(ClaudeMode.Plan, SessionDestinations.LastMode(file));
+        Assert.Equal("plan", SessionDestinations.LastMode(file));
         File.AppendAllText(file, "{\"permissionMode\":\"bypassPermissions\"}\n");
-        Assert.Equal(ClaudeMode.Standard, SessionDestinations.LastMode(file));
+        Assert.Equal("bypassPermissions", SessionDestinations.LastMode(file));
+        File.AppendAllText(file, "{\"permissionMode\":\"manual\"}\n{\"isSidechain\":true,\"permissionMode\":\"auto\"}\n");
+        Assert.Equal("default", SessionDestinations.LastMode(file));
     }
 
     [Fact]

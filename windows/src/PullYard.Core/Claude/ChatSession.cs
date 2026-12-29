@@ -58,6 +58,13 @@ public sealed partial class ChatSession : ObservableObject
     private int settleTurn;
     private bool settling;
     private IDisposable? settleTimer;
+    private int resumeTurn;
+    private bool resuming;
+    private bool modeChosen;
+    private bool sendsText;
+    internal Func<string> PresetMode { get; set; } = () => ClaudeEnums.ParseMode(Settings.Shared.GetString(Keys.ClaudeMode)).Raw();
+    internal Func<string, string?> ReadMode { get; set; } = SessionDestinations.LastMode;
+    internal Action<IReadOnlyList<string>>? Launcher { get; set; }
     internal Func<bool> AutoSendNow { get; set; } = () => Settings.Shared.GetBool(Keys.AgentsAutoSendNow, false);
     internal Func<TimeSpan, Action, IDisposable> Schedule { get; set; } = (delay, fire) => new Timer(_ => fire(), null, delay, Timeout.InfiniteTimeSpan);
     internal Func<double> BudgetSource { get; set; } = () => SessionCost.Budget;
@@ -147,44 +154,96 @@ public sealed partial class ChatSession : ObservableObject
     public void Wake()
     {
         if (Running || string.IsNullOrEmpty(SessionId)) return;
-        Start(SessionId, false, ModelValue is "default" or "" ? null : ModelValue, Effort.Length == 0 ? null : Effort, PermissionMode == "default" ? null : PermissionMode);
+        Resume(SessionId, false, null, null).Forget();
+    }
+
+    public bool ModeKnown { get; private set; }
+
+    internal bool ModeChosen => modeChosen;
+
+    internal bool Resuming => resuming;
+
+    public void KeepMode(ChatSession from)
+    {
+        PermissionMode = from.PermissionMode;
+        modeChosen = true;
+        ModeKnown = true;
+    }
+
+    public async Task Resume(string id, bool fork, string? model, string? effort, string? file = null, bool withText = false)
+    {
+        if (process is not null || Running || resuming) return;
+        if (!string.IsNullOrEmpty(model)) ModelValue = model;
+        if (!string.IsNullOrEmpty(effort)) Effort = effort;
+        if (!fork) SessionId = id;
+        sendsText |= withText;
+        if (!modeChosen)
+        {
+            var turn = ++resumeTurn;
+            resuming = true;
+            var read = ReadMode;
+            var dirs = new[] { ConfigDir, ClaudeProfiles.Shared.ConfigDir(), ClaudeProfiles.DefaultConfigDir };
+            string? own = null;
+            try
+            {
+                own = await Task.Run(() => (file is not null && File.Exists(file) ? file : SessionRewind.SessionFile(id, dirs)) is { } found ? read(found) : null);
+            }
+            catch (Exception e)
+            {
+                ErrorLog.Write(e, "last permission mode could not be read");
+            }
+            if (turn != resumeTurn) return;
+            resuming = false;
+            if (!modeChosen)
+            {
+                if (ModeKnown) own = own is null ? PermissionMode : ResumeMode.Stricter(own, PermissionMode);
+                PermissionMode = ResumeMode.For(own, PresetMode(), sendsText);
+            }
+        }
+        sendsText = false;
+        Start(id, fork, ModelValue is "default" or "" ? null : ModelValue, Effort.Length == 0 ? null : Effort, PermissionMode);
+    }
+
+    internal static List<string> Arguments(string? resume, bool fork, string? model, string? effort, string? mode)
+    {
+        var args = new List<string>
+        {
+            "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"
+        };
+        if (!string.IsNullOrEmpty(model)) args.AddRange(new[] { "--model", model });
+        if (!string.IsNullOrEmpty(effort)) args.AddRange(new[] { "--effort", effort });
+        if (!string.IsNullOrEmpty(mode) && (resume is not null || mode != ResumeMode.Ask)) args.AddRange(new[] { "--permission-mode", mode });
+        if (resume is not null)
+        {
+            args.AddRange(new[] { "--resume", resume });
+            if (fork) args.Add("--fork-session");
+        }
+        return args;
     }
 
     public void Start(string? resume, bool fork, string? model, string? effort, string? mode, string? initialPrompt = null)
     {
-        if (process is not null) return;
+        if (process is not null || Running || resuming) return;
+        var args = Arguments(resume, fork, model, effort, mode);
+        if (!string.IsNullOrEmpty(model)) ModelValue = model;
+        if (!string.IsNullOrEmpty(effort)) Effort = effort;
+        if (!string.IsNullOrEmpty(mode)) PermissionMode = mode;
+        if (resume is not null && !fork) SessionId = resume;
+        ModeKnown = true;
+        if (Launcher is { } launcher)
+        {
+            launcher(args);
+            Running = true;
+            FlushQueue();
+            return;
+        }
         if (ClaudeLauncher.Command is not { } cmd)
         {
             LastError = "claude CLI not found";
             return;
         }
         cost.ProcessStarted();
-        var args = new List<string>
-        {
-            "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"
-        };
-        if (!string.IsNullOrEmpty(model))
-        {
-            args.AddRange(new[] { "--model", model });
-            ModelValue = model;
-        }
-        if (!string.IsNullOrEmpty(effort))
-        {
-            args.AddRange(new[] { "--effort", effort });
-            Effort = effort;
-        }
-        if (!string.IsNullOrEmpty(mode) && mode != "default")
-        {
-            args.AddRange(new[] { "--permission-mode", mode });
-            PermissionMode = mode;
-        }
-        if (resume is not null)
-        {
-            args.AddRange(new[] { "--resume", resume });
-            if (fork) args.Add("--fork-session");
-            else SessionId = resume;
-        }
         args.AddRange(Stacks.StackNotesMcp.LaunchArgs());
         var psi = new ProcessStartInfo(cmd.File)
         {
@@ -396,6 +455,8 @@ public sealed partial class ChatSession : ObservableObject
     public void Stop()
     {
         intentionalStop = true;
+        resumeTurn++;
+        resuming = false;
         Kill();
     }
 
@@ -577,9 +638,15 @@ public sealed partial class ChatSession : ObservableObject
     public void SetPermissionMode(string mode)
     {
         var previous = PermissionMode;
+        var chosen = modeChosen;
         PermissionMode = mode;
+        modeChosen = true;
         if (!Running) return;
-        Control("set_permission_mode", new JsonObject { ["mode"] = mode }, ("permission mode", () => PermissionMode = previous));
+        Control("set_permission_mode", new JsonObject { ["mode"] = mode }, ("permission mode", () =>
+        {
+            PermissionMode = previous;
+            modeChosen = chosen;
+        }));
     }
 
     public void SetEffort(string level)
