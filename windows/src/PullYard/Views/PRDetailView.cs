@@ -11,6 +11,7 @@ using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Claude;
 using PullYard.Core.Html;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -119,6 +120,7 @@ public sealed class PRContent : Grid, IShortcutHost
     private TextBlock? viewedCount;
     private ProgressBar? viewedBar;
     private int lastScrollToken;
+    private bool toTop;
     private int lastFocusToken;
     private Button? nextThread;
     private int renderedDiffVersion = -1;
@@ -193,6 +195,8 @@ public sealed class PRContent : Grid, IShortcutHost
             model.PropertyChanged -= OnModel;
             JiraService.Connections.Changed -= OnJiraChanged;
             Settings.Shared.Changed -= OnSettings;
+            ConversationOrder.Changed -= OnOrder;
+            app.MergeRequested -= OpenWantedMerge;
             WatchFixTab(null);
         };
         Loaded += (_, _) =>
@@ -203,7 +207,13 @@ public sealed class PRContent : Grid, IShortcutHost
             JiraService.Connections.Changed += OnJiraChanged;
             Settings.Shared.Changed -= OnSettings;
             Settings.Shared.Changed += OnSettings;
+            ConversationOrder.Changed -= OnOrder;
+            ConversationOrder.Changed += OnOrder;
+            app.MergeRequested -= OpenWantedMerge;
+            app.MergeRequested += OpenWantedMerge;
+            OnOrder();
             RenderAll();
+            OpenWantedMerge();
         };
         CharacterReceived += OnReviewCharacter;
         AddShortcuts();
@@ -211,6 +221,19 @@ public sealed class PRContent : Grid, IShortcutHost
     }
 
     private PullRequestDetail Pr => model.Pr!;
+
+    private void OnOrder()
+    {
+        toTop = true;
+        model.Reorder();
+        toTop = false;
+    }
+
+    private void OpenWantedMerge()
+    {
+        if (model.Pr is null || XamlRoot is null || !app.TakeMerge(model.Ref)) return;
+        if (Pr.IsOpen && !Pr.IsDraft && model.CanWrite) DispatcherQueue.TryEnqueue(() => Dialogs.Merge(XamlRoot, model).Forget());
+    }
 
     private readonly ContentControl panelHost = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
 
@@ -295,6 +318,7 @@ public sealed class PRContent : Grid, IShortcutHost
         {
             case nameof(PRDetailViewModel.Pr):
                 RenderAll();
+                OpenWantedMerge();
                 break;
             case nameof(PRDetailViewModel.StackTree):
                 RenderHeader();
@@ -321,7 +345,7 @@ public sealed class PRContent : Grid, IShortcutHost
                 if (model.ScrollToBottomToken != lastScrollToken)
                 {
                     lastScrollToken = model.ScrollToBottomToken;
-                    conversation?.ScrollToBottom();
+                    conversation?.ScrollToLatest();
                 }
                 break;
             case nameof(PRDetailViewModel.ThreadFocusToken):
@@ -1129,9 +1153,12 @@ public sealed class PRContent : Grid, IShortcutHost
     private FrameworkElement BuildConversation()
     {
         var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.Children.Add(ConversationOrder.Switch());
         conversation = new HtmlView();
+        SetRow(conversation, 1);
         conversation.LinkClicked += url => HtmlView.OpenLink(url);
         conversation.ActionInvoked += OnConversationAction;
         grid.Children.Add(conversation);
@@ -1139,10 +1166,11 @@ public sealed class PRContent : Grid, IShortcutHost
         nextThread.HorizontalAlignment = HorizontalAlignment.Right;
         nextThread.VerticalAlignment = VerticalAlignment.Bottom;
         nextThread.Margin = new Thickness(10);
+        SetRow(nextThread, 1);
         grid.Children.Add(nextThread);
         SyncNextThread();
         var composer = Composer(L.T("PR_CommentPlaceholder", "Comment (Markdown) — Ctrl+Enter to send"), L.T("PR_Comment", "Comment"), model.Comment, model.CommentDraft, model.SetCommentDraft);
-        SetRow(composer, 1);
+        SetRow(composer, 2);
         grid.Children.Add(composer);
         RenderConversation();
         return grid;
@@ -1150,7 +1178,7 @@ public sealed class PRContent : Grid, IShortcutHost
 
     public static FrameworkElement Composer(string placeholder, string buttonText, Func<string, Task<bool>> send, string initialText = "", Action<string>? onTextChanged = null)
     {
-        var box = new TextBox { PlaceholderText = placeholder, Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 200 };
+        var box = new TextBox { PlaceholderText = placeholder, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Text = initialText, MinHeight = 64, MaxHeight = 200 };
         ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
         Ui.Named(box, buttonText, placeholder);
         var button = TextZoom.Track(new Button { VerticalAlignment = VerticalAlignment.Bottom }, 14);
@@ -1222,11 +1250,12 @@ public sealed class PRContent : Grid, IShortcutHost
         if (conversation is null || model.Html.Length == 0 || model.Html == lastHtml) return;
         var first = lastHtml.Length == 0;
         lastHtml = model.Html;
-        conversation.Render(model.Html, "conversation", first ? "top" : null);
+        conversation.RenderConversation(model.Html, first || toTop);
+        toTop = false;
         if (model.ScrollToBottomToken != lastScrollToken)
         {
             lastScrollToken = model.ScrollToBottomToken;
-            conversation.ScrollToBottom();
+            conversation.ScrollToLatest();
         }
         FocusThread();
     }
@@ -1305,7 +1334,7 @@ public sealed class PRContent : Grid, IShortcutHost
                     lastDay = day;
                 }
                 var nextSameDay = i + 1 < ordered.Count && ordered[i + 1].CommittedDate.ToLocalTime().Date == date;
-                items.Add(new CommitRowItem(c, i % 2 == 0 ? "violet" : "sky", reviewed is not null && c.Oid == reviewed, nextSameDay));
+                items.Add(new CommitRowItem(c, ThemeTokens.Decor(i % 2 == 0 ? "violet" : "sky"), reviewed is not null && c.Oid == reviewed, nextSameDay));
             }
             if ((pr.AllCommits.TotalCount ?? 0) > pr.AllCommits.Items.Count)
                 items.Insert(0, new TextRowItem(L.F("PR_LatestCommits", "Showing the latest {0} of {1} commits", pr.AllCommits.Items.Count, pr.AllCommits.TotalCount ?? 0)));
@@ -1914,7 +1943,7 @@ public sealed record CommitRowItem(CommitInfo Commit, string Dot = "violet", boo
             MinHeight = 0,
             VerticalAlignment = VerticalAlignment.Top
         };
-        ((TextBlock)((StackPanel)((Border)sha.Content).Child).Children[^1]).FontFamily = Ui.Mono;
+        ((TextBlock)((Panel)((Border)sha.Content).Child).Children[^1]).FontFamily = Ui.Mono;
         sha.Click += (_, _) => ShellView.Copied(c.Oid, L.F("Toast_CopiedValue", "Copied {0}", c.AbbreviatedOid));
         Ui.Tip(sha, L.T("Commit_CopySha", "Copy SHA"));
         AutomationProperties.SetName(sha, L.F("Commit_CopyShaNamed", "Copy SHA {0}", c.AbbreviatedOid));

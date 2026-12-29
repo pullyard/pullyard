@@ -7,12 +7,14 @@ on:
     paths:
       - 'windows/**'
       - '.github/tour/**'
+      - 'docs/changelog.html'
       - 'scripts/check_tour.sh'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
       - 'windows/**'
       - '.github/tour/**'
+      - 'docs/changelog.html'
       - 'scripts/check_tour.sh'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
@@ -178,6 +180,7 @@ jobs:
           Set-Item "env:${prefix}_DEMO_REPO" "migueldeicaza/SwiftTerm"
           Set-Item "env:${prefix}_DEMO_FOLDER" $demo
           Set-Item "env:${prefix}_TOUR_CHAT" (Resolve-Path ".github/tour/claude-chat.jsonl").Path
+          Set-Item "env:${prefix}_TOUR_JIRA" (Resolve-Path ".github/tour/jira.json").Path
           Set-Item "env:${prefix}_TOUR_PROMPT" "Searching quickly shows results for an older query. Cancel stale requests."
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Display resolution unchanged: $_" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -215,7 +218,7 @@ jobs:
             $shots = New-Item -ItemType Directory -Force -Path "windows/dist/shots/$run"
             $p = Start-Process -FilePath $exe -ArgumentList @('--smoke-tour', $link) -PassThru
             $seen = 0
-            $deadline = (Get-Date).AddMinutes(6)
+            $deadline = (Get-Date).AddMinutes(10)
             while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
               Start-Sleep -Milliseconds 250
               $lines = @(Get-Content $log -ErrorAction SilentlyContinue)
@@ -228,6 +231,7 @@ jobs:
             foreach ($f in @('tour.log', 'errors.log')) { $path = Join-Path $data $f; if (Test-Path $path) { Write-Host "--- $run $f"; Get-Content $path | Write-Host } }
             Write-Host "Exit code ($run): $($p.ExitCode)"
             $extra = if ($run -eq "brand-dark") { 0..11 | ForEach-Object { "logo-{0:00}" -f $_ } } else { @() }
+            $extra += Get-ChildItem windows/src/PullYard/Services -Filter *Tour.cs | Where-Object Name -ne SmokeTour.cs | Select-String -Pattern '"(\d\d[a-z]?-[a-z0-9-]+)"' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value }
             & $bash scripts/check_tour.sh shots windows/src/PullYard/Services/SmokeTour.cs "windows/dist/shots/$run" @extra
             if ($LASTEXITCODE -eq 0 -and $p.ExitCode -eq 0) { continue }
             if ($retried) { $failed += $run; continue }

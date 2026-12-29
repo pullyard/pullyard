@@ -9,6 +9,7 @@ using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Auth;
 using PullYard.Core.Claude;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -182,9 +183,11 @@ public sealed class OverviewView : Grid
         page.HorizontalAlignment = HorizontalAlignment.Stretch;
         page.SizeChanged += (_, e) => LayoutTiles(e.NewSize.Width);
 
+        var host = new Grid();
+        host.Children.Add(page);
         Children.Add(new ScrollViewer
         {
-            Content = page,
+            Content = host,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled
@@ -462,8 +465,8 @@ public sealed class OverviewView : Grid
             StartPoint = new Windows.Foundation.Point(0, 0),
             EndPoint = new Windows.Foundation.Point(0.5, 0.5)
         };
-        brush.GradientStops.Add(new GradientStop { Color = Palette.Get("coral", 26), Offset = 0 });
-        brush.GradientStops.Add(new GradientStop { Color = Palette.Get("coral", 0), Offset = 1 });
+        brush.GradientStops.Add(new GradientStop { Color = Palette.Get(ThemeTokens.Decor("coral"), 26), Offset = 0 });
+        brush.GradientStops.Add(new GradientStop { Color = Palette.Get(ThemeTokens.Decor("coral"), 0), Offset = 1 });
         return brush;
     }
 
@@ -493,14 +496,14 @@ public sealed class OverviewView : Grid
 
     private static IReadOnlyList<TileSpec> TileSpecs() => new TileSpec[]
     {
-        new(OverviewTile.Mine, false, L.T("Overview_MyPullRequests", "My pull requests"), PRFilter.Mine.Glyph(), "violet", Section.Prs(PRFilter.Mine)),
+        new(OverviewTile.Mine, false, L.T("Overview_MyPullRequests", "My pull requests"), PRFilter.Mine.Glyph(), ThemeTokens.Decor("violet"), Section.Prs(PRFilter.Mine)),
         new(OverviewTile.ReadyToMerge, false, L.T("Overview_ReadyToMerge", "Ready to merge"), "", "green", null),
         new(OverviewTile.Failing, false, L.T("Overview_FailingChecks", "Failing checks"), "", "red", null),
         new(OverviewTile.ChangesRequested, false, L.T("Overview_ChangesRequested", "Changes requested"), "", "amber", null),
-        new(OverviewTile.Assigned, false, L.T("Overview_Assigned", "Assigned to me"), PRFilter.Assigned.Glyph(), "teal", Section.Prs(PRFilter.Assigned)),
-        new(OverviewTile.Mentioned, false, L.T("Overview_Mentioned", "Mentioned"), PRFilter.Mentioned.Glyph(), "indigo", Section.Prs(PRFilter.Mentioned)),
-        new(OverviewTile.Reviewed, false, L.T("Overview_ReviewedByMe", "Reviewed by me"), PRFilter.Reviewed.Glyph(), "sky", Section.Prs(PRFilter.Reviewed)),
-        new(null, true, L.T("Overview_UnreadInbox", "Unread inbox"), "", "slate", Section.Notifications)
+        new(OverviewTile.Assigned, false, L.T("Overview_Assigned", "Assigned to me"), PRFilter.Assigned.Glyph(), ThemeTokens.Decor("teal"), Section.Prs(PRFilter.Assigned)),
+        new(OverviewTile.Mentioned, false, L.T("Overview_Mentioned", "Mentioned"), PRFilter.Mentioned.Glyph(), ThemeTokens.Decor("indigo"), Section.Prs(PRFilter.Mentioned)),
+        new(OverviewTile.Reviewed, false, L.T("Overview_ReviewedByMe", "Reviewed by me"), PRFilter.Reviewed.Glyph(), ThemeTokens.Decor("sky"), Section.Prs(PRFilter.Reviewed)),
+        new(null, true, L.T("Overview_UnreadInbox", "Unread inbox"), "", ThemeTokens.Decor("slate"), Section.Notifications)
     };
 
     private UIElement BuildTiles()

@@ -134,6 +134,11 @@ public class JiraTests : IDisposable
         Assert.Equal("Run:\nnpm ci\nnpm test", JiraText.PlainText("<p>Run:</p><pre>npm   ci\nnpm test</pre>"));
     }
 
+    [Theory]
+    [InlineData("<ol><li>One</li><li>Two</li></ol><p>Design</p>", "• One\n• Two\nDesign")]
+    [InlineData("<ul><li>One<ul><li>Inner</li></ul></li><li>Two</li></ul>", "• One\n• Inner\n• Two")]
+    public void TextAfterAListStartsOnItsOwnLine(string html, string expected) => Assert.Equal(expected, JiraText.PlainText(html));
+
     [Fact]
     public void ParsesSparseIssueAndTransitions()
     {

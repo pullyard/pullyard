@@ -25,6 +25,8 @@ public static class WelcomeTour
 
     private static TourOverlay? current;
 
+    public static bool IsOpen => current is not null;
+
     public static bool Seen => Settings.Shared.GetBool(SeenKey, false);
 
     public static Task ShowIfNeeded(XamlRoot? root, Action onSetSail) => Seen ? Task.CompletedTask : Show(root, onSetSail);

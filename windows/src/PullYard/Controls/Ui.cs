@@ -46,6 +46,23 @@ public static class Ui
         VerticalAlignment = VerticalAlignment.Center
     }, size);
 
+    public static FontIcon PlainGlyph(string glyph, double size) => TextZoom.Track(new FontIcon
+    {
+        Glyph = glyph,
+        FontFamily = Icons,
+        VerticalAlignment = VerticalAlignment.Center
+    }, size);
+
+    public static ToggleSwitch Switch(bool on) => new()
+    {
+        IsOn = on,
+        OnContent = "",
+        OffContent = "",
+        MinWidth = 0,
+        Margin = new Thickness(0, 0, -12, 0),
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
     public static T Named<T>(T element, string? name, string? help = null) where T : DependencyObject
     {
         if (!string.IsNullOrEmpty(name)) AutomationProperties.SetName(element, name);
@@ -100,12 +117,11 @@ public static class Ui
 
     public static Border Chip(string text, string color = "muted", string? glyph = null, bool mono = false)
     {
-        var content = H(4);
-        if (glyph is not null) content.Children.Add(Glyph(glyph, 10, color));
         var t = Text(text, 11.5, color, FontWeights.Medium);
         if (mono) t.FontFamily = Mono;
         t.MaxWidth = 260;
-        content.Children.Add(t);
+        var content = glyph is null ? Columns((t, Star)) : Columns((Glyph(glyph, 10, color), Auto), (t, Star));
+        content.ColumnSpacing = 4;
         return new Border
         {
             Background = Palette.Brush(color, 0.12),
@@ -121,6 +137,7 @@ public static class Ui
         "green" => "greenText",
         "amber" => "amberInk",
         "coral" => "coralInk",
+        "red" => "redInk",
         "sky" or "accent" => "link",
         _ => key
     };
@@ -131,8 +148,8 @@ public static class Ui
         var content = H(4);
         if (glyph is not null) content.Children.Add(Glyph(glyph, 10, ink));
         content.Children.Add(Text(text, 11, ink, FontWeights.SemiBold));
-        var fill = Palette.Brush(ink, Palette.IsDark ? 0.18 : 0.12);
-        var hover = Palette.Brush(ink, Palette.IsDark ? 0.26 : 0.2);
+        var fill = Palette.Brush(ink, Palette.IsDark && !ThemeService.IsBrand ? 0.18 : 0.12);
+        var hover = Palette.Brush(ink, ThemeService.IsBrand ? 0.16 : Palette.IsDark ? 0.26 : 0.2);
         var chip = new Border
         {
             Background = fill,
@@ -351,7 +368,7 @@ public static class Ui
         var b = new Button();
         if (glyph is not null)
         {
-            b.Content = H(6, Glyph(glyph, 12, accent ? "text" : "text"), new TextBlock { Text = text });
+            b.Content = H(6, accent ? PlainGlyph(glyph, 12) : Glyph(glyph, 12, "text"), new TextBlock { Text = text });
             AutomationProperties.SetName(b, text);
         }
         else b.Content = text;

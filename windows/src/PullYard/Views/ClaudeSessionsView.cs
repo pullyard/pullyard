@@ -328,6 +328,11 @@ public sealed class ClaudeSessionsView : ListPane
         menu.Items.Add(Ui.MenuItem(L.T("Claude_Reveal", "Show transcript in Explorer"), () => Proc.Reveal(s.File)));
         if (s.PrUrl is { } pr && GitHubUrl.Parse(pr) is { } route)
             menu.Items.Add(Ui.MenuItem(L.T("Claude_OpenPR", "Open PR"), () => Model.Open(route)));
+        if (WorktreeDialogs.MenuItem(s, () => XamlRoot) is { } removeWorktree)
+        {
+            menu.Items.Add(Ui.Separator());
+            menu.Items.Add(removeWorktree);
+        }
         return menu;
     }
 
@@ -347,9 +352,12 @@ public sealed class ClaudeSessionsView : ListPane
 
     private MenuFlyout? ProjectMenu(ClaudeProject project)
     {
-        if (!ClaudeProfiles.Shared.HasSeveral || !project.Exists) return null;
+        if (!project.Exists) return null;
         var menu = new MenuFlyout();
         var path = project.Path;
+        menu.Items.Add(Ui.MenuItem(L.T("Worktree_ListMenu", "Worktrees…"), () => WorktreeDialogs.List(XamlRoot, path).Forget(), "\uE8B7"));
+        if (!ClaudeProfiles.Shared.HasSeveral) return menu;
+        menu.Items.Add(Ui.Separator());
         foreach (var p in ClaudeProfiles.Shared.Visible)
         {
             var id = p.Id;

@@ -367,12 +367,19 @@ public sealed class ClaudeWorkspaceView : Grid
         var key = ControlBarKey(tab);
         if (!force && key == controlBarKey) return;
         controlBarKey = key;
-        var left = Ui.H(6, Ui.IconTile("", Palette.ProjectKey(tab.Folder), 18), Ui.Text(tab.ProjectName, 13, "text", FontWeights.SemiBold));
-        if (tab.Git.Branch is { } b && b != "HEAD") left.Children.Add(SessionRow.BranchTag(b));
-        if (AgentAccount.Chip(tab.Profile) is { } account) left.Children.Add(account);
+        var project = Ui.Text(tab.ProjectName, 13, "text", FontWeights.SemiBold);
+        project.MaxWidth = 200;
+        Border? branch = null;
+        if (tab.Git.Branch is { } b && b != "HEAD")
+        {
+            branch = SessionRow.BranchTag(b);
+            Ui.Tip(branch, b);
+        }
         var badge = SessionRow.StateBadge(tab.State, tab.MemoryBytes);
         badge.Margin = new Thickness(4, 0, 0, 0);
-        left.Children.Add(badge);
+        var left = Ui.Columns((Ui.IconTile("", Palette.ProjectKey(tab.Folder), 18), Ui.Auto), (project, Ui.Auto), (branch, Ui.Star), (AgentAccount.Chip(tab.Profile), Ui.Auto), (badge, Ui.Auto));
+        left.ColumnSpacing = 6;
+        left.HorizontalAlignment = HorizontalAlignment.Left;
         var right = Ui.H(6);
         right.Children.Add(OpenInButton(tab.Folder));
         if (tab.Kind == ClaudeTabKind.Terminal)

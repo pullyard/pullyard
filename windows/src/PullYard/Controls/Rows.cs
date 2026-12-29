@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using PullYard.Core.Api;
 using PullYard.Core.Auth;
 using PullYard.Core.Claude;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -259,13 +260,13 @@ public sealed class NotificationRow : CodeRow
         if (item is not NotificationThread n) return null;
         var (glyph, color) = n.Subject.Type switch
         {
-            "PullRequest" => ("", "violet"),
-            "Issue" => ("", "green"),
-            "Release" => ("", "teal"),
-            "Discussion" => ("", "indigo"),
+            "PullRequest" => ("", ThemeTokens.Decor("violet")),
+            "Issue" => ("", ThemeTokens.Decor("green")),
+            "Release" => ("", ThemeTokens.Decor("teal")),
+            "Discussion" => ("", ThemeTokens.Decor("indigo")),
             "CheckSuite" => ("", "red"),
-            "Commit" => ("", "sky"),
-            _ => ("", "amber")
+            "Commit" => ("", ThemeTokens.Decor("sky")),
+            _ => ("", ThemeTokens.Decor("amber"))
         };
         var reasonColor = n.Reason switch
         {
@@ -336,7 +337,7 @@ public sealed class RepoRow : CodeRow
     protected override UIElement? Build(object item)
     {
         if (item is not RepoSummary repo) return null;
-        var tile = Ui.IconTile(repo.IsPrivate ? "" : "", repo.IsArchived ? "slate" : "teal", 22);
+        var tile = Ui.IconTile(repo.IsPrivate ? "" : "", repo.IsArchived ? "slate" : ThemeTokens.Decor("teal"), 22);
         tile.VerticalAlignment = VerticalAlignment.Top;
         var name = Ui.Text(repo.NameWithOwner, 13.5, "text", FontWeights.Medium);
         Ui.Tip(name, repo.NameWithOwner);
@@ -349,7 +350,7 @@ public sealed class RepoRow : CodeRow
         var stats = Ui.H(10);
         if (repo.PrimaryLanguage is { } lang)
             stats.Children.Add(Ui.H(3, new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = Palette.HexBrush(lang.Color ?? "#888") }, Ui.Caption(lang.Name)));
-        if (repo.PullRequests.TotalCount > 0) stats.Children.Add(Ui.H(3, Ui.Glyph("", 11, "violet"), Ui.Caption(repo.PullRequests.TotalCount.ToString(), "violet")));
+        if (repo.PullRequests.TotalCount > 0) stats.Children.Add(Ui.H(3, Ui.Glyph("", 11, ThemeTokens.Decor("violet")), Ui.Caption(repo.PullRequests.TotalCount.ToString(), ThemeTokens.Decor("violet"))));
         if (repo.Issues.TotalCount > 0) stats.Children.Add(Ui.H(3, Ui.Glyph("", 11, "green"), Ui.Caption(repo.Issues.TotalCount.ToString(), "green")));
         if (repo.StargazerCount > 0) stats.Children.Add(Ui.H(3, Ui.Glyph("", 11, "amber"), Ui.Caption(repo.StargazerCount.ToString(), "amber")));
         var line = Ui.Columns((stats, Ui.Star), (Ui.Caption(Fmt.Rel(repo.PushedAt), "dim"), Ui.Auto));
@@ -379,7 +380,7 @@ public sealed class ProjectRow : CodeRow
     protected override UIElement? Build(object item)
     {
         if (item is not ProjectSummary p) return null;
-        var tile = Ui.IconTile("", p.Closed ? "slate" : "indigo", 22);
+        var tile = Ui.IconTile("", p.Closed ? "slate" : ThemeTokens.Decor("indigo"), 22);
         tile.VerticalAlignment = VerticalAlignment.Top;
         var name = Ui.Text(p.Title, 13.5, "text", FontWeights.Medium);
         Ui.Tip(name, p.Title);
@@ -501,7 +502,7 @@ public sealed class SessionRow : CodeRow
     {
         var parts = new List<string> { s.Title, L.F("Agents_Updated", "Updated {0}", Fmt.Rel(s.Modified)) };
         if (s.Branch is { } b) parts.Add(L.F("Agents_BranchDetail", "Branch: {0}", b));
-        if (s.WorktreeName is { } w) parts.Add(L.F("Agents_WorktreeDetail", "Worktree: {0}", w));
+        if (s.WorktreeName is { } w) parts.Add(L.F("Agents_WorktreeDetail", "Works in the worktree {0}", w));
         if (s.PrNumber is { } n) parts.Add($"PR #{n}");
         if (s.HasDiff) parts.Add($"+{s.LinesAdded ?? 0} −{s.LinesRemoved ?? 0}");
         return string.Join("\n", parts);

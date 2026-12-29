@@ -20,6 +20,7 @@ public sealed partial class GitWorkingCopy : ObservableObject, IDisposable
     [ObservableProperty] private IReadOnlyList<GitCommitLine> unpushed = Array.Empty<GitCommitLine>();
     [ObservableProperty] private int ahead;
     [ObservableProperty] private bool loading;
+    [ObservableProperty] private string? problem;
     [ObservableProperty] private DateTimeOffset? lastRefresh;
 
     public event Action? Refreshed;
@@ -45,6 +46,7 @@ public sealed partial class GitWorkingCopy : ObservableObject, IDisposable
             Branch = result.Branch;
             Remote = result.Remote;
             Repo = result.Remote?.GitHubRepo;
+            Problem = result.Problem;
             Changes = result.Files;
             Unpushed = result.Commits;
             Ahead = result.Commits.Count;
@@ -60,7 +62,7 @@ public sealed partial class GitWorkingCopy : ObservableObject, IDisposable
         }
     }
 
-    private sealed record LoadResult(bool IsRepo, string? Branch, GitRemote? Remote, List<DiffFile> Files, List<GitCommitLine> Commits);
+    private sealed record LoadResult(bool IsRepo, string? Branch, GitRemote? Remote, List<DiffFile> Files, List<GitCommitLine> Commits, string? Problem = null);
 
     private static async Task<LoadResult> Load(string dir)
     {
@@ -68,6 +70,14 @@ public sealed partial class GitWorkingCopy : ObservableObject, IDisposable
             return new LoadResult(false, null, null, new(), new());
         var branch = (await GitCli.Run(new[] { "rev-parse", "--abbrev-ref", "HEAD" }, dir).ConfigureAwait(false)).Out.Trim();
         var remote = await GitCli.Remote(dir).ConfigureAwait(false);
+        try
+        {
+            await GitFilters.CheckPullRequest(dir, GitRunner.Shared).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+        {
+            return new LoadResult(true, branch.Length == 0 ? null : branch, remote, new(), new(), e.Message);
+        }
         var files = GitCli.ParseUnifiedDiff((await GitCli.Run(new[] { "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-M" }, dir).ConfigureAwait(false)).Out);
         if (files.Count == 0) files = GitCli.ParseUnifiedDiff((await GitCli.Run(new[] { "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M" }, dir).ConfigureAwait(false)).Out);
         var untracked = (await GitCli.Run(new[] { "ls-files", "--others", "--exclude-standard" }, dir).ConfigureAwait(false)).Out

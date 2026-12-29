@@ -11,11 +11,14 @@ public sealed class Settings
     private readonly object gate = new();
     private JsonObject data;
 
+    public bool Existed { get; }
+
     public event Action<string>? Changed;
 
     public Settings(string path)
     {
         this.path = path;
+        Existed = File.Exists(path);
         data = Load(path);
     }
 
@@ -161,6 +164,7 @@ public static class Keys
     public const string UpdateAutoCheck = "update.autoCheck";
     public const string UpdateLastCheck = "update.lastCheck";
     public const string UpdateSkipped = "update.skippedVersion";
+    public const string WhatsNewVersion = "whatsNew.lastVersion";
     public const string UpdateAnnounced = "update.announcedVersion";
     public const string ClaudeModel = "claude.model";
     public const string ClaudeEffort = "claude.effort";
@@ -176,6 +180,8 @@ public static class Keys
     public const string ClaudePermissionMode = "claudeMode";
     public const string LocalRepoPaths = "localRepoPaths";
     public const string AgentFixIsolatedWorktree = "agentFix.isolatedWorktree";
+    public const string ConversationNewestFirst = "conversation.newestFirst";
+    public const string ConversationHideBots = "conversation.hideBots";
     public const string CloseToTray = "window.closeToTray";
     public const string WindowBounds = "window.bounds";
     public const string DiagnosticsEnabled = "diagnosticsEnabled";
@@ -191,6 +197,8 @@ public static class Keys
     public const string AgentsOpenIn = "agents.openIn";
     public const string AgentsInspectorWidth = "agents.inspectorWidth";
     public const string AgentsSavedPrompts = "agents.savedPrompts";
+    public const string AgentsUseWorktree = "agents.useWorktree";
+    public const string AgentsAutoSendNow = "agents.autoSendNow";
     public const string NotifyRecent = "notify.recent";
     public const string NavSection = "nav.section";
     public const string NavRoute = "nav.route";
@@ -198,6 +206,13 @@ public static class Keys
     public const string ListSortPrefix = "list.sort.";
     public const string FilesShowList = "pr.files.showList";
     public const string SidebarWidth = "shell.sidebarWidth";
+    public const string SidebarOrder = "sidebar.order";
+    public const string SidebarNames = "sidebar.names";
+    public const string SidebarSectionOrder = "sidebar.groupOrder";
+    public const string SidebarHidden = "sidebar.hidden";
+    public const string SidebarHiddenSections = "sidebar.hiddenGroups";
+    public const string SidebarExpanded = "sidebar.expanded";
+    public const string SidebarRail = "sidebar.rail";
     public const string TrayShow = "tray.show";
     public const string ClipboardWatch = "clipboard.watch";
 }

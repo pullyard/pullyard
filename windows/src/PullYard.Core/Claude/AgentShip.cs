@@ -57,7 +57,7 @@ public static partial class AgentShip
     }
 
     public static string CommitPrompt(int pr) =>
-        $"Commit the current changes with a clear message and push them so pull request #{pr} is updated. Reply with a one-line summary.";
+        $"Commit the current changes with a clear message and push them so pull request #{pr} is updated. If that pull request comes from a fork, or its source repository no longer exists, ask me before pushing. Reply with a one-line summary.";
 
     public static readonly string[] CreateCommands = { "gh pr create", "glab mr create", "merge_request.create" };
 

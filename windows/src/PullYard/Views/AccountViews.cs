@@ -79,9 +79,30 @@ public static class AccountDialogs
 
 public sealed class AccountFooter : Grid
 {
-    public AccountFooter(string name, string subtitle, string? avatarUrl)
+    public AccountFooter(string name, string subtitle, string? avatarUrl, bool compact = false)
     {
         var app = AppViewModel.Shared;
+        if (compact)
+        {
+            var account = new Button
+            {
+                Content = Ui.Avatar(avatarUrl, 26),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(5),
+                Margin = new Thickness(5, 6, 5, 6)
+            };
+            Ui.Tip(account, $"{name}\n{subtitle}");
+            Ui.Named(account, $"{name}, {subtitle}");
+            account.Click += (_, _) =>
+            {
+                var menu = AccountDialogs.Menu(XamlRoot);
+                menu.Items.Add(Ui.MenuItem(L.T("Common_Settings", "Settings"), app.RequestSettings, "\uE713"));
+                menu.ShowAt(account);
+            };
+            Children.Add(account);
+            return;
+        }
         var switcher = Ui.IconButton("", L.T("Accounts_Switch", "Switch account"), () => { });
         switcher.Click += (_, _) => AccountDialogs.Menu(XamlRoot).ShowAt(switcher);
         var settings = Ui.IconButton("", L.T("Common_Settings", "Settings"), app.RequestSettings);

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using PullYard.Core.Git;
 using PullYard.Core.Util;
 
 namespace PullYard.Core.Claude;
@@ -184,6 +185,8 @@ public static class ClaudeLauncher
         _ => true
     };
 
+    internal static string HelperFolder() => GitRunner.EmptyFolder(Path.Combine(AppInfo.DataDirectory, "helper"));
+
     public static Dictionary<string, string?> ProcessEnvironment(string? configDir, bool withEndpoint = true)
     {
         var env = new Dictionary<string, string?>();
@@ -203,6 +206,7 @@ public static class ClaudeLauncher
 
     public static void Launch(string prompt, string folder, ClaudeTarget target, ClaudePermissionMode mode, string sessionName, string? resumeId, string? configDir, Action<string> copy)
     {
+        prompt = LineBreaks.Normalize(prompt);
         if (target == ClaudeTarget.Copy)
         {
             copy(prompt);
@@ -272,6 +276,7 @@ public static class ClaudeLauncher
 
     public static string FitCommandLine(string prompt, string? directory = null)
     {
+        prompt = LineBreaks.Normalize(prompt);
         if (Proc.QuoteArg(prompt).Length <= MaxCommandLinePrompt) return prompt;
         var dir = directory ?? Path.Combine(Path.GetTempPath(), "PullYard", "prompts");
         System.IO.Directory.CreateDirectory(dir);

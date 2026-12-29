@@ -69,6 +69,8 @@ public static class DeviceFlow
 {
     public const string Scopes = "repo read:org read:project project notifications workflow";
 
+    private const int MaxPollFailures = 5;
+
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
 
     public static DeviceEndpoint GitHub(string host = GitProviders.GitHubHost) =>
@@ -83,16 +85,23 @@ public static class DeviceFlow
         using var req = new HttpRequestMessage(HttpMethod.Post, target) { Content = new FormUrlEncodedContent(form) };
         req.Headers.Accept.ParseAdd("application/json");
         req.Headers.UserAgent.ParseAdd(AppInfo.UserAgent);
-        using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         try
         {
-            if (JsonNode.Parse(text) is JsonObject o) return o;
+            using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (JsonNode.Parse(text) is JsonObject o) return o;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+            }
+            throw new ApiException($"Invalid response from {service}", (int)response.StatusCode);
         }
-        catch (System.Text.Json.JsonException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            throw new ApiException($"{service} didn't answer in time. Check your connection and try again.");
         }
-        throw new ApiException($"Invalid response from {service}", (int)response.StatusCode);
     }
 
     public static string Friendly(string code, string? description) => code switch
@@ -122,20 +131,30 @@ public static class DeviceFlow
         return new DeviceCode(dc, uc, uri, o.Int("expires_in") ?? 900, o.Int("interval") ?? 5);
     }
 
-    public static async Task<DeviceToken> Poll(string clientId, DeviceCode code, DeviceEndpoint? endpoint = null, CancellationToken ct = default)
+    public static async Task<DeviceToken> Poll(string clientId, DeviceCode code, DeviceEndpoint? endpoint = null, CancellationToken ct = default, HttpClient? http = null, Func<TimeSpan, CancellationToken, Task>? wait = null)
     {
         var e = endpoint ?? GitHub();
         var interval = Math.Max(code.Interval, 5);
         var deadline = DateTimeOffset.Now.AddSeconds(code.ExpiresIn);
+        var failures = 0;
         while (DateTimeOffset.Now < deadline)
         {
-            await Task.Delay(TimeSpan.FromSeconds(interval), ct).ConfigureAwait(false);
-            var o = await Post(SharedHttp, e.TokenUrl, new()
+            await (wait ?? Task.Delay)(TimeSpan.FromSeconds(interval), ct).ConfigureAwait(false);
+            JsonObject o;
+            try
             {
-                ["client_id"] = clientId,
-                ["device_code"] = code.Code,
-                ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
-            }, e.Service, ct).ConfigureAwait(false);
+                o = await Post(http ?? SharedHttp, e.TokenUrl, new()
+                {
+                    ["client_id"] = clientId,
+                    ["device_code"] = code.Code,
+                    ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
+                }, e.Service, ct).ConfigureAwait(false);
+                failures = 0;
+            }
+            catch (Exception error) when (error is ApiException or HttpRequestException or IOException && ++failures < MaxPollFailures)
+            {
+                continue;
+            }
             if (o.Str("access_token") is { } token) return new DeviceToken(token, o.Str("refresh_token"), o.Int("expires_in"));
             switch (o.Str("error"))
             {

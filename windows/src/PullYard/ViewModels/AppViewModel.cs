@@ -55,7 +55,7 @@ public sealed partial class AppViewModel : ObservableObject
     public event Action? SettingsRequested;
     public event Action? ActivateRequested;
     public event Action? AddAccountRequested;
-    public event Action<string?, List<SearchItem>?, int, List<SearchItem>?>? BadgesObserved;
+    public event Action<string?, List<SearchItem>?, int, List<SearchItem>?, int>? BadgesObserved;
     public event Action? SessionReset;
 
     private DateTimeOffset lastLiveRefresh = DateTimeOffset.Now;
@@ -86,7 +86,7 @@ public sealed partial class AppViewModel : ObservableObject
     partial void OnSectionChanged(Section? oldValue, Section newValue)
     {
         if (oldValue is null || oldValue == newValue) return;
-        if (oldValue.Kind is not (SectionKind.Claude or SectionKind.Overview)) lastListSection = oldValue;
+        if (oldValue.Kind is not (SectionKind.Claude or SectionKind.Overview or SectionKind.Jira)) lastListSection = oldValue;
         if (newValue.Kind == SectionKind.Search) return;
         if (!NavMemoryOff && Phase == Phase.LoggedIn && Settings.Shared.GetString(Keys.NavSection) != newValue.Key) Settings.Shared.Set(Keys.NavSection, newValue.Key);
     }
@@ -102,7 +102,7 @@ public sealed partial class AppViewModel : ObservableObject
 
     private void RestoreRoute()
     {
-        if (NavMemoryOff || Api is null || DetailRoot is not null || Section.Kind == SectionKind.Claude) return;
+        if (NavMemoryOff || Api is null || DetailRoot is not null || Section.Kind is SectionKind.Claude or SectionKind.Jira) return;
         if (NavigationMemory.Decode(Settings.Shared.GetString(Keys.NavRoute), Account) is not { } route) return;
         Remember(route);
         DetailRoot = route;
@@ -423,6 +423,7 @@ public sealed partial class AppViewModel : ObservableObject
         SectionKind.Repos => ForgeCaps.Repositories,
         SectionKind.Claude => true,
         SectionKind.Overview => true,
+        SectionKind.Jira => true,
         _ => false
     };
 
@@ -676,7 +677,7 @@ public sealed partial class AppViewModel : ObservableObject
     public void Open(Route route, bool push = false)
     {
         Remember(route);
-        if (Section.Kind is SectionKind.Claude or SectionKind.Overview)
+        if (Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira)
         {
             var back = lastListSection is { } last && (Forge is null || ForgeSupports(last)) ? last : Section.Prs(PRFilter.Mine);
             Section = back;
@@ -689,6 +690,8 @@ public sealed partial class AppViewModel : ObservableObject
         else Select(route);
         ActivateRequested?.Invoke();
     }
+
+    public event Action<string>? AgentLinkRequested;
 
     public void RequestOpenLink() => OpenLinkRequested?.Invoke();
 
@@ -708,6 +711,23 @@ public sealed partial class AppViewModel : ObservableObject
                 return;
             }
         }
+    }
+
+    private (ItemRef Ref, DateTimeOffset At)? wantedMerge;
+
+    public event Action? MergeRequested;
+
+    public void RequestMerge(ItemRef r)
+    {
+        wantedMerge = (r, DateTimeOffset.Now);
+        MergeRequested?.Invoke();
+    }
+
+    public bool TakeMerge(ItemRef r)
+    {
+        if (wantedMerge is not { } wanted || wanted.Ref != r) return false;
+        wantedMerge = null;
+        return DateTimeOffset.Now - wanted.At < TimeSpan.FromMinutes(1);
     }
 
     private string? pendingUrl;
@@ -756,7 +776,9 @@ public sealed partial class AppViewModel : ObservableObject
                 case "repos": Section = Section.Repos; break;
                 case "projects": Section = Section.Projects; break;
                 case "claude": Section = Section.Claude; break;
+                case "jira": Section = Section.Jira; break;
                 case "prs" when second == "byProject": Section = Section.MyPrsByRepo; break;
+                case "prs" when second == "all" && Forge is null: Section = Section.AllPrs; break;
                 case "prs": Section = Section.Prs(Enum.TryParse<PRFilter>(second, true, out var f) ? f : PRFilter.ReviewRequested); break;
                 case "issues": Section = Section.Issues(Enum.TryParse<IssueFilter>(second, true, out var i) ? i : IssueFilter.Assigned); break;
             }
@@ -767,11 +789,7 @@ public sealed partial class AppViewModel : ObservableObject
         {
             Section = Section.Claude;
             var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-            if (uri.AbsolutePath == "/new" && query["folder"] is { } folder && Directory.Exists(folder))
-            {
-                var mode = query["mode"] is { } m ? ClaudeEnums.ParseMode(m) : (ClaudeMode?)null;
-                Claude.NewSession(folder, query["prompt"], query["name"], mode);
-            }
+            if (uri.AbsolutePath == "/new") AgentLinkRequested?.Invoke(url);
             if (uri.AbsolutePath == "/resume" && query["id"] is { } id)
             {
                 var kind = query["kind"] switch
@@ -802,7 +820,7 @@ public sealed partial class AppViewModel : ObservableObject
     private async Task ResumeById(string id, ClaudeTabKind? kind)
     {
         if (!Claude.AllSessions.Any(s => s.Id == id)) await Claude.ReloadProjects();
-        if (Claude.AllSessions.FirstOrDefault(s => s.Id == id) is { } s) Claude.Resume(s, kind: kind);
+        if (Claude.AllSessions.FirstOrDefault(s => s.Id == id) is { } s) Claude.OpenAsleep(s, kind);
     }
 
     public bool ForgeReviews => Api is null && forgeReview is not null;
@@ -946,14 +964,14 @@ public sealed partial class AppViewModel : ObservableObject
             var b = await api.Badges();
             ReviewRequests = b.Rr.Nodes;
             ReviewRequestCount = b.Rr.IssueCount;
-            MyPRs = b.Mine.Nodes;
+            MyPRs = b.Mine.Nodes.Take(10).ToList();
             MyPRCount = b.Mine.IssueCount;
             badges = b;
         }
         catch
         {
         }
-        if (ReferenceEquals(Api, api)) BadgesObserved?.Invoke(Account, badges?.Rr.Nodes, badges?.Rr.IssueCount ?? 0, badges?.Mine.Nodes);
+        if (ReferenceEquals(Api, api)) BadgesObserved?.Invoke(Account, badges?.Rr.Nodes, badges?.Rr.IssueCount ?? 0, badges?.Mine.Nodes, badges?.Mine.IssueCount ?? 0);
         try
         {
             if (await api.UnreadNotificationCount(live) is { } unread) UnreadCount = unread;
@@ -1044,7 +1062,7 @@ public sealed partial class AppViewModel : ObservableObject
             {
             }
         }
-        if (ReferenceEquals(Forge, forge)) BadgesObserved?.Invoke(Account, seenReviews, seenReviews?.Count ?? 0, seenMine);
+        if (ReferenceEquals(Forge, forge)) BadgesObserved?.Invoke(Account, seenReviews, seenReviews?.Count ?? 0, seenMine, seenMine?.Count ?? 0);
         if (caps.HasInbox)
         {
             try

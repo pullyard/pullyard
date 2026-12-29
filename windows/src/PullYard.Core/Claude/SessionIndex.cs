@@ -162,6 +162,7 @@ public sealed class SessionIndex
 
     private static readonly byte[] UserMarker = Encoding.UTF8.GetBytes("\"type\":\"user\"");
     private static readonly byte[] AssistantMarker = Encoding.UTF8.GetBytes("\"type\":\"assistant\"");
+    private static readonly byte[] QueuedMarker = Encoding.UTF8.GetBytes("\"queued_command\"");
     private static readonly byte[] ToolResultMarker = Encoding.UTF8.GetBytes("\"tool_use_id\"");
 
     public static string Extract(string file)
@@ -190,7 +191,8 @@ public sealed class SessionIndex
             data = nl < 0 ? ReadOnlySpan<byte>.Empty : data[(nl + 1)..];
             if (line.Length == 0 || line.Length >= 400_000) continue;
             var isUser = line.IndexOf(UserMarker) >= 0;
-            if (!isUser && line.IndexOf(AssistantMarker) < 0) continue;
+            var isQueued = !isUser && line.IndexOf(QueuedMarker) >= 0;
+            if (!isUser && !isQueued && line.IndexOf(AssistantMarker) < 0) continue;
             if (isUser && line.IndexOf(ToolResultMarker) >= 0) continue;
             JsonObject? o;
             try
@@ -202,6 +204,11 @@ public sealed class SessionIndex
                 continue;
             }
             if (o is null) continue;
+            if (isQueued && SendNow.Attached(o) is { } queued)
+            {
+                if (PromptText(queued) is { } sent) parts.Add(sent);
+                continue;
+            }
             if (isUser)
             {
                 if (PromptText(o) is { } t) parts.Add(t);
@@ -222,12 +229,12 @@ public sealed class SessionIndex
         string raw;
         if (msg["content"] is JsonValue v && v.TryGetValue<string>(out var s))
         {
-            raw = s;
+            raw = SendNow.Strip(s);
         }
         else if (msg["content"] is JsonArray blocks)
         {
             if (blocks.Objects().Any(b => b.Str("type") == "tool_result")) return null;
-            var texts = blocks.Objects().Where(b => b.Str("type") == "text").Select(b => b.Str("text")).Where(t => t is not null && !t.StartsWith('<')).ToList();
+            var texts = blocks.Objects().Where(b => b.Str("type") == "text").Select(b => SendNow.Strip(b.Str("text") ?? "")).Where(t => t.Length > 0 && !t.StartsWith('<')).ToList();
             if (texts.Count == 0) return null;
             raw = string.Join("\n", texts);
         }

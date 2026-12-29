@@ -66,9 +66,11 @@ public sealed partial class MainWindow : Window
         model.ActivateRequested += () => App.ShowMainWindow();
         model.Updater.PresentRequested += () => UpdateDialog.Show(RootGrid.XamlRoot).Forget();
         model.SettingsRequested += () => SettingsDialog.Show(RootGrid.XamlRoot).Forget();
+        model.AgentLinkRequested += url => AgentLinkDialog.Ask(() => RootGrid.XamlRoot, url).Forget();
         model.OpenLinkRequested += () => OpenLinkDialog.Show(RootGrid.XamlRoot).Forget();
         Host.Content = new SplashView();
         HoldSplash().Forget();
+        WhatsNewDialog.CheckOnLaunch().Forget();
     }
 
     private void PlaceInitial(double scale)

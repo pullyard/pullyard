@@ -129,7 +129,7 @@ public sealed class ForgeHttp
         await Call(new HttpMethod(method), path, query, null, ct).ConfigureAwait(false);
 
     public async Task Post(string path, JsonObject json, string method = "POST", CancellationToken ct = default) =>
-        await Call(new HttpMethod(method), path, null, Encoding.UTF8.GetBytes(json.ToJsonString()), ct).ConfigureAwait(false);
+        await Call(new HttpMethod(method), path, null, Encoding.UTF8.GetBytes(LineBreaks.Payload(json)), ct).ConfigureAwait(false);
 
     public async Task<string> Text(string path, IEnumerable<(string Key, string Value)>? query = null, CancellationToken ct = default) =>
         Encoding.UTF8.GetString(await Call(HttpMethod.Get, path, query, null, ct, "text/plain").ConfigureAwait(false));
@@ -170,7 +170,7 @@ public sealed class ForgeHttp
 
     private async Task<byte[]> Call(HttpMethod method, string path, IEnumerable<(string Key, string Value)>? query, byte[]? body, CancellationToken ct, string accept = "application/json")
     {
-        var target = Url(path, query);
+        var target = Url(path, query?.Select(q => (q.Key, LineBreaks.FromEditor(q.Value))));
         var used = Authorization;
         var (status, data) = await Send(method, target, used, body, accept, ct).ConfigureAwait(false);
         if (status == 401 && Refresh is { } refresh)

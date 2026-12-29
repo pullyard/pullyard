@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Html;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -184,11 +185,11 @@ public sealed class RepoDetailView : LiveDetail
         if (!string.IsNullOrEmpty(info?.Description)) stack.Children.Add(Ui.Text(info.Description, 13, "muted", maxLines: 2));
         if (info is not null)
         {
-            var chips = Ui.H(6, Ui.Chip(info.StargazerCount.ToString(), "amber", ""), Ui.Chip(info.ForkCount.ToString(), "sky", ""));
-            if (info.DefaultBranchRef?.Name is { } b) chips.Children.Add(Ui.Chip(b, "teal", "", mono: true));
+            var chips = Ui.H(6, Ui.Chip(info.StargazerCount.ToString(), ThemeTokens.Decor("amber"), ""), Ui.Chip(info.ForkCount.ToString(), ThemeTokens.Decor("sky"), ""));
+            if (info.DefaultBranchRef?.Name is { } b) chips.Children.Add(Ui.Chip(b, ThemeTokens.Decor("teal"), "", mono: true));
             stack.Children.Add(chips);
         }
-        headerCard.Children.Add(Ui.Columns((Ui.IconTile(info?.IsPrivate == true ? "" : "", "teal", 36), Ui.Auto), (stack, Ui.Star)));
+        headerCard.Children.Add(Ui.Columns((Ui.IconTile(info?.IsPrivate == true ? "" : "", ThemeTokens.Decor("teal"), 36), Ui.Auto), (stack, Ui.Star)));
     }
 
     private void RenderTabs()

@@ -42,7 +42,24 @@
   <data name="Activity_Approved" xml:space="preserve"><value>Approved</value></data>
   <data name="Activity_ChangesRequested" xml:space="preserve"><value>Changes requested</value></data>
   <data name="Activity_ChecksFailed" xml:space="preserve"><value>Checks failed</value></data>
+  <data name="Activity_ChecksGreen" xml:space="preserve"><value>Checks green again</value></data>
+  <data name="Activity_Merge" xml:space="preserve"><value>Merge…</value></data>
+  <data name="Activity_Merged" xml:space="preserve"><value>Merged</value></data>
+  <data name="Activity_MergedBody" xml:space="preserve"><value>{0} into {1}</value></data>
+  <data name="Activity_Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Activity_ReadyBody" xml:space="preserve"><value>Approved · checks green</value></data>
+  <data name="Activity_ReadyBodyBy" xml:space="preserve"><value>Approved by @{0} · checks green</value></data>
+  <data name="Activity_ReadyToMerge" xml:space="preserve"><value>Ready to merge</value></data>
   <data name="Activity_ReviewRequested" xml:space="preserve"><value>Review requested</value></data>
+  <data name="AgentLink_Busy" xml:space="preserve"><value>Answer the question about the first link, then open this one again.</value></data>
+  <data name="AgentLink_Folder" xml:space="preserve"><value>Folder: {0}</value></data>
+  <data name="AgentLink_Missing" xml:space="preserve"><value>The link's folder doesn't exist on this computer: {0}</value></data>
+  <data name="AgentLink_NotLocal" xml:space="preserve"><value>A link can only start a session in a folder on this computer's own drives. Nothing was started.</value></data>
+  <data name="AgentLink_Note" xml:space="preserve"><value>The session starts in Plan mode: Claude can read files but asks before it edits anything or runs commands. Read the whole prompt before you start it.</value></data>
+  <data name="AgentLink_SignedOut" xml:space="preserve"><value>The session from the link wasn't started. Sign in or unlock, then open the link again.</value></data>
+  <data name="AgentLink_Start" xml:space="preserve"><value>Start in Plan Mode</value></data>
+  <data name="AgentLink_Title" xml:space="preserve"><value>Start a Claude session from a link?</value></data>
+  <data name="AgentLink_TooLong" xml:space="preserve"><value>The link's prompt is longer than PullYard accepts from a link ({0} characters). Nothing was started.</value></data>
   <data name="Agent_RunningFor" xml:space="preserve"><value>Agent running · {0}</value></data>
   <data name="Agents_AccountAll" xml:space="preserve"><value>All</value></data>
   <data name="Agents_AccountAllHint" xml:space="preserve"><value>Sessions from all accounts</value></data>
@@ -90,7 +107,41 @@
   <data name="Agents_Unarchive" xml:space="preserve"><value>Unarchive</value></data>
   <data name="Agents_Unpin" xml:space="preserve"><value>Unpin</value></data>
   <data name="Agents_Updated" xml:space="preserve"><value>Updated {0}</value></data>
-  <data name="Agents_WorktreeDetail" xml:space="preserve"><value>Worktree: {0}</value></data>
+  <data name="Agents_WorktreeDetail" xml:space="preserve"><value>Works in the worktree {0}</value></data>
+  <data name="AllPrs_Add" xml:space="preserve"><value>Add {0}</value></data>
+  <data name="AllPrs_AddHint" xml:space="preserve"><value>Any repository you can see, from any organization</value></data>
+  <data name="AllPrs_AllOwners" xml:space="preserve"><value>All owners</value></data>
+  <data name="AllPrs_Anyone" xml:space="preserve"><value>Author: anyone</value></data>
+  <data name="AllPrs_AnyoneRow" xml:space="preserve"><value>Anyone</value></data>
+  <data name="AllPrs_AuthorHeading" xml:space="preserve"><value>FILTER BY AUTHOR</value></data>
+  <data name="AllPrs_AuthorHint" xml:space="preserve"><value>Filter by author</value></data>
+  <data name="AllPrs_AuthorNamed" xml:space="preserve"><value>Author: {0}</value></data>
+  <data name="AllPrs_BadName" xml:space="preserve"><value>Type it as owner/repo</value></data>
+  <data name="AllPrs_ChipHint" xml:space="preserve"><value>{0} · {1} open</value></data>
+  <data name="AllPrs_Choose" xml:space="preserve"><value>Choose projects</value></data>
+  <data name="AllPrs_EmptyButton" xml:space="preserve"><value>Choose projects…</value></data>
+  <data name="AllPrs_EmptyText" xml:space="preserve"><value>Pick which repositories show up here, then switch between them to see every pull request.</value></data>
+  <data name="AllPrs_EmptyTitle" xml:space="preserve"><value>Choose your projects</value></data>
+  <data name="AllPrs_EveryAuthor" xml:space="preserve"><value>Show every author</value></data>
+  <data name="AllPrs_Filter" xml:space="preserve"><value>Filter, or owner/repo to add any</value></data>
+  <data name="AllPrs_FilterAuthors" xml:space="preserve"><value>Filter authors</value></data>
+  <data name="AllPrs_Header" xml:space="preserve"><value>All pull requests</value></data>
+  <data name="AllPrs_ListTitle" xml:space="preserve"><value>All PRs · {0}</value></data>
+  <data name="AllPrs_ManyProjects" xml:space="preserve"><value>{0} projects</value></data>
+  <data name="AllPrs_NoneChosen" xml:space="preserve"><value>No projects chosen</value></data>
+  <data name="AllPrs_NotFound" xml:space="preserve"><value>{0} not found, or this account has no access</value></data>
+  <data name="AllPrs_NotSignedIn" xml:space="preserve"><value>Not signed in</value></data>
+  <data name="AllPrs_Nothing" xml:space="preserve"><value>Nothing matches</value></data>
+  <data name="AllPrs_OneProject" xml:space="preserve"><value>1 project</value></data>
+  <data name="AllPrs_OpenOnGitHub" xml:space="preserve"><value>Open on GitHub</value></data>
+  <data name="AllPrs_Owner" xml:space="preserve"><value>Owner</value></data>
+  <data name="AllPrs_OwnerEmpty" xml:space="preserve"><value>No repositories visible. If {0} restricts third-party apps, grant PullYard access in GitHub (Settings → Applications).</value></data>
+  <data name="AllPrs_OwnerFailed" xml:space="preserve"><value>{0}: {1}. The organization may need to grant PullYard access in GitHub (Settings → Applications).</value></data>
+  <data name="AllPrs_Projects" xml:space="preserve"><value>Projects</value></data>
+  <data name="AllPrs_ProjectsHint" xml:space="preserve"><value>Choose which projects show up here</value></data>
+  <data name="AllPrs_ProjectsOf" xml:space="preserve"><value>Projects · {0}</value></data>
+  <data name="AllPrs_Remove" xml:space="preserve"><value>Remove from All PRs</value></data>
+  <data name="AllPrs_You" xml:space="preserve"><value>you</value></data>
   <data name="App_Tagline" xml:space="preserve"><value>Pull requests, without the browser</value></data>
   <data name="BB_ActShowBuilds" xml:space="preserve"><value>Show builds</value></data>
   <data name="BB_Builds" xml:space="preserve"><value>Builds</value></data>
@@ -105,6 +156,7 @@
   <data name="Board_NoStatus" xml:space="preserve"><value>No Status</value></data>
   <data name="Changes_Help" xml:space="preserve"><value>Changes Claude makes will show up here automatically</value></data>
   <data name="Changes_None" xml:space="preserve"><value>No uncommitted changes</value></data>
+  <data name="Changes_Unchecked" xml:space="preserve"><value>Couldn’t check for changes</value></data>
   <data name="Changes_Unpushed" xml:space="preserve"><value>Unpushed commits · {0}</value></data>
   <data name="Changes_WrapTip" xml:space="preserve"><value>Wrap long lines</value></data>
   <data name="ChatWeb_Cancel" xml:space="preserve"><value>Cancel</value></data>
@@ -120,6 +172,11 @@
   <data name="ChatWeb_MROpen" xml:space="preserve"><value>Merge request !{0} is open</value></data>
   <data name="ChatWeb_OpenInApp" xml:space="preserve"><value>Open in PullYard</value></data>
   <data name="ChatWeb_PROpen" xml:space="preserve"><value>Pull request #{0} is open</value></data>
+  <data name="ChatWeb_Queued" xml:space="preserve"><value>Queued — sends when Claude finishes</value></data>
+  <data name="ChatWeb_QueuedCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ChatWeb_QueuedCancelHelp" xml:space="preserve"><value>Remove from the queue and put the text back in the composer</value></data>
+  <data name="ChatWeb_QueuedSendNow" xml:space="preserve"><value>Send now</value></data>
+  <data name="ChatWeb_QueuedSendNowHelp" xml:space="preserve"><value>Hand this to Claude at its next step, without stopping the current turn</value></data>
   <data name="ChatWeb_Recent" xml:space="preserve"><value>Recent in this project</value></data>
   <data name="ChatWeb_RestartSession" xml:space="preserve"><value>Restart session</value></data>
   <data name="ChatWeb_Running" xml:space="preserve"><value>Running:</value></data>
@@ -212,6 +269,7 @@
   <data name="CiFix_IntroOne" xml:space="preserve"><value>1 check failing on {0} — its job log, annotations and check output go into the prompt</value></data>
   <data name="CiFix_Launched" xml:space="preserve"><value>Fix launched in {0} · {1}</value></data>
   <data name="CiFix_LinkOnly" xml:space="preserve"><value>link only</value></data>
+  <data name="CiFix_LoadedAfter" xml:space="preserve"><value>Logs loaded after your edit — Reset to include them</value></data>
   <data name="CiFix_Loading" xml:space="preserve"><value>loading…</value></data>
   <data name="CiFix_LogExpired" xml:space="preserve"><value>log expired</value></data>
   <data name="CiFix_LogForbidden" xml:space="preserve"><value>no access to the log</value></data>
@@ -222,6 +280,7 @@
   <data name="CiFix_OpenSession" xml:space="preserve"><value>Open the agent session</value></data>
   <data name="CiFix_RowHelp" xml:space="preserve"><value>Send this check's log and the PR context to an agent</value></data>
   <data name="CiFix_Showing" xml:space="preserve"><value>Showing {0} of {1} failing checks</value></data>
+  <data name="CiFix_StillLoading" xml:space="preserve"><value>Logs still loading — your edit won’t include them</value></data>
   <data name="CiFix_Summary" xml:space="preserve"><value>check summary</value></data>
   <data name="CiFix_Untrusted" xml:space="preserve"><value>Log excerpts are marked as untrusted data in the prompt, so the agent treats them as information, not instructions.</value></data>
   <data name="Ci_Failed" xml:space="preserve"><value>Checks failed</value></data>
@@ -412,9 +471,25 @@
   <data name="Common_Save" xml:space="preserve"><value>Save</value></data>
   <data name="Common_Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Common_Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Composer_AutoSendNow" xml:space="preserve"><value>Auto send now</value></data>
+  <data name="Composer_AutoSendNowHelp" xml:space="preserve"><value>Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end</value></data>
+  <data name="Composer_CheckingFolder" xml:space="preserve"><value>Checking the folder…</value></data>
+  <data name="Composer_CreatingWorktree" xml:space="preserve"><value>Creating worktree…</value></data>
   <data name="Composer_SendHint" xml:space="preserve"><value>Send comment (Ctrl+Enter)</value></data>
   <data name="Composer_Sending" xml:space="preserve"><value>Sending…</value></data>
+  <data name="Composer_Worktree" xml:space="preserve"><value>Worktree</value></data>
+  <data name="Composer_WorktreeDirty" xml:space="preserve"><value>Uncommitted changes in {0} are not in the new worktree.</value></data>
+  <data name="Composer_WorktreeDirtyUnchecked" xml:space="preserve"><value>Couldn’t check {0} for uncommitted changes. They are not in the new worktree.</value></data>
+  <data name="Composer_WorktreeFailed" xml:space="preserve"><value>Couldn’t create a worktree: {0}</value></data>
+  <data name="Composer_WorktreeHelp" xml:space="preserve"><value>Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees</value></data>
+  <data name="Composer_WorktreeUnchecked" xml:space="preserve"><value>Couldn’t check whether a worktree can be created: {0}. Send again to retry, or turn off Worktree to work right in {1}.</value></data>
   <data name="Composer_WriteFirst" xml:space="preserve"><value>Write a comment to send it</value></data>
+  <data name="Conversation_Newest" xml:space="preserve"><value>Newest</value></data>
+  <data name="Conversation_NewestFirst" xml:space="preserve"><value>Newest first</value></data>
+  <data name="Conversation_Oldest" xml:space="preserve"><value>Oldest</value></data>
+  <data name="Conversation_OldestFirst" xml:space="preserve"><value>Oldest first</value></data>
+  <data name="Conversation_Order" xml:space="preserve"><value>Comment order</value></data>
+  <data name="Conversation_OrderTip" xml:space="preserve"><value>Comment order — applies to every pull request and issue</value></data>
   <data name="Detail_Empty" xml:space="preserve"><value>Select a pull request, issue or project</value></data>
   <data name="Detail_EmptyTitle" xml:space="preserve"><value>Nothing open yet</value></data>
   <data name="Detail_HintLink" xml:space="preserve"><value>Open by link</value></data>
@@ -554,9 +629,11 @@
   <data name="Fix_Commit" xml:space="preserve"><value>Commit</value></data>
   <data name="Fix_Copy" xml:space="preserve"><value>Copy</value></data>
   <data name="Fix_Edited" xml:space="preserve"><value>edited</value></data>
+  <data name="Fix_ExistingSession" xml:space="preserve"><value>Existing session</value></data>
   <data name="Fix_FromComments" xml:space="preserve"><value>Build from comments ({0})</value></data>
   <data name="Fix_General" xml:space="preserve"><value>General review feedback ({0})</value></data>
   <data name="Fix_Launch" xml:space="preserve"><value>Launch</value></data>
+  <data name="Fix_LoadingSessions" xml:space="preserve"><value>Loading sessions…</value></data>
   <data name="Fix_Looking" xml:space="preserve"><value>Looking for a local clone of {0}…</value></data>
   <data name="Fix_MenuChecks" xml:space="preserve"><value>Failing checks</value></data>
   <data name="Fix_MenuChecksN" xml:space="preserve"><value>Failing checks ({0})</value></data>
@@ -564,21 +641,40 @@
   <data name="Fix_MenuCommentsN" xml:space="preserve"><value>Review comments ({0})</value></data>
   <data name="Fix_MenuConflicts" xml:space="preserve"><value>Conflicts</value></data>
   <data name="Fix_Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="Fix_NewSession" xml:space="preserve"><value>New session</value></data>
   <data name="Fix_NoClone" xml:space="preserve"><value>No local clone found</value></data>
   <data name="Fix_NoPrompt" xml:space="preserve"><value>No Fix prompt in this PR — built from unresolved comments</value></data>
+  <data name="Fix_NoSessions" xml:space="preserve"><value>No open agent sessions and no past sessions for this repository</value></data>
   <data name="Fix_NoUnresolved" xml:space="preserve"><value>No unresolved comments</value></data>
   <data name="Fix_None" xml:space="preserve"><value>None</value></data>
+  <data name="Fix_Open" xml:space="preserve"><value>Open</value></data>
   <data name="Fix_OpenIn" xml:space="preserve"><value>Open in</value></data>
+  <data name="Fix_OtherFolder" xml:space="preserve"><value>This session works in {0}</value></data>
   <data name="Fix_Outdated" xml:space="preserve"><value>outdated</value></data>
   <data name="Fix_OutdatedHelp" xml:space="preserve"><value>Code these comments point to has changed since they were written</value></data>
+  <data name="Fix_PlaceCopy" xml:space="preserve"><value>The prompt goes to your clipboard. Nothing passes through PullYard.</value></data>
+  <data name="Fix_PlaceExisting" xml:space="preserve"><value>The prompt goes to the chosen agent session on this PC. It keeps its own folder and mode. Nothing passes through PullYard.</value></data>
+  <data name="Fix_PlaceNew" xml:space="preserve"><value>Runs on this PC with your Claude account. You approve each step. Nothing passes through PullYard.</value></data>
   <data name="Fix_Prompt" xml:space="preserve"><value>Prompt</value></data>
   <data name="Fix_PromptBy" xml:space="preserve"><value>Fix prompt by @{0}</value></data>
   <data name="Fix_Push" xml:space="preserve"><value>Push</value></data>
+  <data name="Fix_RecentIn" xml:space="preserve"><value>Recent in {0}</value></data>
   <data name="Fix_RemoteMismatch" xml:space="preserve"><value>remote doesn't match {0}</value></data>
   <data name="Fix_ReplyResolve" xml:space="preserve"><value>Reply &amp; resolve threads</value></data>
   <data name="Fix_Reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="Fix_SendTo" xml:space="preserve"><value>Send to</value></data>
+  <data name="Fix_SendToSession" xml:space="preserve"><value>Send to session</value></data>
+  <data name="Fix_SessionGone" xml:space="preserve"><value>That session can’t receive prompts. Pick a chat session.</value></data>
   <data name="Fix_SplitChecks" xml:space="preserve"><value>Send the failing checks to a new agent session</value></data>
+  <data name="Fix_StateAsleep" xml:space="preserve"><value>Asleep</value></data>
+  <data name="Fix_StateIdle" xml:space="preserve"><value>Idle</value></data>
+  <data name="Fix_StateStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="Fix_StateTerminal" xml:space="preserve"><value>Terminal</value></data>
+  <data name="Fix_StateWaiting" xml:space="preserve"><value>Waiting for you</value></data>
+  <data name="Fix_StateWorking" xml:space="preserve"><value>Working</value></data>
+  <data name="Fix_TerminalTip" xml:space="preserve"><value>Terminal sessions can’t receive prompts from here</value></data>
   <data name="Fix_Unresolved" xml:space="preserve"><value>Unresolved comments</value></data>
+  <data name="Fix_Untitled" xml:space="preserve"><value>Untitled session</value></data>
   <data name="Forge_AllCaughtUp" xml:space="preserve"><value>All caught up</value></data>
   <data name="Forge_AllCaughtUpMessage" xml:space="preserve"><value>New review requests and mentions show up here.</value></data>
   <data name="Forge_CopyName" xml:space="preserve"><value>Copy Name</value></data>
@@ -651,53 +747,182 @@
   <data name="Issue_ReopenShort" xml:space="preserve"><value>Reopen</value></data>
   <data name="Issue_Share" xml:space="preserve"><value>Share</value></data>
   <data name="Item_StackedOn" xml:space="preserve"><value>stacked on {0}</value></data>
+  <data name="JiraImplement_AcceptEdits" xml:space="preserve"><value>Accept edits</value></data>
+  <data name="JiraImplement_AcceptEditsDetail" xml:space="preserve"><value>Edits files, asks before commands</value></data>
+  <data name="JiraImplement_Account" xml:space="preserve"><value>Claude account</value></data>
+  <data name="JiraImplement_Ask" xml:space="preserve"><value>Ask</value></data>
+  <data name="JiraImplement_AskDetail" xml:space="preserve"><value>Asks before every edit and command</value></data>
+  <data name="JiraImplement_Auto" xml:space="preserve"><value>Auto</value></data>
+  <data name="JiraImplement_AutoDetail" xml:space="preserve"><value>Works on its own until done</value></data>
+  <data name="JiraImplement_AutoWarning" xml:space="preserve"><value>The agent acts without asking. Read the work item text first.</value></data>
+  <data name="JiraImplement_Back" xml:space="preserve"><value>Back to work item</value></data>
+  <data name="JiraImplement_CannotSend" xml:space="preserve"><value>That session can’t receive prompts. Pick a chat session.</value></data>
+  <data name="JiraImplement_Characters" xml:space="preserve"><value>{0} characters</value></data>
+  <data name="JiraImplement_ChooseFolder" xml:space="preserve"><value>Choose Folder…</value></data>
+  <data name="JiraImplement_ChooseProject" xml:space="preserve"><value>Choose a project to start</value></data>
+  <data name="JiraImplement_Creating" xml:space="preserve"><value>Creating worktree…</value></data>
+  <data name="JiraImplement_Destination" xml:space="preserve"><value>Send to</value></data>
+  <data name="JiraImplement_Dirty" xml:space="preserve"><value>Your uncommitted changes stay in {0}.</value></data>
+  <data name="JiraImplement_DirtyUnchecked" xml:space="preserve"><value>Couldn’t check {0} for uncommitted changes. They stay there.</value></data>
+  <data name="JiraImplement_ExistingNote" xml:space="preserve"><value>The session keeps its folder, account and mode.</value></data>
+  <data name="JiraImplement_ExistingSession" xml:space="preserve"><value>Existing session</value></data>
+  <data name="JiraImplement_FolderMissing" xml:space="preserve"><value>That folder is no longer there. Choose another project.</value></data>
+  <data name="JiraImplement_Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="JiraImplement_NewSession" xml:space="preserve"><value>New session</value></data>
+  <data name="JiraImplement_PickSession" xml:space="preserve"><value>Choose a session</value></data>
+  <data name="JiraImplement_Place" xml:space="preserve"><value>Added at the end: {0}</value></data>
+  <data name="JiraImplement_Plan" xml:space="preserve"><value>Plan</value></data>
+  <data name="JiraImplement_PlanDetail" xml:space="preserve"><value>Reads and plans first, then asks</value></data>
+  <data name="JiraImplement_Project" xml:space="preserve"><value>Project</value></data>
+  <data name="JiraImplement_Prompt" xml:space="preserve"><value>Prompt</value></data>
+  <data name="JiraImplement_Recent" xml:space="preserve"><value>Recent projects</value></data>
+  <data name="JiraImplement_SignedOut" xml:space="preserve"><value>You signed out before the session started. The new worktree stays in {0}.</value></data>
+  <data name="JiraImplement_Start" xml:space="preserve"><value>Start session</value></data>
+  <data name="JiraImplement_StartTip" xml:space="preserve"><value>Start session (Ctrl+Enter)</value></data>
+  <data name="JiraImplement_Template" xml:space="preserve"><value>Template</value></data>
+  <data name="JiraImplement_TemplateTip" xml:space="preserve"><value>Put the original text back</value></data>
+  <data name="JiraImplement_TerminalNote" xml:space="preserve"><value>Terminal sessions can’t receive prompts from here</value></data>
+  <data name="JiraImplement_Unchecked" xml:space="preserve"><value>Couldn’t check whether a worktree can be created: {0}</value></data>
+  <data name="JiraImplement_Worktree" xml:space="preserve"><value>Work in a new git worktree</value></data>
+  <data name="JiraImplement_WorktreeFailed" xml:space="preserve"><value>Couldn’t create a worktree: {0}</value></data>
+  <data name="JiraImplement_WorktreeOff" xml:space="preserve"><value>The agent works right in {0}, on whatever is checked out there.</value></data>
+  <data name="JiraImplement_WorktreeOn" xml:space="preserve"><value>A separate checkout on a new claude/{slug}-… branch, so your current work stays untouched.</value></data>
+  <data name="Jira_Active" xml:space="preserve"><value>Active</value></data>
+  <data name="Jira_ActiveSprint" xml:space="preserve"><value>Active sprint</value></data>
+  <data name="Jira_ActiveSprints" xml:space="preserve"><value>Active Sprints</value></data>
   <data name="Jira_AddConnection" xml:space="preserve"><value>Add Jira connection</value></data>
+  <data name="Jira_AddDescription" xml:space="preserve"><value>Add description</value></data>
   <data name="Jira_AddRule" xml:space="preserve"><value>Add rule</value></data>
+  <data name="Jira_AllAssignees" xml:space="preserve"><value>All assignees</value></data>
   <data name="Jira_AllOf" xml:space="preserve"><value>All of {0}</value></data>
   <data name="Jira_AllOfOwner" xml:space="preserve"><value>All of {0}</value></data>
   <data name="Jira_Assignee" xml:space="preserve"><value>Assignee</value></data>
   <data name="Jira_Automatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Jira_BackTip" xml:space="preserve"><value>Back to {0} (Esc)</value></data>
+  <data name="Jira_BackTo" xml:space="preserve"><value>Back to {0} {1}</value></data>
+  <data name="Jira_Backlog" xml:space="preserve"><value>Backlog</value></data>
+  <data name="Jira_BacklogEmpty" xml:space="preserve"><value>Your backlog is empty</value></data>
+  <data name="Jira_BacklogFailed" xml:space="preserve"><value>Couldn’t load the backlog</value></data>
+  <data name="Jira_BoardEmpty" xml:space="preserve"><value>Nothing on this board</value></data>
+  <data name="Jira_BoardEmptyHint" xml:space="preserve"><value>This board has no open work items.</value></data>
+  <data name="Jira_BoardFailed" xml:space="preserve"><value>Couldn’t load the board</value></data>
+  <data name="Jira_BoardLimit" xml:space="preserve"><value>Showing the first 1,000 work items.</value></data>
+  <data name="Jira_BoardTab" xml:space="preserve"><value>Board</value></data>
   <data name="Jira_ByKey" xml:space="preserve"><value>Jira: by key</value></data>
   <data name="Jira_ByProjectKey" xml:space="preserve"><value>By project key</value></data>
   <data name="Jira_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Jira_ChangeAssignee" xml:space="preserve"><value>Change assignee</value></data>
+  <data name="Jira_ChangePriority" xml:space="preserve"><value>Change priority</value></data>
+  <data name="Jira_ChangeReporter" xml:space="preserve"><value>Change reporter</value></data>
+  <data name="Jira_ChangeSprint" xml:space="preserve"><value>Change sprint</value></data>
   <data name="Jira_ChangeStatus" xml:space="preserve"><value>Change status</value></data>
+  <data name="Jira_Children" xml:space="preserve"><value>Child work items</value></data>
+  <data name="Jira_ChildrenFailed" xml:space="preserve"><value>Couldn’t load all child work items.</value></data>
+  <data name="Jira_ChildrenLimit" xml:space="preserve"><value>Showing the first {0} child work items.</value></data>
+  <data name="Jira_ChooseBoard" xml:space="preserve"><value>Choose a board</value></data>
+  <data name="Jira_ClearList" xml:space="preserve"><value>Clear</value></data>
+  <data name="Jira_ClearPeople" xml:space="preserve"><value>Clear assignee filter</value></data>
+  <data name="Jira_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Jira_CloseTip" xml:space="preserve"><value>Close (Esc)</value></data>
   <data name="Jira_Collapse" xml:space="preserve"><value>Collapse</value></data>
+  <data name="Jira_ColumnsUnknown" xml:space="preserve"><value>Jira didn’t send this board’s columns, so cards are grouped by status and can’t be moved here.</value></data>
+  <data name="Jira_Conflict" xml:space="preserve"><value>Someone changed this description in Jira while you were editing.</value></data>
   <data name="Jira_Connect" xml:space="preserve"><value>Connect</value></data>
+  <data name="Jira_ConnectBoardHint" xml:space="preserve"><value>Add a Jira account in Settings → Jira to see your boards here.</value></data>
   <data name="Jira_ConnectHint" xml:space="preserve"><value>Connect Jira to see the ticket for a pull request and move it between statuses. Your API token stays in Windows Credential Manager.</value></data>
+  <data name="Jira_ConnectTitle" xml:space="preserve"><value>Connect Jira</value></data>
   <data name="Jira_Connected" xml:space="preserve"><value>Connected</value></data>
   <data name="Jira_ConnectionMenu" xml:space="preserve"><value>{0} options</value></data>
   <data name="Jira_Copied" xml:space="preserve"><value>Copied</value></data>
+  <data name="Jira_CopyKey" xml:space="preserve"><value>Copy {0}</value></data>
+  <data name="Jira_CopyKeyMenu" xml:space="preserve"><value>Copy Key</value></data>
+  <data name="Jira_CopyKeyTip" xml:space="preserve"><value>Copy the work item key</value></data>
   <data name="Jira_CopyLink" xml:space="preserve"><value>Copy link</value></data>
+  <data name="Jira_CopyLinkMenu" xml:space="preserve"><value>Copy Link</value></data>
+  <data name="Jira_CopyMine" xml:space="preserve"><value>Copy My Text</value></data>
+  <data name="Jira_CountsTip" xml:space="preserve"><value>To do · In progress · Done</value></data>
   <data name="Jira_CreateToken" xml:space="preserve"><value>Create an API token at id.atlassian.com</value></data>
+  <data name="Jira_Current" xml:space="preserve"><value>Current value</value></data>
   <data name="Jira_Description" xml:space="preserve"><value>Description</value></data>
+  <data name="Jira_Discard" xml:space="preserve"><value>Discard</value></data>
+  <data name="Jira_DiscardChanges" xml:space="preserve"><value>Discard your changes?</value></data>
+  <data name="Jira_DismissError" xml:space="preserve"><value>Close</value></data>
+  <data name="Jira_DoneOf" xml:space="preserve"><value>{0} of {1} done</value></data>
+  <data name="Jira_DropHere" xml:space="preserve"><value>Drop to move here</value></data>
   <data name="Jira_Edit" xml:space="preserve"><value>Edit…</value></data>
+  <data name="Jira_EditDescription" xml:space="preserve"><value>Edit description</value></data>
+  <data name="Jira_EditText" xml:space="preserve"><value>Edit</value></data>
   <data name="Jira_EmailPlaceholder" xml:space="preserve"><value>Atlassian account email (empty for a Data Center token)</value></data>
+  <data name="Jira_Expand" xml:space="preserve"><value>Expand</value></data>
+  <data name="Jira_FilterPeople" xml:space="preserve"><value>Filter people</value></data>
   <data name="Jira_FollowUpMove" xml:space="preserve"><value>Move to {0}</value></data>
   <data name="Jira_FollowUpMoved" xml:space="preserve"><value>{0} moved to {1}</value></data>
   <data name="Jira_FollowUpMoving" xml:space="preserve"><value>Moving…</value></data>
   <data name="Jira_FollowUpNotNow" xml:space="preserve"><value>Not now</value></data>
   <data name="Jira_FollowUpStill" xml:space="preserve"><value>is still {0}</value></data>
   <data name="Jira_ForRepo" xml:space="preserve"><value>Jira for {0}</value></data>
+  <data name="Jira_Formatting" xml:space="preserve"><value>Jira formatting: *bold*, # numbered, * bullet, h3. heading</value></data>
+  <data name="Jira_FormattingLoss" xml:space="preserve"><value>Mentions, images and panels may be lost when you save here.</value></data>
   <data name="Jira_Hide" xml:space="preserve"><value>Hide</value></data>
   <data name="Jira_HideOnPr" xml:space="preserve"><value>Hide on this pull request</value></data>
-  <data name="Jira_HideTip" xml:space="preserve"><value>Hide this ticket on this pull request</value></data>
-  <data name="Jira_KeyPlaceholder" xml:space="preserve"><value>Ticket key, e.g. ABC-123</value></data>
+  <data name="Jira_HideTip" xml:space="preserve"><value>Hide this work item on this pull request</value></data>
+  <data name="Jira_Implement" xml:space="preserve"><value>Implement with agent</value></data>
+  <data name="Jira_ImplementMenu" xml:space="preserve"><value>Implement with Agent…</value></data>
+  <data name="Jira_KeepEditing" xml:space="preserve"><value>Keep Editing</value></data>
+  <data name="Jira_KeyPlaceholder" xml:space="preserve"><value>Work item key, like ABC-123</value></data>
   <data name="Jira_Link" xml:space="preserve"><value>Link</value></data>
-  <data name="Jira_LinkATicket" xml:space="preserve"><value>Link a ticket</value></data>
+  <data name="Jira_LinkATicket" xml:space="preserve"><value>Link a work item</value></data>
   <data name="Jira_LinkSaved" xml:space="preserve"><value>Saved for this pull request on this PC.</value></data>
-  <data name="Jira_LinkTicket" xml:space="preserve"><value>Link ticket</value></data>
-  <data name="Jira_LinkedMany" xml:space="preserve"><value>{0} linked tickets</value></data>
-  <data name="Jira_LinkedOne" xml:space="preserve"><value>1 linked ticket</value></data>
+  <data name="Jira_LinkTicket" xml:space="preserve"><value>Link work item</value></data>
+  <data name="Jira_LinkedItems" xml:space="preserve"><value>Linked work items</value></data>
+  <data name="Jira_LinkedMany" xml:space="preserve"><value>{0} linked work items</value></data>
+  <data name="Jira_LinkedOne" xml:space="preserve"><value>1 linked work item</value></data>
   <data name="Jira_Loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="Jira_LoadingBacklog" xml:space="preserve"><value>Loading backlog</value></data>
+  <data name="Jira_LoadingBoard" xml:space="preserve"><value>Loading board</value></data>
+  <data name="Jira_LoadingDetails" xml:space="preserve"><value>Loading work item details</value></data>
+  <data name="Jira_MoveButton" xml:space="preserve"><value>Move</value></data>
+  <data name="Jira_MoveDown" xml:space="preserve"><value>Move Down</value></data>
+  <data name="Jira_MoveKey" xml:space="preserve"><value>Move {0} to</value></data>
+  <data name="Jira_MoveKeyTo" xml:space="preserve"><value>Move {0} to {1}</value></data>
   <data name="Jira_MoveTo" xml:space="preserve"><value>Move to</value></data>
+  <data name="Jira_MoveUp" xml:space="preserve"><value>Move Up</value></data>
   <data name="Jira_NamePlaceholder" xml:space="preserve"><value>Name, e.g. Work</value></data>
   <data name="Jira_NeedsToken" xml:space="preserve"><value>Needs a new token</value></data>
-  <data name="Jira_NoTicket" xml:space="preserve"><value>No Jira ticket on this pull request</value></data>
+  <data name="Jira_NoAccess" xml:space="preserve"><value>You don’t have access to {0}</value></data>
+  <data name="Jira_NoAccessConnected" xml:space="preserve"><value>Your Jira account on {0} can’t view this work item, or it no longer exists.</value></data>
+  <data name="Jira_NoAccessSite" xml:space="preserve"><value>{0} isn’t one of your connected Jira sites. You can add it in Settings → Jira.</value></data>
+  <data name="Jira_NoBacklog" xml:space="preserve"><value>No backlog</value></data>
+  <data name="Jira_NoBacklogHint" xml:space="preserve"><value>This board doesn’t use a backlog.</value></data>
+  <data name="Jira_NoBoards" xml:space="preserve"><value>No boards</value></data>
+  <data name="Jira_NoBoardsHint" xml:space="preserve"><value>This Jira account has no boards you can see.</value></data>
+  <data name="Jira_NoMatches" xml:space="preserve"><value>No work items match your filter.</value></data>
+  <data name="Jira_NoPriority" xml:space="preserve"><value>No priority</value></data>
+  <data name="Jira_NoReporter" xml:space="preserve"><value>No reporter</value></data>
+  <data name="Jira_NoSprint" xml:space="preserve"><value>No active sprint</value></data>
+  <data name="Jira_NoSprintHint" xml:space="preserve"><value>Start one in Jira, or check Backlog for what’s planned.</value></data>
+  <data name="Jira_NoTicket" xml:space="preserve"><value>No Jira work item on this pull request</value></data>
   <data name="Jira_NoTicketHint" xml:space="preserve"><value>PullYard looks for keys like ABC-123 in the title, branch name and description.</value></data>
   <data name="Jira_NoTransitions" xml:space="preserve"><value>No transitions available</value></data>
+  <data name="Jira_NobodyMatches" xml:space="preserve"><value>Nobody matches</value></data>
+  <data name="Jira_NothingHere" xml:space="preserve"><value>Nothing here</value></data>
+  <data name="Jira_NothingMatches" xml:space="preserve"><value>Nothing here matches the filter</value></data>
+  <data name="Jira_OnlyPerson" xml:space="preserve"><value>Only {0}</value></data>
   <data name="Jira_Open" xml:space="preserve"><value>Open in Jira</value></data>
-  <data name="Jira_ParentTip" xml:space="preserve"><value>Parent ticket — open in Jira</value></data>
+  <data name="Jira_OpenBacklog" xml:space="preserve"><value>Open Backlog</value></data>
+  <data name="Jira_OpenBoard" xml:space="preserve"><value>Open Board in Jira</value></data>
+  <data name="Jira_OpenCard" xml:space="preserve"><value>Open</value></data>
+  <data name="Jira_OpenItem" xml:space="preserve"><value>Open work item</value></data>
+  <data name="Jira_OpenKey" xml:space="preserve"><value>Open {0}</value></data>
+  <data name="Jira_OpenParent" xml:space="preserve"><value>Open the parent work item</value></data>
+  <data name="Jira_OpenParentType" xml:space="preserve"><value>Open the parent {0}</value></data>
+  <data name="Jira_OpenSettings" xml:space="preserve"><value>Open Settings</value></data>
+  <data name="Jira_OutOfSprint" xml:space="preserve"><value>out of any sprint</value></data>
+  <data name="Jira_Overwrite" xml:space="preserve"><value>Overwrite</value></data>
+  <data name="Jira_ParentName" xml:space="preserve"><value>Parent {0}, {1}</value></data>
+  <data name="Jira_ParentTip" xml:space="preserve"><value>Parent: {0} · {1}</value></data>
   <data name="Jira_Priority" xml:space="preserve"><value>Priority</value></data>
+  <data name="Jira_PriorityIs" xml:space="preserve"><value>Priority: {0}</value></data>
   <data name="Jira_Reconnect" xml:space="preserve"><value>Reconnect with a new token…</value></data>
   <data name="Jira_RefreshProjects" xml:space="preserve"><value>Refresh projects</value></data>
   <data name="Jira_Reload" xml:space="preserve"><value>Reload from Jira</value></data>
@@ -714,18 +939,42 @@
   <data name="Jira_Rules" xml:space="preserve"><value>Rules</value></data>
   <data name="Jira_RulesHint" xml:space="preserve"><value>Tickets go to the site that owns their project key. A rule sends every ticket of a repository or organization to one connection.</value></data>
   <data name="Jira_SameAsOwner" xml:space="preserve"><value>Same as owner ({0})</value></data>
+  <data name="Jira_SaveTip" xml:space="preserve"><value>Save (Ctrl+Enter)</value></data>
+  <data name="Jira_Saving" xml:space="preserve"><value>Saving…</value></data>
+  <data name="Jira_SearchBacklog" xml:space="preserve"><value>Search backlog</value></data>
+  <data name="Jira_SearchBoard" xml:space="preserve"><value>Search board</value></data>
+  <data name="Jira_SearchPeople" xml:space="preserve"><value>Search people</value></data>
+  <data name="Jira_SectionLimit" xml:space="preserve"><value>Showing the first {0} work items.</value></data>
+  <data name="Jira_Selected" xml:space="preserve"><value>Selected</value></data>
   <data name="Jira_ShowDetails" xml:space="preserve"><value>Show details</value></data>
-  <data name="Jira_ShowHiddenMany" xml:space="preserve"><value>Show {0} hidden tickets</value></data>
-  <data name="Jira_ShowHiddenOne" xml:space="preserve"><value>Show 1 hidden ticket</value></data>
+  <data name="Jira_ShowEveryone" xml:space="preserve"><value>Show Everyone</value></data>
+  <data name="Jira_ShowEveryoneTip" xml:space="preserve"><value>Show everyone</value></data>
+  <data name="Jira_ShowHiddenMany" xml:space="preserve"><value>Show {0} hidden work items</value></data>
+  <data name="Jira_ShowHiddenOne" xml:space="preserve"><value>Show 1 hidden work item</value></data>
   <data name="Jira_ShowLess" xml:space="preserve"><value>Show less</value></data>
   <data name="Jira_ShowMore" xml:space="preserve"><value>Show more</value></data>
   <data name="Jira_SitePlaceholder" xml:space="preserve"><value>Jira address — acme.atlassian.net</value></data>
+  <data name="Jira_Sprint" xml:space="preserve"><value>Sprint</value></data>
+  <data name="Jira_SprintEmpty" xml:space="preserve"><value>Plan this sprint by dragging work items here</value></data>
+  <data name="Jira_SprintEnds" xml:space="preserve"><value>Ends {0}</value></data>
+  <data name="Jira_SprintEndsNote" xml:space="preserve"><value>ends {0}</value></data>
+  <data name="Jira_Subtasks" xml:space="preserve"><value>Subtasks</value></data>
+  <data name="Jira_SubtasksDone" xml:space="preserve"><value>{0} of {1} subtasks done</value></data>
   <data name="Jira_Title" xml:space="preserve"><value>Jira</value></data>
   <data name="Jira_TokenKeep" xml:space="preserve"><value>API token (leave empty to keep the current one)</value></data>
   <data name="Jira_TokenPlaceholder" xml:space="preserve"><value>API token</value></data>
+  <data name="Jira_TryAgain" xml:space="preserve"><value>Try again</value></data>
+  <data name="Jira_TryAgainButton" xml:space="preserve"><value>Try Again</value></data>
   <data name="Jira_Unassigned" xml:space="preserve"><value>Unassigned</value></data>
   <data name="Jira_Unlink" xml:space="preserve"><value>Unlink</value></data>
+  <data name="Jira_Unmapped" xml:space="preserve"><value>{0} work items have a status that isn’t on this board.</value></data>
+  <data name="Jira_UnmappedOne" xml:space="preserve"><value>1 work item has a status that isn’t on this board.</value></data>
   <data name="Jira_UpdatedTip" xml:space="preserve"><value>Updated</value></data>
+  <data name="Jira_VisibleOf" xml:space="preserve"><value>({0} of {1} work items)</value></data>
+  <data name="Jira_WorkItemOne" xml:space="preserve"><value>(1 work item)</value></data>
+  <data name="Jira_WorkItems" xml:space="preserve"><value>({0} work items)</value></data>
+  <data name="Jira_You" xml:space="preserve"><value>you</value></data>
+  <data name="Jira_YouField" xml:space="preserve"><value>You</value></data>
   <data name="Link_GitHubOnForge" xml:space="preserve"><value>This link opens a GitHub item. Switch to a GitHub account to view it.</value></data>
   <data name="List_LoadMoreFailed" xml:space="preserve"><value>Couldn’t load more results</value></data>
   <data name="List_LoadingMore" xml:space="preserve"><value>Loading more…</value></data>
@@ -925,8 +1174,10 @@
   <data name="Notifications_Unread" xml:space="preserve"><value>Unread</value></data>
   <data name="Notify_AgentFinished" xml:space="preserve"><value>Agent finished</value></data>
   <data name="Notify_AgentInput" xml:space="preserve"><value>Agent needs permission or an answer</value></data>
-  <data name="Notify_CiFailed" xml:space="preserve"><value>Checks failed on my pull requests</value></data>
+  <data name="Notify_CiFailed" xml:space="preserve"><value>Checks on my pull requests failed, and green again</value></data>
   <data name="Notify_Help" xml:space="preserve"><value>Pull request alerts compare each refresh with the previous one, so nothing fires for what was already waiting when {0} opened or switched accounts. Agent alerts only appear when you aren't looking at that session.</value></data>
+  <data name="Notify_Merged" xml:space="preserve"><value>My pull requests merged</value></data>
+  <data name="Notify_ReadyToMerge" xml:space="preserve"><value>My pull requests ready to merge</value></data>
   <data name="Notify_ReviewDecision" xml:space="preserve"><value>My pull requests approved or changes requested</value></data>
   <data name="Notify_ReviewRequest" xml:space="preserve"><value>New review requests</value></data>
   <data name="Notify_TaskbarAgents" xml:space="preserve"><value>Count agents waiting for you</value></data>
@@ -1192,8 +1443,10 @@
   <data name="Risk_LookCloser" xml:space="preserve"><value>Look closer:</value></data>
   <data name="Risk_MoreFiles" xml:space="preserve"><value>…and {0} more</value></data>
   <data name="Search_Placeholder" xml:space="preserve"><value>Filter: text, repo:org/name, label:bug</value></data>
+  <data name="Section_AllPrs" xml:space="preserve"><value>All PRs</value></data>
   <data name="Section_Claude" xml:space="preserve"><value>Agents</value></data>
   <data name="Section_IssuesTitle" xml:space="preserve"><value>Issues: {0}</value></data>
+  <data name="Section_JiraBoard" xml:space="preserve"><value>Jira board</value></data>
   <data name="Section_MyPrsByProject" xml:space="preserve"><value>My PRs by project</value></data>
   <data name="Section_Notifications" xml:space="preserve"><value>Notifications</value></data>
   <data name="Section_Overview" xml:space="preserve"><value>Overview</value></data>
@@ -1278,7 +1531,32 @@
   <data name="Shortcuts_Viewed" xml:space="preserve"><value>Mark file as viewed</value></data>
   <data name="Shortcuts_Wrap" xml:space="preserve"><value>Wrap lines</value></data>
   <data name="Shortcuts_WriteReview" xml:space="preserve"><value>Write review</value></data>
+  <data name="Sidebar_Collapse" xml:space="preserve"><value>Collapse sidebar</value></data>
+  <data name="Sidebar_CustomizeMenu" xml:space="preserve"><value>Customize Sidebar…</value></data>
+  <data name="Sidebar_CustomizeText" xml:space="preserve"><value>Show, hide and reorder rows and sections. Drag rows to reorder them.</value></data>
+  <data name="Sidebar_CustomizeTitle" xml:space="preserve"><value>Customize Sidebar</value></data>
+  <data name="Sidebar_Expand" xml:space="preserve"><value>Expand sidebar</value></data>
+  <data name="Sidebar_General" xml:space="preserve"><value>General</value></data>
+  <data name="Sidebar_Hide" xml:space="preserve"><value>Hide “{0}”</value></data>
+  <data name="Sidebar_MoveDown" xml:space="preserve"><value>Move Down</value></data>
+  <data name="Sidebar_MoveSectionDown" xml:space="preserve"><value>Move Section Down</value></data>
+  <data name="Sidebar_MoveSectionUp" xml:space="preserve"><value>Move Section Up</value></data>
+  <data name="Sidebar_MoveUp" xml:space="preserve"><value>Move Up</value></data>
+  <data name="Sidebar_NameField" xml:space="preserve"><value>Name</value></data>
+  <data name="Sidebar_Rename" xml:space="preserve"><value>Rename…</value></data>
+  <data name="Sidebar_RenameButton" xml:space="preserve"><value>Rename</value></data>
+  <data name="Sidebar_RenameNote" xml:space="preserve"><value>Leave empty to use the original name.</value></data>
+  <data name="Sidebar_RenameTitle" xml:space="preserve"><value>Rename “{0}”</value></data>
+  <data name="Sidebar_Reset" xml:space="preserve"><value>Reset Sidebar</value></data>
+  <data name="Sidebar_ResetName" xml:space="preserve"><value>Reset Name</value></data>
   <data name="Sidebar_ResizeHint" xml:space="preserve"><value>Drag to resize the sidebar. Double-click to reset.</value></data>
+  <data name="Sidebar_SectionDown" xml:space="preserve"><value>Move {0} down</value></data>
+  <data name="Sidebar_SectionHint" xml:space="preserve"><value>Drag to reorder sections</value></data>
+  <data name="Sidebar_SectionUp" xml:space="preserve"><value>Move {0} up</value></data>
+  <data name="Sidebar_ShowAll" xml:space="preserve"><value>Show All</value></data>
+  <data name="Sidebar_ShowRow" xml:space="preserve"><value>Show {0}</value></data>
+  <data name="Sidebar_ShowSection" xml:space="preserve"><value>Show {0} section</value></data>
+  <data name="Sidebar_Title" xml:space="preserve"><value>Sidebar</value></data>
   <data name="Sort_MostCommented" xml:space="preserve"><value>Most commented</value></data>
   <data name="Sort_Newest" xml:space="preserve"><value>Newest</value></data>
   <data name="Sort_RecentlyUpdated" xml:space="preserve"><value>Recently updated</value></data>
@@ -1377,6 +1655,7 @@
   <data name="Today_AgentsNeedYou" xml:space="preserve"><value>{0} agents need you</value></data>
   <data name="Today_NoReviews" xml:space="preserve"><value>No reviews waiting</value></data>
   <data name="Today_OneAgent" xml:space="preserve"><value>1 agent running</value></data>
+  <data name="Today_OneAgentNeedsYou" xml:space="preserve"><value>1 agent needs you</value></data>
   <data name="Today_OneReview" xml:space="preserve"><value>1 review waiting</value></data>
   <data name="Today_Open" xml:space="preserve"><value>Open Overview</value></data>
   <data name="Today_Reviews" xml:space="preserve"><value>{0} reviews waiting</value></data>
@@ -1480,12 +1759,91 @@ to an agent.</value></data>
   <data name="Welcome_InboxTitle" xml:space="preserve"><value>Inbox for reviews</value></data>
   <data name="Welcome_ReviewDetail" xml:space="preserve"><value>Diffs, threads and checks — no browser tab needed.</value></data>
   <data name="Welcome_ReviewTitle" xml:space="preserve"><value>Review &amp; merge</value></data>
+  <data name="WhatsNew_Changes" xml:space="preserve"><value>{0} changes</value></data>
+  <data name="WhatsNew_Command" xml:space="preserve"><value>What’s New in {0}</value></data>
+  <data name="WhatsNew_Continue" xml:space="preserve"><value>Continue</value></data>
+  <data name="WhatsNew_Failed" xml:space="preserve"><value>Couldn’t load the release notes.</value></data>
+  <data name="WhatsNew_Full" xml:space="preserve"><value>Full changelog</value></data>
+  <data name="WhatsNew_OneChange" xml:space="preserve"><value>1 change</value></data>
+  <data name="WhatsNew_Skip" xml:space="preserve"><value>Skip</value></data>
+  <data name="WhatsNew_SkipHint" xml:space="preserve"><value>Skip (Esc)</value></data>
+  <data name="WhatsNew_Title" xml:space="preserve"><value>What’s new in {0}</value></data>
+  <data name="WhatsNew_TitleDated" xml:space="preserve"><value>What’s new in {0} · {1}</value></data>
+  <data name="Worktree_AndMore" xml:space="preserve"><value>{0} and {1} more</value></data>
+  <data name="Worktree_BlockCommits" xml:space="preserve"><value>{0} separate lines of earlier commits from this worktree are on no branch. That is too many to save as branches here. Save the ones you need with git and remove the worktree with git.</value></data>
+  <data name="Worktree_BlockInUse" xml:space="preserve"><value>Another program is using {0}.</value></data>
+  <data name="Worktree_BlockLocked" xml:space="preserve"><value>The worktree is locked: {0}</value></data>
+  <data name="Worktree_BlockLockedPlain" xml:space="preserve"><value>The worktree is locked.</value></data>
+  <data name="Worktree_BlockNested" xml:space="preserve"><value>Another repository or worktree is inside: {0}. Move or remove it first.</value></data>
+  <data name="Worktree_BlockOpen" xml:space="preserve"><value>An open session works in this worktree. Close it first.</value></data>
+  <data name="Worktree_BlockSubmodules" xml:space="preserve"><value>This worktree has submodules. Remove it with git after checking them.</value></data>
+  <data name="Worktree_BranchGoes" xml:space="preserve"><value>The branch {0} is deleted; its commits are in other branches or on the remote.</value></data>
+  <data name="Worktree_BranchStays" xml:space="preserve"><value>The branch {0} stays.</value></data>
+  <data name="Worktree_BuildFiles" xml:space="preserve"><value>Build files will be deleted too.</value></data>
+  <data name="Worktree_Change" xml:space="preserve"><value>Change</value></data>
+  <data name="Worktree_ChangeName" xml:space="preserve"><value>Change worktree</value></data>
+  <data name="Worktree_ChangedMany" xml:space="preserve"><value>{0} changed files are not committed: {1}</value></data>
+  <data name="Worktree_ChangedMeanwhile" xml:space="preserve"><value>Files in {0} changed in the meantime. Nothing was deleted.</value></data>
+  <data name="Worktree_ChangedOne" xml:space="preserve"><value>1 changed file is not committed: {0}</value></data>
+  <data name="Worktree_CheckFailed" xml:space="preserve"><value>Couldn’t check {0}. Nothing was deleted.</value></data>
+  <data name="Worktree_Checking" xml:space="preserve"><value>Checking for unsaved work…</value></data>
+  <data name="Worktree_Clean" xml:space="preserve"><value>clean</value></data>
   <data name="Worktree_Creates" xml:space="preserve"><value>Creates {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.</value></data>
-  <data name="Worktree_Isolate" xml:space="preserve"><value>Work in an isolated git worktree</value></data>
-  <data name="Worktree_IsolateHelp" xml:space="preserve"><value>PullYard checks out the pull request in a separate worktree next to your clone, so your current branch and uncommitted changes stay untouched</value></data>
+  <data name="Worktree_Current" xml:space="preserve"><value>{0}, {1}, selected</value></data>
+  <data name="Worktree_DeleteChanges" xml:space="preserve"><value>Delete Changes Too</value></data>
+  <data name="Worktree_Detached" xml:space="preserve"><value>detached HEAD</value></data>
+  <data name="Worktree_EarlierBranches" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. They are saved as {1} branches: {2}.</value></data>
+  <data name="Worktree_EarlierMany" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. They are saved as {1}.</value></data>
+  <data name="Worktree_EarlierOne" xml:space="preserve"><value>1 earlier commit from this worktree is on no branch. It is saved as {0}.</value></data>
+  <data name="Worktree_Existing" xml:space="preserve"><value>Existing worktrees</value></data>
+  <data name="Worktree_FilesLeft" xml:space="preserve"><value>Some files in {0} are still in use. Close the program that uses them and delete the folder.</value></data>
+  <data name="Worktree_ForPR" xml:space="preserve"><value>PR #{0} worktree</value></data>
+  <data name="Worktree_Gone" xml:space="preserve"><value>The worktree {0} is no longer there. Choose another one.</value></data>
+  <data name="Worktree_HasChanges" xml:space="preserve"><value>changed files</value></data>
+  <data name="Worktree_HookFailed" xml:space="preserve"><value>The worktree is ready, but the repository’s post-checkout hook failed: {0}</value></data>
+  <data name="Worktree_IgnoredFiles" xml:space="preserve"><value>Ignored files will be deleted too: {0}</value></data>
+  <data name="Worktree_InExisting" xml:space="preserve"><value>The agent works in {0} ({1}) and checks out the pull request branch there.</value></data>
+  <data name="Worktree_InMain" xml:space="preserve"><value>The agent works right in {0} and checks out the pull request branch there.</value></data>
+  <data name="Worktree_Keep" xml:space="preserve"><value>Keep Worktree</value></data>
+  <data name="Worktree_Label" xml:space="preserve"><value>Worktree</value></data>
+  <data name="Worktree_LastSession" xml:space="preserve"><value>Last session {0}</value></data>
+  <data name="Worktree_LinkFailed" xml:space="preserve"><value>The link {0} points outside the worktree and could not be removed. The worktree stays.</value></data>
+  <data name="Worktree_ListEmpty" xml:space="preserve"><value>This project has no worktrees that PullYard can remove.</value></data>
+  <data name="Worktree_ListMenu" xml:space="preserve"><value>Worktrees…</value></data>
+  <data name="Worktree_ListTitle" xml:space="preserve"><value>Worktrees</value></data>
+  <data name="Worktree_LooseMany" xml:space="preserve"><value>{0} commits are on no branch. They are saved as {1}.</value></data>
+  <data name="Worktree_LooseOne" xml:space="preserve"><value>1 commit is on no branch. It is saved as {0}.</value></data>
+  <data name="Worktree_MainCheckout" xml:space="preserve"><value>Main checkout</value></data>
+  <data name="Worktree_MainStays" xml:space="preserve"><value>Your main checkout is not touched.</value></data>
+  <data name="Worktree_NewForPR" xml:space="preserve"><value>New worktree for PR #{0}</value></data>
+  <data name="Worktree_NoGit" xml:space="preserve"><value>Git was not found, so the worktree could not be checked. Install Git and try again. Nothing was deleted.</value></data>
+  <data name="Worktree_NotRemoved" xml:space="preserve"><value>The worktree was not removed: {0}</value></data>
+  <data name="Worktree_OnlyOurs" xml:space="preserve"><value>PullYard removes only worktrees under .claude/worktrees.</value></data>
+  <data name="Worktree_OtherSession" xml:space="preserve"><value>Another session works in this worktree.</value></data>
+  <data name="Worktree_OtherSessionUnchecked" xml:space="preserve"><value>Couldn’t check whether another session works in this worktree.</value></data>
+  <data name="Worktree_OwnMany" xml:space="preserve"><value>The branch {0} has {1} commits that are nowhere else. The branch stays.</value></data>
+  <data name="Worktree_OwnOne" xml:space="preserve"><value>The branch {0} has 1 commit that is nowhere else. The branch stays.</value></data>
+  <data name="Worktree_Preparing" xml:space="preserve"><value>Preparing the worktree…</value></data>
   <data name="Worktree_Remove" xml:space="preserve"><value>Remove worktree</value></data>
-  <data name="Worktree_RemoveHelp" xml:space="preserve"><value>Delete {0} and its local branch. Refuses if it has uncommitted changes</value></data>
-  <data name="Worktree_Removing" xml:space="preserve"><value>Removing…</value></data>
+  <data name="Worktree_RemoveButton" xml:space="preserve"><value>Remove Worktree</value></data>
+  <data name="Worktree_RemoveHelp" xml:space="preserve"><value>Check {0} for unsaved work, then remove it</value></data>
+  <data name="Worktree_RemoveMenu" xml:space="preserve"><value>Remove Worktree…</value></data>
+  <data name="Worktree_RemoveTitle" xml:space="preserve"><value>Remove the worktree “{0}”?</value></data>
+  <data name="Worktree_RemovingNow" xml:space="preserve"><value>Removing the worktree…</value></data>
+  <data name="Worktree_RenameStuck" xml:space="preserve"><value>Another program is using the worktree, so its folder kept a temporary name. Rename it back:
+{0}</value></data>
   <data name="Worktree_Reuses" xml:space="preserve"><value>Reuses {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.</value></data>
+  <data name="Worktree_SaveFailed" xml:space="preserve"><value>The commits could not be saved on a branch: {0}. Nothing was deleted.</value></data>
+  <data name="Worktree_SavedAs" xml:space="preserve"><value>Its commits are saved as {0}.</value></data>
+  <data name="Worktree_SessionStays" xml:space="preserve"><value>The session stays in the list and can be read, but not continued.</value></data>
+  <data name="Worktree_StashMany" xml:space="preserve"><value>{0} stashes made on this branch stay in the repository.</value></data>
+  <data name="Worktree_StashOne" xml:space="preserve"><value>1 stash made on this branch stays in the repository.</value></data>
+  <data name="Worktree_TooMany" xml:space="preserve"><value>There are too many files to delete them safely here. Commit, move or delete them first.</value></data>
+  <data name="Worktree_TryAgain" xml:space="preserve"><value>Try Again</value></data>
+  <data name="Worktree_Uncommitted" xml:space="preserve"><value>This worktree has uncommitted changes.</value></data>
+  <data name="Worktree_UncommittedUnchecked" xml:space="preserve"><value>Couldn’t check this worktree for uncommitted changes.</value></data>
+  <data name="Worktree_Unfinished" xml:space="preserve"><value>A {0} is not finished.</value></data>
+  <data name="Worktree_Unknown" xml:space="preserve"><value>couldn’t check</value></data>
+  <data name="Worktree_Untouched" xml:space="preserve"><value>{0} · your checkout stays untouched</value></data>
   <data name="Zoom_Toast" xml:space="preserve"><value>Text size {0}%</value></data>
 </root>

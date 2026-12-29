@@ -98,6 +98,6 @@ public class InterdiffTests
     [Fact]
     public void TimelineQueryCarriesReviewCommit()
     {
-        Assert.Contains("... on PullRequestReview { id author { login avatarUrl } state body bodyHTML createdAt url commit { oid } }", Q.PullRequest);
+        Assert.Contains("... on PullRequestReview { id author { __typename login avatarUrl } state body bodyHTML createdAt url commit { oid } }", Q.PullRequest);
     }
 }

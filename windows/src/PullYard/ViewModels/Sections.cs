@@ -9,7 +9,7 @@ public enum PRFilter { ReviewRequested, Mine, Assigned, Mentioned, Reviewed }
 
 public enum IssueFilter { Assigned, Mine, Mentioned }
 
-public enum SectionKind { Notifications, Prs, MyPrsByRepo, Stacks, Issues, Repos, Projects, Claude, Overview, Search }
+public enum SectionKind { Notifications, Prs, MyPrsByRepo, Stacks, Issues, Repos, Projects, Claude, Overview, Search, Jira, AllPrs }
 
 public sealed record Section(SectionKind Kind, PRFilter Pr = PRFilter.ReviewRequested, IssueFilter Issue = IssueFilter.Assigned, string? Query = null, string? Label = null)
 {
@@ -21,6 +21,8 @@ public sealed record Section(SectionKind Kind, PRFilter Pr = PRFilter.ReviewRequ
     public static Section Repos { get; } = new(SectionKind.Repos);
     public static Section Projects { get; } = new(SectionKind.Projects);
     public static Section Claude { get; } = new(SectionKind.Claude);
+    public static Section AllPrs { get; } = new(SectionKind.AllPrs);
+    public static Section Jira { get; } = new(SectionKind.Jira);
     public static Section Prs(PRFilter f) => new(SectionKind.Prs, Pr: f);
     public static Section Issues(IssueFilter f) => new(SectionKind.Issues, Issue: f);
 
@@ -43,11 +45,13 @@ public sealed record Section(SectionKind Kind, PRFilter Pr = PRFilter.ReviewRequ
         SectionKind.Projects => L.T("Section_Projects", "Projects"),
         SectionKind.Claude => L.T("Section_Claude", "Agents"),
         SectionKind.Overview => L.T("Section_Overview", "Overview"),
+        SectionKind.AllPrs => L.T("Section_AllPrs", "All PRs"),
+        SectionKind.Jira => L.T("Section_JiraBoard", "Jira board"),
         SectionKind.Search => Label ?? "",
         _ => ""
     };
 
-    public static IReadOnlyList<string> AllKeys { get; } = new[] { Overview, Notifications, MyPrsByRepo, Stacks, Repos, Projects, Claude }
+    public static IReadOnlyList<string> AllKeys { get; } = new[] { Overview, Notifications, MyPrsByRepo, AllPrs, Stacks, Repos, Projects, Claude, Jira }
         .Concat(Enum.GetValues<PRFilter>().Select(Prs))
         .Concat(Enum.GetValues<IssueFilter>().Select(Issues))
         .Select(s => s.Key)
@@ -116,7 +120,7 @@ public static class Filters
     public static string Glyph(this IssueFilter f) => f switch
     {
         IssueFilter.Assigned => "",
-        IssueFilter.Mine => "",
+        IssueFilter.Mine => "",
         _ => ""
     };
 

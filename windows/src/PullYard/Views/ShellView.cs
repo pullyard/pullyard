@@ -10,6 +10,8 @@ using PullYard.Controls;
 using PullYard.Core.Api;
 using PullYard.Core.Auth;
 using PullYard.Core.Claude;
+using PullYard.Core.Shell;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -34,18 +36,31 @@ public sealed class ShellView : Grid
     private readonly ColumnDefinition listColumn = new() { Width = new GridLength(380) };
     private readonly Dictionary<string, NavigationViewItem> navItems = new();
     private readonly Dictionary<string, string> navTitles = new();
+    private readonly List<NavSlot> navSlots = new();
     private readonly List<(Route Route, FrameworkElement View)> stack = new();
     private readonly RouteHistory history = new();
     private static (string Text, bool IsError)? pendingToast;
     private const double SidebarDefault = 236;
     private const double SidebarMin = 180;
     private const double SidebarMax = 340;
+    private const double WideWindow = 1180;
+    private readonly SidebarLayout layout = SidebarLayout.Shared;
+    private readonly Button railButton;
+    private IReadOnlyList<SidebarGroup> groups = Array.Empty<SidebarGroup>();
+    private (string Group, string? Row)? dragged;
+    private bool issuesOpen;
+    private bool rebuildQueued;
+    private bool? shownRail;
+    private string? focusAfterRebuild;
     private ClaudeWorkspaceView? claudeView;
+    private JiraBoardView? jiraView;
+    private bool jiraShown = JiraService.Connections.IsConfigured;
     private bool syncingSelection;
 
     public ShellView()
     {
         Current = this;
+        railButton = Ui.IconButton("\uE89F", L.T("Sidebar_Collapse", "Collapse sidebar"), () => layout.Rail = !layout.Rail);
         BuildNav();
         BuildBody();
         nav.Content = body;
@@ -56,6 +71,8 @@ public sealed class ShellView : Grid
         app.Claude.PropertyChanged += OnClaudeChanged;
         app.Updater.PropertyChanged += OnUpdaterChanged;
         ThemeService.Changed += OnTheme;
+        layout.Changed += OnLayoutChanged;
+        JiraService.Connections.Changed += OnJiraChanged;
         Unloaded += (_, _) =>
         {
             app.PropertyChanged -= OnAppChanged;
@@ -64,6 +81,8 @@ public sealed class ShellView : Grid
             app.Claude.PropertyChanged -= OnClaudeChanged;
             app.Updater.PropertyChanged -= OnUpdaterChanged;
             ThemeService.Changed -= OnTheme;
+            layout.Changed -= OnLayoutChanged;
+            JiraService.Connections.Changed -= OnJiraChanged;
             if (Current == this) Current = null;
         };
         ShowSection();
@@ -87,11 +106,13 @@ public sealed class ShellView : Grid
 
     private void OnTheme()
     {
+        TintIcons();
         var highContrast = ThemeService.IsHighContrast;
         if (highContrast == shownHighContrast) return;
         shownHighContrast = highContrast;
         DispatcherQueue.TryEnqueue(() =>
         {
+            foreach (var slot in navSlots) slot.Shape = "";
             BuildNavItems();
             ShowSection(force: true);
             RenderFooter();
@@ -116,114 +137,316 @@ public sealed class ShellView : Grid
     {
         nav.PaneDisplayMode = NavigationViewPaneDisplayMode.Auto;
         nav.CompactModeThresholdWidth = 0;
-        nav.ExpandedModeThresholdWidth = 1180;
+        nav.ExpandedModeThresholdWidth = WideWindow;
         nav.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
         nav.IsSettingsVisible = false;
         nav.OpenPaneLength = Math.Clamp(Settings.Shared.GetDouble(Keys.SidebarWidth, SidebarDefault), SidebarMin, SidebarMax);
-        nav.IsPaneToggleButtonVisible = true;
+        if (layout.Rail) nav.IsPaneOpen = false;
         nav.IsTitleBarAutoPaddingEnabled = false;
         nav.SelectionChanged += (_, e) =>
         {
+            TintIcons();
             if (syncingSelection) return;
             if (e.SelectedItem is NavigationViewItem { Tag: string key } && Section.FromKey(key) is { } s) app.Section = s;
         };
+        nav.ItemInvoked += (_, e) =>
+        {
+            if (e.InvokedItemContainer is NavigationViewItem { Tag: SidebarGroup group }) ToggleSection(group);
+        };
         BuildNavItems();
-        nav.PaneFooter = footer;
-        nav.PaneOpened += (_, _) => today.Visibility = Visibility.Visible;
-        nav.PaneClosed += (_, _) => today.Visibility = nav.DisplayMode == NavigationViewDisplayMode.Expanded ? Visibility.Visible : Visibility.Collapsed;
+        railButton.HorizontalAlignment = HorizontalAlignment.Left;
+        railButton.Margin = new Thickness(5, 0, 5, 6);
+        nav.PaneFooter = Ui.V(0, footer, railButton);
+        nav.SizeChanged += (_, _) => UpdateRail();
+        nav.DisplayModeChanged += (_, _) => DispatcherQueue.TryEnqueue(UpdateRail);
+        nav.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => QueueRebuild());
+        UpdateRail();
         UpdateBackground();
+    }
+
+    private bool Compact => !nav.IsPaneOpen;
+
+    private bool IsWide => nav.ActualWidth <= 0 || nav.ActualWidth >= WideWindow;
+
+    private void UpdateRail()
+    {
+        var wide = IsWide;
+        var open = wide && !layout.Rail;
+        if ((shownRail != layout.Rail || (wide && layout.Rail)) && nav.IsPaneOpen != open) nav.IsPaneOpen = open;
+        nav.IsPaneToggleButtonVisible = !wide;
+        railButton.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        if (shownRail == layout.Rail) return;
+        shownRail = layout.Rail;
+        railButton.Content = Ui.Glyph(layout.Rail ? "\uE8A0" : "\uE89F", 14);
+        var hint = layout.Rail ? L.T("Sidebar_Expand", "Expand sidebar") : L.T("Sidebar_Collapse", "Collapse sidebar");
+        ToolTipService.SetToolTip(railButton, hint);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(railButton, hint);
+    }
+
+    private void OnLayoutChanged()
+    {
+        UpdateRail();
+        QueueRebuild();
+    }
+
+    private void OnJiraChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        var on = JiraService.Connections.IsConfigured;
+        if (on == jiraShown) return;
+        jiraShown = on;
+        QueueRebuild();
+    });
+
+    private void QueueRebuild()
+    {
+        if (rebuildQueued) return;
+        rebuildQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            rebuildQueued = false;
+            BuildNavItems();
+            RenderFooter();
+            if (focusAfterRebuild is not { } key) return;
+            focusAfterRebuild = null;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                var items = nav.MenuItems.OfType<NavigationViewItem>().Where(i => i.Visibility == Visibility.Visible).ToList();
+                (items.FirstOrDefault(i => KeyOf(i) == key) ?? items.FirstOrDefault())?.Focus(FocusState.Programmatic);
+            });
+        });
+    }
+
+    private static string? KeyOf(NavigationViewItem item) => item.Tag switch
+    {
+        SidebarGroup g => g.Key,
+        string key => key,
+        _ => null
+    };
+
+    private bool IsExpanded(string key) => layout.IsExpanded(key, key != SidebarIds.IssuesSection || issuesOpen);
+
+    private void ToggleSection(SidebarGroup group)
+    {
+        focusAfterRebuild = group.Key;
+        layout.SetExpanded(group.Key, !IsExpanded(group.Key));
     }
 
     private void BuildNavItems()
     {
-        nav.MenuItems.Clear();
+        issuesOpen |= app.Section.Kind == SectionKind.Issues;
+        groups = SidebarModel.Arranged(SidebarModel.Groups(app), layout);
+        var entries = new List<(SidebarGroup Group, SidebarRow? Row)>();
+        foreach (var group in groups)
+        {
+            var rows = group.Visible(layout);
+            if (rows.Count == 0 || layout.IsSectionHidden(group.Key)) continue;
+            if (group.Key != SidebarIds.TopSection) entries.Add((group, null));
+            foreach (var row in rows) entries.Add((group, row));
+        }
+        while (navSlots.Count < entries.Count)
+        {
+            var slot = new NavSlot();
+            WireDrag(slot);
+            navSlots.Add(slot);
+            nav.MenuItems.Add(slot.Line);
+            nav.MenuItems.Add(slot.Item);
+        }
         navItems.Clear();
         navTitles.Clear();
-        var group = "";
-        NavigationViewItem? parent = null;
-        void Header(string text)
+        for (var i = 0; i < navSlots.Count; i++)
         {
-            group = text;
-            parent = null;
-            nav.MenuItems.Add(new NavigationViewItemHeader { Content = text });
+            if (i < entries.Count) Fill(navSlots[i], entries[i].Group, entries[i].Row);
+            else navSlots[i].Clear();
         }
-        void Item(Section s, string title, string glyph)
-        {
-            var item = new NavigationViewItem
-            {
-                Content = title,
-                Tag = s.Key,
-                Icon = new FontIcon { Glyph = glyph, FontFamily = Ui.Icons }
-            };
-            navItems[s.Key] = item;
-            navTitles[s.Key] = s.Kind is SectionKind.Prs or SectionKind.Issues && group.Length > 0 ? $"{group}: {title}" : title;
-            if (parent is not null) parent.MenuItems.Add(item);
-            else nav.MenuItems.Add(item);
-        }
-        void Collapsible(string title, string glyph, bool expanded)
-        {
-            group = title;
-            parent = new NavigationViewItem
-            {
-                Content = title,
-                SelectsOnInvoked = false,
-                IsExpanded = expanded,
-                Icon = new FontIcon { Glyph = glyph, FontFamily = Ui.Icons }
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(parent, title);
-            nav.MenuItems.Add(parent);
-        }
-        void Top(bool inbox, string inboxTitle)
-        {
-            group = "";
-            parent = null;
-            Item(Section.Overview, L.T("Section_Overview", "Overview"), "\uE80F");
-            if (inbox) Item(Section.Notifications, inboxTitle, "\uEA8F");
-            Item(Section.Claude, L.T("Section_Claude", "Agents"), "\uE945");
-        }
-        var issuesOpen = app.Section.Kind == SectionKind.Issues;
-        if (app.Forge is not null)
-        {
-            var caps = app.ForgeCaps;
-            var provider = app.Provider;
-            Top(caps.HasInbox, caps.Inbox.Title());
-            Header(provider.RequestsTitle());
-            foreach (var f in caps.PullFilters) Item(Section.Prs(f.Filter()), f.Filter().Title(), f.Filter().Glyph());
-            if (caps.PullFilters.Contains(Core.Auth.ForgeFilter.Mine)) Item(Section.MyPrsByRepo, provider.ByProjectTitle(), "\uE8B7");
-            if (caps.IssueFilters.Count > 0)
-            {
-                Collapsible(L.T("Nav_Issues", "Issues"), "\uE7C3", issuesOpen);
-                foreach (var f in caps.IssueFilters) Item(Section.Issues(f.Filter()), f.Filter().Title(), f.Filter().Glyph());
-            }
-            if (caps.Repositories)
-            {
-                Header(L.T("Nav_Code", "Code"));
-                Item(Section.Repos, provider.RepositoriesTitle(), "\uE8F1");
-            }
-            SyncNavSelection();
-            UpdateBadges();
-            return;
-        }
-        Top(true, L.T("Section_Notifications", "Notifications"));
-        Header(L.T("Nav_PullRequests", "Pull requests"));
-        foreach (var f in Enum.GetValues<PRFilter>()) Item(Section.Prs(f), f.Title(), f.Glyph());
-        Item(Section.MyPrsByRepo, L.T("Section_MyPrsByProject", "My PRs by project"), "\uE8B7");
-        Item(Section.Stacks, L.T("Section_Stacks", "Stacks"), "\uE81E");
-        Collapsible(L.T("Nav_Issues", "Issues"), "\uE7C3", issuesOpen);
-        foreach (var f in Enum.GetValues<IssueFilter>()) Item(Section.Issues(f), f.Title(), f.Glyph());
-        Header(L.T("Nav_Code", "Code"));
-        Item(Section.Repos, L.T("Section_Repositories", "Repositories"), "\uE8F1");
-        Item(Section.Projects, L.T("Section_Projects", "Projects"), "\uE8A9");
         SyncNavSelection();
         UpdateBadges();
     }
 
+    private sealed class NavSlot
+    {
+        public NavigationViewItemSeparator Line { get; } = new() { Visibility = Visibility.Collapsed };
+        public NavigationViewItem Item { get; } = new() { CanDrag = true, AllowDrop = true };
+        public SidebarGroup? Group { get; set; }
+        public SidebarRow? Row { get; set; }
+        public string Shape { get; set; } = "";
+
+        public void Clear()
+        {
+            Group = null;
+            Row = null;
+            Shape = "";
+            Item.Tag = null;
+            Item.InfoBadge = null;
+            Item.ContextFlyout = null;
+            Line.Visibility = Visibility.Collapsed;
+            Item.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void Fill(NavSlot slot, SidebarGroup group, SidebarRow? row)
+    {
+        var item = slot.Item;
+        var name = row is null ? group.Title : layout.Name(row.Id, row.Title);
+        var shape = string.Join("\n", group.Key, group.Title, row?.Section.Key, row?.Glyph, name, string.Join(",", group.Ids));
+        slot.Group = group;
+        slot.Row = row;
+        if (slot.Shape != shape)
+        {
+            slot.Shape = shape;
+            item.Tag = row is null ? group : row.Section.Key;
+            item.SelectsOnInvoked = row is not null;
+            item.Icon = row is null ? null : new FontIcon { Glyph = row.Glyph, FontFamily = Ui.Icons };
+            item.Content = name;
+            item.InfoBadge = null;
+            item.ClearValue(Microsoft.UI.Xaml.Automation.AutomationProperties.ItemStatusProperty);
+            item.ContextFlyout = row is null ? SectionMenu(group) : RowMenu(group, row, name);
+            if (row is null) ToolTipService.SetToolTip(item, L.T("Sidebar_SectionHint", "Drag to reorder sections"));
+        }
+        var open = group.Key == SidebarIds.TopSection || IsExpanded(group.Key);
+        slot.Line.Visibility = row is null && Compact ? Visibility.Visible : Visibility.Collapsed;
+        if (row is null)
+        {
+            item.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
+            item.Content = Ui.H(6, Ui.Text(group.Title, 12, "muted", FontWeights.SemiBold), Ui.Glyph(open ? "\uE70D" : "\uE76C", 9));
+            Ui.Expandable(item, group.Title, open);
+            return;
+        }
+        item.Visibility = Compact || open ? Visibility.Visible : Visibility.Collapsed;
+        navItems[row.Section.Key] = item;
+        navTitles[row.Section.Key] = row.Section.Kind is SectionKind.Prs or SectionKind.Issues ? $"{group.Title}: {name}" : name;
+    }
+
+    private IReadOnlyList<string> ShownRows(SidebarGroup group) => layout.VisibleRows(group.Key, group.Ids);
+
+    private IReadOnlyList<string> ShownSections => groups.Where(g => g.Key != SidebarIds.TopSection && !layout.IsSectionHidden(g.Key) && ShownRows(g).Count > 0).Select(g => g.Key).ToList();
+
+    private MenuFlyout RowMenu(SidebarGroup group, SidebarRow row, string name)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var shown = ShownRows(group);
+            void Move(int delta)
+            {
+                focusAfterRebuild = row.Section.Key;
+                layout.MoveRow(group.Key, group.Ids, shown, row.Id, delta);
+            }
+            menu.Items.Add(Ui.MenuItem(L.T("Sidebar_Rename", "Rename…"), () => Rename(row).Forget()));
+            if (layout.IsRenamed(row.Id))
+            {
+                menu.Items.Add(Ui.MenuItem(L.T("Sidebar_ResetName", "Reset Name"), () =>
+                {
+                    focusAfterRebuild = row.Section.Key;
+                    layout.ResetName(row.Id);
+                }));
+            }
+            menu.Items.Add(Ui.MenuItem(L.T("Sidebar_MoveUp", "Move Up"), () => Move(-1), enabled: SidebarLayout.CanMove(shown, row.Id, -1)));
+            menu.Items.Add(Ui.MenuItem(L.T("Sidebar_MoveDown", "Move Down"), () => Move(1), enabled: SidebarLayout.CanMove(shown, row.Id, 1)));
+            menu.Items.Add(Ui.MenuItem(L.F("Sidebar_Hide", "Hide “{0}”", name), () =>
+            {
+                focusAfterRebuild = group.Key;
+                layout.SetHidden(row.Id, true);
+            }));
+            menu.Items.Add(Ui.Separator());
+            menu.Items.Add(CustomizeItem());
+        };
+        menu.Items.Add(CustomizeItem());
+        return menu;
+    }
+
+    private MenuFlyout SectionMenu(SidebarGroup group)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var shown = ShownSections;
+            void Move(int delta)
+            {
+                focusAfterRebuild = group.Key;
+                layout.MoveSection(SidebarModel.Keys(groups), shown, group.Key, delta);
+            }
+            menu.Items.Add(Ui.MenuItem(L.T("Sidebar_MoveSectionUp", "Move Section Up"), () => Move(-1), enabled: SidebarLayout.CanMove(shown, group.Key, -1)));
+            menu.Items.Add(Ui.MenuItem(L.T("Sidebar_MoveSectionDown", "Move Section Down"), () => Move(1), enabled: SidebarLayout.CanMove(shown, group.Key, 1)));
+            menu.Items.Add(Ui.MenuItem(L.F("Sidebar_Hide", "Hide “{0}”", group.Title), () =>
+            {
+                focusAfterRebuild = SidebarIds.TopSection;
+                layout.SetSectionHidden(group.Key, true);
+            }));
+            menu.Items.Add(Ui.Separator());
+            menu.Items.Add(CustomizeItem());
+        };
+        menu.Items.Add(CustomizeItem());
+        return menu;
+    }
+
+    private MenuFlyoutItem CustomizeItem() => Ui.MenuItem(L.T("Sidebar_CustomizeMenu", "Customize Sidebar…"), () => SidebarDialogs.Customize(XamlRoot).Forget());
+
+    private async Task Rename(SidebarRow row)
+    {
+        await SidebarDialogs.Rename(XamlRoot, row);
+        focusAfterRebuild = row.Section.Key;
+        QueueRebuild();
+    }
+
+    private const string DragFormat = "pullyard.sidebar";
+
+    private void WireDrag(NavSlot slot)
+    {
+        var item = slot.Item;
+        item.DragStarting += (_, e) =>
+        {
+            if (slot.Group is not { } group) return;
+            dragged = (group.Key, slot.Row?.Id);
+            e.Data.SetData(DragFormat, slot.Row?.Id ?? group.Key);
+            e.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+        };
+        item.DropCompleted += (_, _) => dragged = null;
+        item.DragOver += (_, e) =>
+        {
+            if (slot.Group is not { } group || !Accepts(group, slot.Row)) return;
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+            e.DragUIOverride.IsCaptionVisible = false;
+            e.DragUIOverride.IsGlyphVisible = false;
+            item.Background = Palette.Brush("selected");
+            e.Handled = true;
+        };
+        item.DragLeave += (_, _) => item.ClearValue(Control.BackgroundProperty);
+        item.Drop += (_, e) =>
+        {
+            item.ClearValue(Control.BackgroundProperty);
+            if (slot.Group is not { } group || !Accepts(group, slot.Row) || dragged is not { } from) return;
+            dragged = null;
+            e.Handled = true;
+            if (from.Row is { } id && slot.Row is { } row) layout.DropRow(group.Key, group.Ids, ShownRows(group), id, row.Id);
+            else layout.DropSection(SidebarModel.Keys(groups), ShownSections, from.Group, group.Key);
+        };
+    }
+
+    private bool Accepts(SidebarGroup group, SidebarRow? row)
+    {
+        if (dragged is not { } from) return false;
+        if (from.Row is { } id) return row is not null && from.Group == group.Key && id != row.Id;
+        return group.Key != SidebarIds.TopSection && from.Group != group.Key;
+    }
+
+    private void TintIcons()
+    {
+        foreach (var (_, item) in navItems)
+        {
+            if (item.Icon is not { } icon) continue;
+            if (ThemeService.IsBrand) icon.Foreground = Palette.Brush(ReferenceEquals(nav.SelectedItem, item) ? "text" : "muted");
+            else icon.ClearValue(IconElement.ForegroundProperty);
+        }
+    }
+
     private void SyncNavSelection()
     {
-        if (!navItems.TryGetValue(app.Section.Key, out var item)) return;
         syncingSelection = true;
-        nav.SelectedItem = item;
+        nav.SelectedItem = navItems.GetValueOrDefault(app.Section.Key) is { Visibility: Visibility.Visible } item ? item : null;
         syncingSelection = false;
+        TintIcons();
     }
 
     private void UpdateBadges()
@@ -237,7 +460,7 @@ public sealed class ShellView : Grid
             }
             else
             {
-                var (fill, text) = attention ? Palette.Filled("accent") : (Palette.Brush("text", 0.12), Palette.Brush("text"));
+                var (fill, text) = attention ? Palette.Filled("accent") : Compact && ThemeService.IsBrand ? Palette.Filled("slate") : (Palette.Brush("text", 0.12), Palette.Brush("text"));
                 item.InfoBadge = new InfoBadge { Value = count, Background = fill, Foreground = text };
             }
             var title = navTitles.GetValueOrDefault(key, "");
@@ -267,7 +490,7 @@ public sealed class ShellView : Grid
         var running = app.Claude.RunningCount;
         var attention = app.Claude.AttentionCount;
         var unread = app.UnreadCount;
-        var lines = Ui.V(3, Ui.Text(L.T("Today_Title", "Today").ToUpperInvariant(), 10, "coralInk", FontWeights.SemiBold));
+        var lines = Ui.V(3, Ui.Text(L.T("Today_Title", "Today").ToUpperInvariant(), 10, ThemeTokens.Decor("coralInk"), FontWeights.SemiBold));
         void Line(string glyph, string color, string text)
         {
             var row = Ui.Columns((Ui.Glyph(glyph, 11, color), Ui.Auto), (Ui.Text(text, 12, "text", maxLines: 1), Ui.Star));
@@ -275,9 +498,9 @@ public sealed class ShellView : Grid
             lines.Children.Add(row);
         }
         Line("\uE7B3", waiting > 0 ? "link" : "muted", waiting == 0 ? L.T("Today_NoReviews", "No reviews waiting") : waiting == 1 ? L.T("Today_OneReview", "1 review waiting") : L.F("Today_Reviews", "{0} reviews waiting", waiting));
-        if (attention > 0) Line("\uE945", "coral", L.F("Today_AgentsNeedYou", "{0} agents need you", attention));
-        else if (running > 0) Line("\uE945", "violet", running == 1 ? L.T("Today_OneAgent", "1 agent running") : L.F("Today_Agents", "{0} agents running", running));
-        if (unread > 0) Line("\uEA8F", "link", L.F("Today_Unread", "{0} unread", app.Forge is null ? GitHubApi.CountLabel(unread) : unread.ToString()));
+        if (attention > 0) Line("\uE945", "coral", attention == 1 ? L.T("Today_OneAgentNeedsYou", "1 agent needs you") : L.F("Today_AgentsNeedYou", "{0} agents need you", attention));
+        else if (running > 0) Line("\uE945", ThemeTokens.Decor("violet"), running == 1 ? L.T("Today_OneAgent", "1 agent running") : L.F("Today_Agents", "{0} agents running", running));
+        if (unread > 0) Line("\uEA8F", ThemeTokens.Decor("link"), L.F("Today_Unread", "{0} unread", app.Forge is null ? GitHubApi.CountLabel(unread) : unread.ToString()));
         var card = new Button
         {
             Content = lines,
@@ -295,7 +518,7 @@ public sealed class ShellView : Grid
         Ui.Tip(card, L.T("Today_Open", "Open Overview"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, $"{L.T("Today_Title", "Today")}: {spoken}");
         today.Content = card;
-        today.Visibility = nav.DisplayMode == NavigationViewDisplayMode.Expanded || nav.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        today.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void RenderFooter()
@@ -311,26 +534,28 @@ public sealed class ShellView : Grid
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Background = Palette.Brush("sky", 0.12),
                 BorderThickness = new Thickness(0),
-                Margin = new Thickness(8, 0, 8, 8),
-                Content = Ui.H(8, Ui.Glyph("", 14, "sky"), Ui.Text(L.F("Update_To", "Update to {0}", version), 13, "text", FontWeights.Medium))
+                Margin = Compact ? new Thickness(5, 0, 5, 8) : new Thickness(8, 0, 8, 8),
+                Content = Ui.H(8, Ui.Glyph("", 14, "sky"), Compact ? null : Ui.Text(L.F("Update_To", "Update to {0}", version), 13, "text", FontWeights.Medium))
             };
             Ui.Tip(row, L.F("Update_Available", "A new version of {0} is available", PullYard.Core.AppInfo.DisplayName));
+            Ui.Named(row, L.F("Update_To", "Update to {0}", version));
             row.Click += (_, _) => app.Updater.Present();
             footer.Children.Add(row);
         }
         if (app.RateLimitedUntil is { } until)
         {
             var text = Ui.Text(L.F("RateLimit_Paused", "Rate limited — live updates resume at {0}", until.ToLocalTime().ToString("t", Fmt.Culture)), 12, "muted", wrap: true);
-            var row = Ui.Columns((Ui.Glyph("\uE823", 13, "amber"), Ui.Auto), (text, Ui.Star));
+            var row = Ui.Columns((Ui.Glyph("\uE823", 13, "amber"), Ui.Auto), (Compact ? null : text, Ui.Star));
             row.ColumnSpacing = 8;
             row.Margin = new Thickness(14, 0, 10, 8);
+            if (Compact) Ui.Named(row, text.Text);
             Ui.Tip(row, L.F("RateLimit_ProviderHint", "{0} rate limit reached. Live polling and refreshes are paused until the limit resets.", app.Provider.Title()));
             footer.Children.Add(row);
         }
         if (app.User is { } user)
         {
             footer.Children.Add(Ui.Line());
-            footer.Children.Add(new AccountFooter(user.Name ?? user.Login, app.GitAccount?.Subtitle ?? "@" + user.Login, user.AvatarUrl));
+            footer.Children.Add(new AccountFooter(user.Name ?? user.Login, app.GitAccount?.Subtitle ?? "@" + user.Login, user.AvatarUrl, Compact));
         }
     }
 
@@ -482,10 +707,18 @@ public sealed class ShellView : Grid
         var s = app.Section;
         if (!force && shownSection == s.Key) return;
         shownSection = s.Key;
-        SetListVisible(s.Kind != SectionKind.Overview);
+        SetListVisible(s.Kind is not (SectionKind.Overview or SectionKind.Jira));
         if (s.Kind == SectionKind.Overview)
         {
             ShowOverview();
+            return;
+        }
+        if (s.Kind == SectionKind.Jira)
+        {
+            App.MainWindow?.SetSubtitle(s.Title);
+            jiraView ??= new JiraBoardView();
+            TextZoom.ApplyWhenLoaded(jiraView);
+            detailHost.Content = jiraView;
             return;
         }
         if (app.Forge is not null)
@@ -498,6 +731,7 @@ public sealed class ShellView : Grid
             SectionKind.Notifications => new NotificationsView(),
             SectionKind.Prs => new SearchListView(s.Title, "pr", s.Pr.Query(), false),
             SectionKind.MyPrsByRepo => new SearchListView(s.Title, "pr", PRFilter.Mine.Query(), true),
+            SectionKind.AllPrs => new AllPrsView(),
             SectionKind.Stacks => new StacksView(),
             SectionKind.Issues => new SearchListView(s.Title, "issue", s.Issue.Query(), false),
             SectionKind.Repos => new ReposView(),
@@ -589,7 +823,7 @@ public sealed class ShellView : Grid
 
     private void ShowForgeDetail()
     {
-        if (app.Forge is null || app.Section.Kind is SectionKind.Claude or SectionKind.Overview) return;
+        if (app.Forge is null || app.Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira) return;
         if (app.ForgeSelection is { IsPR: true } pr && app.ForgeReviews)
         {
             app.Select(Route.Pr(pr.Ref));
@@ -616,7 +850,7 @@ public sealed class ShellView : Grid
             ShowForgeDetail();
             return;
         }
-        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview) return;
+        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira) return;
         detailHost.Content = new EmptyHarbor("detail-empty", L.T("Detail_EmptyTitle", "Nothing open yet"), L.T("Detail_Empty", "Select a pull request, issue or project"), new[]
         {
             ("Ctrl+L", L.T("Detail_HintLink", "Open by link")),
@@ -627,7 +861,7 @@ public sealed class ShellView : Grid
 
     private void OnRoute(Route route, bool push)
     {
-        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview || (app.Forge is not null && !app.ForgeReviews)) return;
+        if (app.Section.Kind is SectionKind.Claude or SectionKind.Overview or SectionKind.Jira || (app.Forge is not null && !app.ForgeReviews)) return;
         if (!push) stack.Clear();
         if (stack.Count > 0 && stack[^1].Route == route) return;
         if (!goingForward) history.Navigated();
@@ -643,7 +877,11 @@ public sealed class ShellView : Grid
 
     public bool IsPaneOpen => nav.IsPaneOpen;
 
-    public void TogglePane() => nav.IsPaneOpen = !nav.IsPaneOpen;
+    public void TogglePane()
+    {
+        if (IsWide) layout.Rail = !layout.Rail;
+        else nav.IsPaneOpen = !nav.IsPaneOpen;
+    }
 
     public bool CanGoBack => stack.Count > 1;
 
@@ -651,7 +889,7 @@ public sealed class ShellView : Grid
 
     private bool goingForward;
 
-    public bool CanGoForward => history.CanGoForward && stack.Count > 0 && app.Section.Kind != SectionKind.Claude && app.Forge is null;
+    public bool CanGoForward => history.CanGoForward && stack.Count > 0 && app.Section.Kind is not (SectionKind.Claude or SectionKind.Jira) && app.Forge is null;
 
     public void GoForward()
     {
@@ -669,7 +907,7 @@ public sealed class ShellView : Grid
 
     public void GoBack()
     {
-        if (stack.Count <= 1 || app.Section.Kind == SectionKind.Claude) return;
+        if (stack.Count <= 1 || app.Section.Kind is SectionKind.Claude or SectionKind.Jira) return;
         history.WentBack(stack[^1].Route);
         stack.RemoveAt(stack.Count - 1);
         TextZoom.ApplyWhenLoaded(stack[^1].View);
