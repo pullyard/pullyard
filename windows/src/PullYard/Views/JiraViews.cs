@@ -1,5 +1,6 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -16,15 +17,15 @@ namespace PullYard.Views;
 
 public static class JiraService
 {
-    public static JiraConnections Connections { get; } = Create();
+    private static readonly string Fixture = Program.SmokeTour ? AppInfo.Env("TOUR_JIRA") : "";
 
-    private static JiraConnections Create()
-    {
-        var fixture = Program.SmokeTour ? AppInfo.Env("TOUR_JIRA") : "";
-        return fixture.Length > 0 && File.Exists(fixture)
-            ? new JiraConnections(new Settings(Path.Combine(Path.GetTempPath(), $"pullyard-tour-jira-{Guid.NewGuid():N}.json")), new JiraFixtureVault(), new HttpClient(new JiraFixture(fixture)))
-            : new JiraConnections(Settings.Shared, new CredentialVault());
-    }
+    public static bool IsFixture { get; } = Fixture.Length > 0 && File.Exists(Fixture);
+
+    public static Settings Prefs { get; } = IsFixture ? new Settings(Path.Combine(Path.GetTempPath(), $"pullyard-tour-jira-{Guid.NewGuid():N}.json")) : Settings.Shared;
+
+    public static JiraConnections Connections { get; } = IsFixture
+        ? new JiraConnections(Prefs, new JiraFixtureVault(), new HttpClient(new JiraTourHold(new JiraFixture(Fixture))))
+        : new JiraConnections(Prefs, new CredentialVault());
 
     public const string TicketGlyph = "\uE8EC";
 
@@ -433,6 +434,13 @@ public static class JiraUi
         return button;
     }
 
+    public static FrameworkElement Face(string name, string? avatar, double size)
+    {
+        var face = string.IsNullOrEmpty(avatar) ? new PersonPicture { Width = size, Height = size, DisplayName = name, VerticalAlignment = VerticalAlignment.Center } : Ui.Avatar(avatar, size);
+        AutomationProperties.SetAccessibilityView(face, AccessibilityView.Raw);
+        return face;
+    }
+
     public static void Announce(FrameworkElement source, string text)
     {
         var peer = FrameworkElementAutomationPeer.FromElement(source) ?? FrameworkElementAutomationPeer.CreatePeerForElement(source);
@@ -478,7 +486,7 @@ public static class JiraUi
         return meta;
     }
 
-    private static Border MetaChip(string tooltip, params UIElement?[] children)
+    public static Border MetaChip(string tooltip, params UIElement?[] children)
     {
         var chip = new Border
         {
@@ -492,7 +500,7 @@ public static class JiraUi
         return chip;
     }
 
-    private static TextBlock MetaText(string text)
+    public static TextBlock MetaText(string text)
     {
         var t = Ui.Text(text, 12, "muted");
         t.MaxWidth = 220;
@@ -697,7 +705,7 @@ public sealed class JiraTab : Grid
             open.Remove(key);
             Render();
         };
-        var card = new JiraIssueCard(issue, isManual, () => Unlink(key), isManual ? null : () => Hide(key), collapse, Moved, next => Open(next, issue.ConnectionId, key).Forget(), url => OpenLink(url, issue.ConnectionId, key), expanded.Contains(issue.Url), on =>
+        var card = new JiraIssueCard(issue, isManual, () => Unlink(key), isManual ? null : () => Hide(key), collapse, Updated, next => Open(next, issue.ConnectionId, key).Forget(), url => OpenLink(url, issue.ConnectionId, key), expanded.Contains(issue.Url), on =>
         {
             if (on) expanded.Add(issue.Url);
             else expanded.Remove(issue.Url);
@@ -728,12 +736,6 @@ public sealed class JiraTab : Grid
     }
 
     private JiraIssueCard? CardFor(string? key) => key is not null && cards.TryGetValue(key, out var hit) ? hit.Card : null;
-
-    private void Moved(JiraIssue updated)
-    {
-        Updated(updated);
-        JiraDetailDialog.Update(updated);
-    }
 
     private void Updated(JiraIssue updated)
     {
@@ -915,7 +917,7 @@ public sealed class JiraIssueCard : Grid
             if (status is null || status.Moving) return;
             status.Moving = true;
             JiraUi.ShowError(error, null);
-            var (updated, failure) = await JiraMove.Run(issue, transition);
+            var (updated, failure) = await JiraMove.Run(issue, transition, XamlRoot);
             status.Moving = false;
             if (updated is not null) onChange(updated);
             else if (IsLoaded) JiraUi.ShowError(error, failure);
@@ -960,59 +962,6 @@ public sealed class JiraIssueCard : Grid
         }
         stack.Children.Add(Ui.Columns((actions, Ui.Star), (unlink, Ui.Auto)));
         Children.Add(stack);
-    }
-}
-
-public static class JiraMove
-{
-    private static readonly HashSet<string> running = new();
-
-    public static event Action<string>? Changed;
-
-    public static event Action<JiraIssue>? Moved;
-
-    public static bool IsRunning(JiraIssue issue) => running.Contains(issue.Url);
-
-    public static JiraClient? Client(JiraIssue issue) =>
-        JiraService.Connections.ClientFor(issue);
-
-    public static async Task<(JiraIssue? Updated, string? Error)> Run(JiraIssue issue, JiraTransition transition)
-    {
-        if (Client(issue) is not { } client) return (null, Unavailable(issue));
-        if (!running.Add(issue.Url)) return (null, null);
-        Changed?.Invoke(issue.Url);
-        JiraIssue? updated = null;
-        try
-        {
-            await client.Transition(issue.Key, transition.Id);
-            updated = issue with { Status = transition.To, StatusCategory = transition.ToCategory };
-            var fresh = (await client.Issue(issue.Key)).WithConnection(issue.ConnectionId);
-            if (fresh.Url == issue.Url) updated = fresh;
-        }
-        catch (Exception e)
-        {
-            if (updated is null) return (null, JiraConnections.Explain(e, client.Base.Host));
-        }
-        finally
-        {
-            running.Remove(issue.Url);
-            Changed?.Invoke(issue.Url);
-        }
-        if (updated is not null) Moved?.Invoke(updated);
-        return (updated, null);
-    }
-
-    public static void Toast(JiraIssue issue, string? error)
-    {
-        if (!string.IsNullOrEmpty(error) && AppViewModel.Shared.Phase == Phase.LoggedIn) ShellView.Toast($"{issue.Key}: {error}", true);
-    }
-
-    public static string Unavailable(JiraIssue issue)
-    {
-        if (JiraService.Connections.Connection(issue.ConnectionId) is { BaseUrl: { } url } connection && JiraAuth.BaseString(url) == issue.SiteBase)
-            return $"{connection.Name} has no token. Reconnect it in Settings → Jira.";
-        var host = Uri.TryCreate(issue.Url, UriKind.Absolute, out var address) ? address.Host : issue.SiteBase;
-        return L.F("Jira_NoAccessSite", "{0} isn’t one of your connected Jira sites. You can add it in Settings → Jira.", host);
     }
 }
 
@@ -1195,6 +1144,7 @@ public sealed class JiraMergeFollowUp : Grid
                 subscribed = true;
                 account.Changed += OnAccount;
                 JiraMove.Moved += OnMoved;
+                JiraMove.Changed += OnLock;
             }
             Reload();
         };
@@ -1204,7 +1154,13 @@ public sealed class JiraMergeFollowUp : Grid
             subscribed = false;
             account.Changed -= OnAccount;
             JiraMove.Moved -= OnMoved;
+            JiraMove.Changed -= OnLock;
         };
+    }
+
+    private void OnLock(string url)
+    {
+        if (url != working && issues.Values.Any(i => i.Url == url)) Render();
     }
 
     private void OnMoved(JiraIssue updated)
@@ -1303,7 +1259,7 @@ public sealed class JiraMergeFollowUp : Grid
             {
                 var move = Ui.Button(working == issue.Url ? L.T("Jira_FollowUpMoving", "Moving…") : L.F("Jira_FollowUpMove", "Move to {0}", t.To), () => Move(issue, t).Forget(), accent: true);
                 move.Padding = new Thickness(10, 4, 10, 5);
-                move.IsEnabled = working is null;
+                move.IsEnabled = working is null && !JiraMove.IsRunning(issue);
                 buttons.Children.Add(move);
             }
             buttons.Children.Add(JiraUi.Small(L.T("Jira_Open", "Open in Jira"), "", () => LinkBrowser.Open(issue.Url)));
@@ -1332,7 +1288,7 @@ public sealed class JiraMergeFollowUp : Grid
         working = issue.Url;
         error = null;
         Render();
-        var (updated, failure) = await JiraMove.Run(issue, t);
+        var (updated, failure) = await JiraMove.Run(issue, t, XamlRoot);
         if (updated is not null)
         {
             changes.Add(updated);

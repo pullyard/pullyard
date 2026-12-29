@@ -32,7 +32,8 @@ public sealed record JiraIssue(
     bool IsSubtask = false,
     string? StatusId = null,
     IReadOnlyList<string>? Labels = null,
-    JiraPerson? AssigneePerson = null)
+    JiraPerson? AssigneePerson = null,
+    IReadOnlyList<string>? Attachments = null)
 {
     public string SiteBase => Url.IndexOf("/browse/", StringComparison.Ordinal) is var i && i >= 0 ? Url[..i] : Url;
 
@@ -425,7 +426,7 @@ public sealed partial class JiraClient
 
     public async Task<JiraIssue> Issue(string key, CancellationToken ct = default)
     {
-        const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,labels,parent,subtasks,issuelinks";
+        const string fields = "summary,status,issuetype,priority,assignee,reporter,description,updated,labels,parent,subtasks,issuelinks,attachment";
         var o = Parse(await Request($"/rest/api/2/issue/{Uri.EscapeDataString(key)}?fields={fields}&expand=renderedFields", ct).ConfigureAwait(false));
         if (string.IsNullOrEmpty(o.Str("key")) || o.Obj("fields") is null) throw ApiException.Unreadable("Jira", new JsonException("The work item has no key or fields"));
         return ParseIssue(o, Base);
@@ -562,7 +563,8 @@ public sealed partial class JiraClient
             IsSubtask: type.Bool("subtask") ?? type.Str("name")?.Contains("sub", StringComparison.OrdinalIgnoreCase) == true,
             StatusId: Id(status, "id"),
             Labels: f.Arr("labels") is { } labels ? labels.Strings().ToList() : null,
-            AssigneePerson: ParsePerson(assignee));
+            AssigneePerson: ParsePerson(assignee),
+            Attachments: f.Arr("attachment").Objects().Select(a => a.Str("filename")).OfType<string>().ToList() is { Count: > 0 } files ? files : null);
     }
 
     private static JiraIssue? ParseRelated(JsonObject? o, Uri baseUrl) =>

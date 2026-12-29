@@ -711,26 +711,87 @@
   <data name="Issue_ReopenShort" xml:space="preserve"><value>Reopen</value></data>
   <data name="Issue_Share" xml:space="preserve"><value>Share</value></data>
   <data name="Item_StackedOn" xml:space="preserve"><value>stacked on {0}</value></data>
+  <data name="JiraImplement_AcceptEdits" xml:space="preserve"><value>Accept edits</value></data>
+  <data name="JiraImplement_AcceptEditsDetail" xml:space="preserve"><value>Edits files, asks before commands</value></data>
+  <data name="JiraImplement_Account" xml:space="preserve"><value>Claude account</value></data>
+  <data name="JiraImplement_Ask" xml:space="preserve"><value>Ask</value></data>
+  <data name="JiraImplement_AskDetail" xml:space="preserve"><value>Asks before every edit and command</value></data>
+  <data name="JiraImplement_Auto" xml:space="preserve"><value>Auto</value></data>
+  <data name="JiraImplement_AutoDetail" xml:space="preserve"><value>Works on its own until done</value></data>
+  <data name="JiraImplement_AutoWarning" xml:space="preserve"><value>The agent acts without asking. Read the work item text first.</value></data>
+  <data name="JiraImplement_Back" xml:space="preserve"><value>Back to work item</value></data>
+  <data name="JiraImplement_CannotSend" xml:space="preserve"><value>That session can’t receive prompts. Pick a chat session.</value></data>
+  <data name="JiraImplement_Characters" xml:space="preserve"><value>{0} characters</value></data>
+  <data name="JiraImplement_ChooseFolder" xml:space="preserve"><value>Choose Folder…</value></data>
+  <data name="JiraImplement_ChooseProject" xml:space="preserve"><value>Choose a project to start</value></data>
+  <data name="JiraImplement_Creating" xml:space="preserve"><value>Creating worktree…</value></data>
+  <data name="JiraImplement_Destination" xml:space="preserve"><value>Send to</value></data>
+  <data name="JiraImplement_Dirty" xml:space="preserve"><value>Your uncommitted changes stay in {0}.</value></data>
+  <data name="JiraImplement_ExistingNote" xml:space="preserve"><value>The session keeps its folder, account and mode.</value></data>
+  <data name="JiraImplement_ExistingSession" xml:space="preserve"><value>Existing session</value></data>
+  <data name="JiraImplement_FolderMissing" xml:space="preserve"><value>That folder is no longer there. Choose another project.</value></data>
+  <data name="JiraImplement_Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="JiraImplement_NewSession" xml:space="preserve"><value>New session</value></data>
+  <data name="JiraImplement_PickSession" xml:space="preserve"><value>Choose a session</value></data>
+  <data name="JiraImplement_Place" xml:space="preserve"><value>Added at the end: {0}</value></data>
+  <data name="JiraImplement_Plan" xml:space="preserve"><value>Plan</value></data>
+  <data name="JiraImplement_PlanDetail" xml:space="preserve"><value>Reads and plans first, then asks</value></data>
+  <data name="JiraImplement_Project" xml:space="preserve"><value>Project</value></data>
+  <data name="JiraImplement_Prompt" xml:space="preserve"><value>Prompt</value></data>
+  <data name="JiraImplement_Recent" xml:space="preserve"><value>Recent projects</value></data>
+  <data name="JiraImplement_Start" xml:space="preserve"><value>Start session</value></data>
+  <data name="JiraImplement_StartTip" xml:space="preserve"><value>Start session (Ctrl+Enter)</value></data>
+  <data name="JiraImplement_Template" xml:space="preserve"><value>Template</value></data>
+  <data name="JiraImplement_TemplateTip" xml:space="preserve"><value>Put the original text back</value></data>
+  <data name="JiraImplement_TerminalNote" xml:space="preserve"><value>Terminal sessions can’t receive prompts from here</value></data>
+  <data name="JiraImplement_Worktree" xml:space="preserve"><value>Work in a new git worktree</value></data>
+  <data name="JiraImplement_WorktreeFailed" xml:space="preserve"><value>Couldn’t create a worktree: {0}</value></data>
+  <data name="JiraImplement_WorktreeOff" xml:space="preserve"><value>The agent works right in {0}, on whatever is checked out there.</value></data>
+  <data name="JiraImplement_WorktreeOn" xml:space="preserve"><value>A separate checkout on a new claude/{slug}-… branch, so your current work stays untouched.</value></data>
+  <data name="Jira_Active" xml:space="preserve"><value>Active</value></data>
+  <data name="Jira_ActiveSprint" xml:space="preserve"><value>Active sprint</value></data>
+  <data name="Jira_ActiveSprints" xml:space="preserve"><value>Active Sprints</value></data>
   <data name="Jira_AddConnection" xml:space="preserve"><value>Add Jira connection</value></data>
+  <data name="Jira_AddDescription" xml:space="preserve"><value>Add description</value></data>
   <data name="Jira_AddRule" xml:space="preserve"><value>Add rule</value></data>
+  <data name="Jira_AllAssignees" xml:space="preserve"><value>All assignees</value></data>
   <data name="Jira_AllOf" xml:space="preserve"><value>All of {0}</value></data>
   <data name="Jira_AllOfOwner" xml:space="preserve"><value>All of {0}</value></data>
   <data name="Jira_Assignee" xml:space="preserve"><value>Assignee</value></data>
   <data name="Jira_Automatic" xml:space="preserve"><value>Automatic</value></data>
   <data name="Jira_BackTip" xml:space="preserve"><value>Back to {0} (Esc)</value></data>
   <data name="Jira_BackTo" xml:space="preserve"><value>Back to {0} {1}</value></data>
+  <data name="Jira_Backlog" xml:space="preserve"><value>Backlog</value></data>
+  <data name="Jira_BacklogEmpty" xml:space="preserve"><value>Your backlog is empty</value></data>
+  <data name="Jira_BacklogFailed" xml:space="preserve"><value>Couldn’t load the backlog</value></data>
+  <data name="Jira_BoardEmpty" xml:space="preserve"><value>Nothing on this board</value></data>
+  <data name="Jira_BoardEmptyHint" xml:space="preserve"><value>This board has no open work items.</value></data>
+  <data name="Jira_BoardFailed" xml:space="preserve"><value>Couldn’t load the board</value></data>
+  <data name="Jira_BoardLimit" xml:space="preserve"><value>Showing the first 1,000 work items.</value></data>
+  <data name="Jira_BoardTab" xml:space="preserve"><value>Board</value></data>
   <data name="Jira_ByKey" xml:space="preserve"><value>Jira: by key</value></data>
   <data name="Jira_ByProjectKey" xml:space="preserve"><value>By project key</value></data>
   <data name="Jira_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Jira_ChangeAssignee" xml:space="preserve"><value>Change assignee</value></data>
+  <data name="Jira_ChangePriority" xml:space="preserve"><value>Change priority</value></data>
+  <data name="Jira_ChangeReporter" xml:space="preserve"><value>Change reporter</value></data>
+  <data name="Jira_ChangeSprint" xml:space="preserve"><value>Change sprint</value></data>
   <data name="Jira_ChangeStatus" xml:space="preserve"><value>Change status</value></data>
   <data name="Jira_Children" xml:space="preserve"><value>Child work items</value></data>
   <data name="Jira_ChildrenFailed" xml:space="preserve"><value>Couldn’t load all child work items.</value></data>
   <data name="Jira_ChildrenLimit" xml:space="preserve"><value>Showing the first {0} child work items.</value></data>
+  <data name="Jira_ChooseBoard" xml:space="preserve"><value>Choose a board</value></data>
+  <data name="Jira_ClearList" xml:space="preserve"><value>Clear</value></data>
+  <data name="Jira_ClearPeople" xml:space="preserve"><value>Clear assignee filter</value></data>
   <data name="Jira_Close" xml:space="preserve"><value>Close</value></data>
   <data name="Jira_CloseTip" xml:space="preserve"><value>Close (Esc)</value></data>
   <data name="Jira_Collapse" xml:space="preserve"><value>Collapse</value></data>
+  <data name="Jira_ColumnsUnknown" xml:space="preserve"><value>Jira didn’t send this board’s columns, so cards are grouped by status and can’t be moved here.</value></data>
+  <data name="Jira_Conflict" xml:space="preserve"><value>Someone changed this description in Jira while you were editing.</value></data>
   <data name="Jira_Connect" xml:space="preserve"><value>Connect</value></data>
+  <data name="Jira_ConnectBoardHint" xml:space="preserve"><value>Add a Jira account in Settings → Jira to see your boards here.</value></data>
   <data name="Jira_ConnectHint" xml:space="preserve"><value>Connect Jira to see the ticket for a pull request and move it between statuses. Your API token stays in Windows Credential Manager.</value></data>
+  <data name="Jira_ConnectTitle" xml:space="preserve"><value>Connect Jira</value></data>
   <data name="Jira_Connected" xml:space="preserve"><value>Connected</value></data>
   <data name="Jira_ConnectionMenu" xml:space="preserve"><value>{0} options</value></data>
   <data name="Jira_Copied" xml:space="preserve"><value>Copied</value></data>
@@ -738,20 +799,37 @@
   <data name="Jira_CopyKeyMenu" xml:space="preserve"><value>Copy Key</value></data>
   <data name="Jira_CopyKeyTip" xml:space="preserve"><value>Copy the work item key</value></data>
   <data name="Jira_CopyLink" xml:space="preserve"><value>Copy link</value></data>
+  <data name="Jira_CopyLinkMenu" xml:space="preserve"><value>Copy Link</value></data>
+  <data name="Jira_CopyMine" xml:space="preserve"><value>Copy My Text</value></data>
+  <data name="Jira_CountsTip" xml:space="preserve"><value>To do · In progress · Done</value></data>
   <data name="Jira_CreateToken" xml:space="preserve"><value>Create an API token at id.atlassian.com</value></data>
+  <data name="Jira_Current" xml:space="preserve"><value>Current value</value></data>
   <data name="Jira_Description" xml:space="preserve"><value>Description</value></data>
+  <data name="Jira_Discard" xml:space="preserve"><value>Discard</value></data>
+  <data name="Jira_DiscardChanges" xml:space="preserve"><value>Discard your changes?</value></data>
+  <data name="Jira_DismissError" xml:space="preserve"><value>Close</value></data>
   <data name="Jira_DoneOf" xml:space="preserve"><value>{0} of {1} done</value></data>
+  <data name="Jira_DropHere" xml:space="preserve"><value>Drop to move here</value></data>
   <data name="Jira_Edit" xml:space="preserve"><value>Edit…</value></data>
+  <data name="Jira_EditDescription" xml:space="preserve"><value>Edit description</value></data>
+  <data name="Jira_EditText" xml:space="preserve"><value>Edit</value></data>
   <data name="Jira_EmailPlaceholder" xml:space="preserve"><value>Atlassian account email (empty for a Data Center token)</value></data>
+  <data name="Jira_Expand" xml:space="preserve"><value>Expand</value></data>
+  <data name="Jira_FilterPeople" xml:space="preserve"><value>Filter people</value></data>
   <data name="Jira_FollowUpMove" xml:space="preserve"><value>Move to {0}</value></data>
   <data name="Jira_FollowUpMoved" xml:space="preserve"><value>{0} moved to {1}</value></data>
   <data name="Jira_FollowUpMoving" xml:space="preserve"><value>Moving…</value></data>
   <data name="Jira_FollowUpNotNow" xml:space="preserve"><value>Not now</value></data>
   <data name="Jira_FollowUpStill" xml:space="preserve"><value>is still {0}</value></data>
   <data name="Jira_ForRepo" xml:space="preserve"><value>Jira for {0}</value></data>
+  <data name="Jira_Formatting" xml:space="preserve"><value>Jira formatting: *bold*, # numbered, * bullet, h3. heading</value></data>
+  <data name="Jira_FormattingLoss" xml:space="preserve"><value>Mentions, images and panels may be lost when you save here.</value></data>
   <data name="Jira_Hide" xml:space="preserve"><value>Hide</value></data>
   <data name="Jira_HideOnPr" xml:space="preserve"><value>Hide on this pull request</value></data>
   <data name="Jira_HideTip" xml:space="preserve"><value>Hide this work item on this pull request</value></data>
+  <data name="Jira_Implement" xml:space="preserve"><value>Implement with agent</value></data>
+  <data name="Jira_ImplementMenu" xml:space="preserve"><value>Implement with Agent…</value></data>
+  <data name="Jira_KeepEditing" xml:space="preserve"><value>Keep Editing</value></data>
   <data name="Jira_KeyPlaceholder" xml:space="preserve"><value>Work item key, like ABC-123</value></data>
   <data name="Jira_Link" xml:space="preserve"><value>Link</value></data>
   <data name="Jira_LinkATicket" xml:space="preserve"><value>Link a work item</value></data>
@@ -761,23 +839,51 @@
   <data name="Jira_LinkedMany" xml:space="preserve"><value>{0} linked work items</value></data>
   <data name="Jira_LinkedOne" xml:space="preserve"><value>1 linked work item</value></data>
   <data name="Jira_Loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="Jira_LoadingBacklog" xml:space="preserve"><value>Loading backlog</value></data>
+  <data name="Jira_LoadingBoard" xml:space="preserve"><value>Loading board</value></data>
   <data name="Jira_LoadingDetails" xml:space="preserve"><value>Loading work item details</value></data>
+  <data name="Jira_MoveButton" xml:space="preserve"><value>Move</value></data>
+  <data name="Jira_MoveDown" xml:space="preserve"><value>Move Down</value></data>
+  <data name="Jira_MoveKey" xml:space="preserve"><value>Move {0} to</value></data>
+  <data name="Jira_MoveKeyTo" xml:space="preserve"><value>Move {0} to {1}</value></data>
   <data name="Jira_MoveTo" xml:space="preserve"><value>Move to</value></data>
+  <data name="Jira_MoveUp" xml:space="preserve"><value>Move Up</value></data>
   <data name="Jira_NamePlaceholder" xml:space="preserve"><value>Name, e.g. Work</value></data>
   <data name="Jira_NeedsToken" xml:space="preserve"><value>Needs a new token</value></data>
   <data name="Jira_NoAccess" xml:space="preserve"><value>You don’t have access to {0}</value></data>
   <data name="Jira_NoAccessConnected" xml:space="preserve"><value>Your Jira account on {0} can’t view this work item, or it no longer exists.</value></data>
   <data name="Jira_NoAccessSite" xml:space="preserve"><value>{0} isn’t one of your connected Jira sites. You can add it in Settings → Jira.</value></data>
+  <data name="Jira_NoBacklog" xml:space="preserve"><value>No backlog</value></data>
+  <data name="Jira_NoBacklogHint" xml:space="preserve"><value>This board doesn’t use a backlog.</value></data>
+  <data name="Jira_NoBoards" xml:space="preserve"><value>No boards</value></data>
+  <data name="Jira_NoBoardsHint" xml:space="preserve"><value>This Jira account has no boards you can see.</value></data>
+  <data name="Jira_NoMatches" xml:space="preserve"><value>No work items match your filter.</value></data>
+  <data name="Jira_NoPriority" xml:space="preserve"><value>No priority</value></data>
+  <data name="Jira_NoReporter" xml:space="preserve"><value>No reporter</value></data>
+  <data name="Jira_NoSprint" xml:space="preserve"><value>No active sprint</value></data>
+  <data name="Jira_NoSprintHint" xml:space="preserve"><value>Start one in Jira, or check Backlog for what’s planned.</value></data>
   <data name="Jira_NoTicket" xml:space="preserve"><value>No Jira work item on this pull request</value></data>
   <data name="Jira_NoTicketHint" xml:space="preserve"><value>PullYard looks for keys like ABC-123 in the title, branch name and description.</value></data>
   <data name="Jira_NoTransitions" xml:space="preserve"><value>No transitions available</value></data>
+  <data name="Jira_NobodyMatches" xml:space="preserve"><value>Nobody matches</value></data>
+  <data name="Jira_NothingHere" xml:space="preserve"><value>Nothing here</value></data>
+  <data name="Jira_NothingMatches" xml:space="preserve"><value>Nothing here matches the filter</value></data>
+  <data name="Jira_OnlyPerson" xml:space="preserve"><value>Only {0}</value></data>
   <data name="Jira_Open" xml:space="preserve"><value>Open in Jira</value></data>
+  <data name="Jira_OpenBacklog" xml:space="preserve"><value>Open Backlog</value></data>
+  <data name="Jira_OpenBoard" xml:space="preserve"><value>Open Board in Jira</value></data>
+  <data name="Jira_OpenCard" xml:space="preserve"><value>Open</value></data>
   <data name="Jira_OpenItem" xml:space="preserve"><value>Open work item</value></data>
   <data name="Jira_OpenKey" xml:space="preserve"><value>Open {0}</value></data>
   <data name="Jira_OpenParent" xml:space="preserve"><value>Open the parent work item</value></data>
   <data name="Jira_OpenParentType" xml:space="preserve"><value>Open the parent {0}</value></data>
+  <data name="Jira_OpenSettings" xml:space="preserve"><value>Open Settings</value></data>
+  <data name="Jira_OutOfSprint" xml:space="preserve"><value>out of any sprint</value></data>
+  <data name="Jira_Overwrite" xml:space="preserve"><value>Overwrite</value></data>
   <data name="Jira_ParentName" xml:space="preserve"><value>Parent {0}, {1}</value></data>
+  <data name="Jira_ParentTip" xml:space="preserve"><value>Parent: {0} · {1}</value></data>
   <data name="Jira_Priority" xml:space="preserve"><value>Priority</value></data>
+  <data name="Jira_PriorityIs" xml:space="preserve"><value>Priority: {0}</value></data>
   <data name="Jira_Reconnect" xml:space="preserve"><value>Reconnect with a new token…</value></data>
   <data name="Jira_RefreshProjects" xml:space="preserve"><value>Refresh projects</value></data>
   <data name="Jira_Reload" xml:space="preserve"><value>Reload from Jira</value></data>
@@ -794,20 +900,42 @@
   <data name="Jira_Rules" xml:space="preserve"><value>Rules</value></data>
   <data name="Jira_RulesHint" xml:space="preserve"><value>Tickets go to the site that owns their project key. A rule sends every ticket of a repository or organization to one connection.</value></data>
   <data name="Jira_SameAsOwner" xml:space="preserve"><value>Same as owner ({0})</value></data>
+  <data name="Jira_SaveTip" xml:space="preserve"><value>Save (Ctrl+Enter)</value></data>
+  <data name="Jira_Saving" xml:space="preserve"><value>Saving…</value></data>
+  <data name="Jira_SearchBacklog" xml:space="preserve"><value>Search backlog</value></data>
+  <data name="Jira_SearchBoard" xml:space="preserve"><value>Search board</value></data>
+  <data name="Jira_SearchPeople" xml:space="preserve"><value>Search people</value></data>
+  <data name="Jira_SectionLimit" xml:space="preserve"><value>Showing the first {0} work items.</value></data>
+  <data name="Jira_Selected" xml:space="preserve"><value>Selected</value></data>
   <data name="Jira_ShowDetails" xml:space="preserve"><value>Show details</value></data>
+  <data name="Jira_ShowEveryone" xml:space="preserve"><value>Show Everyone</value></data>
+  <data name="Jira_ShowEveryoneTip" xml:space="preserve"><value>Show everyone</value></data>
   <data name="Jira_ShowHiddenMany" xml:space="preserve"><value>Show {0} hidden work items</value></data>
   <data name="Jira_ShowHiddenOne" xml:space="preserve"><value>Show 1 hidden work item</value></data>
   <data name="Jira_ShowLess" xml:space="preserve"><value>Show less</value></data>
   <data name="Jira_ShowMore" xml:space="preserve"><value>Show more</value></data>
   <data name="Jira_SitePlaceholder" xml:space="preserve"><value>Jira address — acme.atlassian.net</value></data>
+  <data name="Jira_Sprint" xml:space="preserve"><value>Sprint</value></data>
+  <data name="Jira_SprintEmpty" xml:space="preserve"><value>Plan this sprint by dragging work items here</value></data>
+  <data name="Jira_SprintEnds" xml:space="preserve"><value>Ends {0}</value></data>
+  <data name="Jira_SprintEndsNote" xml:space="preserve"><value>ends {0}</value></data>
   <data name="Jira_Subtasks" xml:space="preserve"><value>Subtasks</value></data>
+  <data name="Jira_SubtasksDone" xml:space="preserve"><value>{0} of {1} subtasks done</value></data>
   <data name="Jira_Title" xml:space="preserve"><value>Jira</value></data>
   <data name="Jira_TokenKeep" xml:space="preserve"><value>API token (leave empty to keep the current one)</value></data>
   <data name="Jira_TokenPlaceholder" xml:space="preserve"><value>API token</value></data>
   <data name="Jira_TryAgain" xml:space="preserve"><value>Try again</value></data>
+  <data name="Jira_TryAgainButton" xml:space="preserve"><value>Try Again</value></data>
   <data name="Jira_Unassigned" xml:space="preserve"><value>Unassigned</value></data>
   <data name="Jira_Unlink" xml:space="preserve"><value>Unlink</value></data>
+  <data name="Jira_Unmapped" xml:space="preserve"><value>{0} work items have a status that isn’t on this board.</value></data>
+  <data name="Jira_UnmappedOne" xml:space="preserve"><value>1 work item has a status that isn’t on this board.</value></data>
   <data name="Jira_UpdatedTip" xml:space="preserve"><value>Updated</value></data>
+  <data name="Jira_VisibleOf" xml:space="preserve"><value>({0} of {1} work items)</value></data>
+  <data name="Jira_WorkItemOne" xml:space="preserve"><value>(1 work item)</value></data>
+  <data name="Jira_WorkItems" xml:space="preserve"><value>({0} work items)</value></data>
+  <data name="Jira_You" xml:space="preserve"><value>you</value></data>
+  <data name="Jira_YouField" xml:space="preserve"><value>You</value></data>
   <data name="Link_GitHubOnForge" xml:space="preserve"><value>This link opens a GitHub item. Switch to a GitHub account to view it.</value></data>
   <data name="List_LoadMoreFailed" xml:space="preserve"><value>Couldn’t load more results</value></data>
   <data name="List_LoadingMore" xml:space="preserve"><value>Loading more…</value></data>

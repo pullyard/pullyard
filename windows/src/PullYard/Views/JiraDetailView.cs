@@ -48,7 +48,9 @@ public sealed class JiraDescription : Grid
     private readonly Action<bool> onExpand;
     private bool expanded;
 
-    public JiraDescription(string description, Action<string> onLink, bool expanded, Action<bool> onExpand)
+    public HyperlinkButton? Edit { get; }
+
+    public JiraDescription(string description, Action<string> onLink, bool expanded, Action<bool> onExpand, Action? onEdit = null, bool canEdit = true)
     {
         this.expanded = expanded;
         this.onExpand = onExpand;
@@ -80,7 +82,15 @@ public sealed class JiraDescription : Grid
         Background = Palette.Brush("sunken");
         CornerRadius = new CornerRadius(10);
         Padding = new Thickness(12);
-        Children.Add(Ui.V(6, heading, text, more));
+        if (onEdit is null)
+        {
+            Children.Add(Ui.V(6, heading, text, more));
+            return;
+        }
+        Edit = Ui.Link(L.T("Jira_EditText", "Edit"), onEdit);
+        Edit.IsEnabled = canEdit;
+        Ui.Named(Edit, L.T("Jira_EditDescription", "Edit description"));
+        Children.Add(Ui.V(6, Ui.Columns((heading, Ui.Star), (Edit, Ui.Auto)), text, more));
     }
 
     private void Toggle()
@@ -290,7 +300,7 @@ public static class JiraRelated
     }
 }
 
-public sealed class JiraDetailDialog : Grid
+public sealed class JiraDetailDialog : Grid, IJiraFieldHost
 {
     private const double MaxDialogWidth = 920;
     private const double WindowMargin = 32;
@@ -314,11 +324,21 @@ public sealed class JiraDetailDialog : Grid
         public string? MoveError { get; set; }
         public bool MoveErrorUnseen { get; set; }
         public bool Expanded { get; set; }
+        public JiraEditInfo? Edit { get; set; }
+        public string? EditError { get; set; }
+        public int EditVersion { get; set; }
+        public JiraFieldId? Saving { get; set; }
+        public JiraDescriptionEditor? Editor { get; set; }
+        public JiraImplementView? Form { get; set; }
 
+        public bool Locked => Moving || Saving is not null || JiraMove.IsRunning(Issue);
+        public bool HasDraft => Editor?.Changed == true;
         public bool Loaded => Detail?.State == JiraDetailState.Loaded;
         public bool NoAccess => Detail?.State == JiraDetailState.NoAccess;
         public bool Failed => Detail?.State == JiraDetailState.Failed;
     }
+
+    private sealed record Page(FrameworkElement View, Action Back, Action Focus, string Title);
 
     private static JiraDetailDialog? current;
 
@@ -345,6 +365,14 @@ public sealed class JiraDetailDialog : Grid
     private readonly Border childrenHost = new();
     private readonly Border linksHost = new();
     private readonly Border footer = new();
+    private readonly Grid main = new() { RowSpacing = 14 };
+    private readonly Border pageHost = new() { Visibility = Visibility.Collapsed };
+    private readonly List<Page> pages = new();
+    private readonly bool implement;
+    private bool startImplement;
+    private Page? discard;
+    private JiraFieldsPage? asking;
+    private WrapPanel? chips;
     private Button? noAccessClose;
     private Entry shown;
     private Entry? rendered;
@@ -358,9 +386,12 @@ public sealed class JiraDetailDialog : Grid
 
     public static void CloseOpen() => current?.Close();
 
-    public static void Update(JiraIssue updated) => current?.Apply(updated);
+    internal static void EditDescription()
+    {
+        if (current is { } open) open.BeginEdit(open.shown);
+    }
 
-    public static async Task Show(XamlRoot? root, JiraIssue issue, string? preferred, Action<JiraIssue> onChange)
+    public static async Task Show(XamlRoot? root, JiraIssue issue, string? preferred, Action<JiraIssue> onChange, bool implement = false, bool startImplement = false)
     {
         while (current is { } other)
         {
@@ -372,7 +403,7 @@ public sealed class JiraDetailDialog : Grid
             await other.finished.Task;
         }
         if (root is null || AppViewModel.Shared.Phase != Phase.LoggedIn) return;
-        var view = new JiraDetailDialog(root, issue, preferred, onChange);
+        var view = new JiraDetailDialog(root, issue, preferred, onChange, implement, startImplement);
         current = view;
         try
         {
@@ -385,17 +416,19 @@ public sealed class JiraDetailDialog : Grid
         }
     }
 
-    private JiraDetailDialog(XamlRoot root, JiraIssue issue, string? preferred, Action<JiraIssue> onChange)
+    private JiraDetailDialog(XamlRoot root, JiraIssue issue, string? preferred, Action<JiraIssue> onChange, bool implement, bool startImplement)
     {
         this.root = root;
+        this.implement = implement;
+        this.startImplement = startImplement;
         this.onChange = onChange;
         trail = new JiraTrail(issue);
         shown = new Entry(issue, preferred);
         entries[issue.Url] = shown;
 
         back = JiraUi.Quiet(new Button { HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 4, 10, 5), Margin = new Thickness(-8, 0, 0, 0) });
-        back.Click += (_, _) => Back();
-        close = Ui.IconButton("\uE711", L.T("Jira_CloseTip", "Close (Esc)"), Close, "text");
+        back.Click += (_, _) => Leave(false);
+        close = Ui.IconButton("\uE711", L.T("Jira_CloseTip", "Close (Esc)"), () => Leave(true), "text");
         close.VerticalAlignment = VerticalAlignment.Center;
         Ui.Named(close, L.T("Jira_Close", "Close"));
         header = Ui.Columns((identityHost, Ui.Star), (statusHost, Ui.Auto), (close, Ui.Auto));
@@ -416,15 +449,16 @@ public sealed class JiraDetailDialog : Grid
         body.SizeChanged += (_, _) => SyncScroll();
         scroll.SizeChanged += (_, _) => SyncScroll();
 
-        RowSpacing = 14;
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         SetRow(scroll, 1);
         SetRow(footer, 2);
-        Children.Add(top);
-        Children.Add(scroll);
-        Children.Add(footer);
+        main.Children.Add(top);
+        main.Children.Add(scroll);
+        main.Children.Add(footer);
+        Children.Add(main);
+        Children.Add(pageHost);
         KeyDown += OnKey;
 
         dialog = Dialogs.Create(root, "", this, maxWidth: MaxDialogWidth);
@@ -438,6 +472,8 @@ public sealed class JiraDetailDialog : Grid
         dialog.AddHandler(PointerPressedEvent, new PointerEventHandler(OnPointer), true);
         root.Changed += OnRootChanged;
         AppViewModel.Shared.PropertyChanged += OnApp;
+        JiraMove.Moved += Apply;
+        JiraMove.Changed += OnLock;
         Fit();
     }
 
@@ -472,14 +508,94 @@ public sealed class JiraDetailDialog : Grid
 
     private void OnClosing(ContentDialog sender, ContentDialogClosingEventArgs args)
     {
-        if (!closing && trail.CanGoBack)
+        if (!closing && (trail.CanGoBack || pages.Count > 0 || HasDrafts))
         {
             args.Cancel = true;
-            Back();
+            Leave(false);
             return;
         }
         closing = true;
         stop.Cancel();
+        asking?.Give(null);
+    }
+
+    private bool HasDrafts => entries.Values.Any(e => e.HasDraft);
+
+    private void Leave(bool all)
+    {
+        if (closing) return;
+        if (pages.Count > 0)
+        {
+            pages[^1].Back();
+            return;
+        }
+        if (!all && trail.CanGoBack)
+        {
+            if (shown.HasDraft) AskDiscard(Back);
+            else Back();
+        }
+        else if (HasDrafts) AskDiscard(Close);
+        else Close();
+    }
+
+    private void AskDiscard(Action leave)
+    {
+        var from = shown;
+        var whole = !trail.CanGoBack || leave == Close;
+        Page? page = null;
+        void Stay()
+        {
+            ClosePage(page!);
+            discard = null;
+            from.Editor?.FocusText();
+        }
+        var title = Ui.Text(L.T("Jira_DiscardChanges", "Discard your changes?"), 17, "text", FontWeights.SemiBold, wrap: true);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        var keepEditing = Ui.Button(L.T("Jira_KeepEditing", "Keep Editing"), Stay, accent: true);
+        var drop = Ui.Button(L.T("Jira_Discard", "Discard"), () =>
+        {
+            foreach (var entry in entries.Values.Distinct().Where(e => whole || ReferenceEquals(e, from))) entry.Editor = null;
+            ClosePage(page!);
+            discard = null;
+            leave();
+        });
+        page = discard = new Page(Ui.V(16, title, Ui.H(8, drop, keepEditing)), Stay, () => keepEditing.Focus(FocusState.Programmatic), title.Text);
+        OpenPage(page);
+    }
+
+    private void OpenPage(Page page)
+    {
+        pages.Add(page);
+        ShowPage();
+    }
+
+    private void ClosePage(Page page)
+    {
+        if (!pages.Remove(page)) return;
+        ShowPage();
+    }
+
+    private void ShowPage()
+    {
+        var page = pages.LastOrDefault();
+        pageHost.Child = page?.View;
+        pageHost.Visibility = page is null ? Visibility.Collapsed : Visibility.Visible;
+        main.Visibility = page is null ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(dialog, page?.Title ?? Heading(shown.Issue));
+        if (!opened || closing) return;
+        UpdateLayout();
+        if (page is null)
+        {
+            FocusAnchor();
+            return;
+        }
+        page.Focus();
+        JiraUi.Announce(close, page.Title);
+    }
+
+    private void OnLock(string url)
+    {
+        if (url == shown.Issue.Url) Refresh(shown, RenderFields, whole: false);
     }
 
     private void Close()
@@ -487,7 +603,9 @@ public sealed class JiraDetailDialog : Grid
         if (closing) return;
         closing = true;
         stop.Cancel();
+        asking?.Give(null);
         (statusHost.Child as JiraStatusButton)?.Flyout?.Hide();
+        foreach (var chip in FieldButtons()) chip.Flyout?.Hide();
         dialog.Hide();
     }
 
@@ -495,6 +613,9 @@ public sealed class JiraDetailDialog : Grid
     {
         closing = true;
         stop.Cancel();
+        asking?.Give(null);
+        JiraMove.Moved -= Apply;
+        JiraMove.Changed -= OnLock;
         root.Changed -= OnRootChanged;
         AppViewModel.Shared.PropertyChanged -= OnApp;
         dialog.Opened -= OnOpened;
@@ -508,14 +629,20 @@ public sealed class JiraDetailDialog : Grid
     {
         if (e.OriginalKey == VirtualKey.Escape)
         {
-            if (!trail.CanGoBack) return;
+            if (pages.Count == 0 && shown.Editor is { Changed: false, Saving: false })
+            {
+                e.Handled = true;
+                EndEdit(shown);
+                return;
+            }
+            if (!trail.CanGoBack && pages.Count == 0 && !HasDrafts) return;
             e.Handled = true;
-            Back();
+            Leave(false);
         }
         else if (e.OriginalKey == VirtualKey.GoBack || (e.Key == VirtualKey.Left && e.KeyStatus.IsMenuKeyDown))
         {
             e.Handled = true;
-            Back();
+            if (trail.CanGoBack || pages.Count > 0) Leave(false);
         }
     }
 
@@ -523,14 +650,14 @@ public sealed class JiraDetailDialog : Grid
     {
         if (!e.GetCurrentPoint(this).Properties.IsXButton1Pressed) return;
         e.Handled = true;
-        Back();
+        if (trail.CanGoBack || pages.Count > 0) Leave(false);
     }
 
     private void Go(JiraIssue issue) => Go(issue, shown.Issue.ConnectionId);
 
     private void Go(JiraIssue issue, string? preferred)
     {
-        if (closing || issue.Url == shown.Issue.Url || !trail.Open(issue)) return;
+        if (closing || pages.Count > 0 || issue.Url == shown.Issue.Url || !trail.Open(issue)) return;
         Enter(issue, preferred);
         Arrive();
     }
@@ -566,6 +693,12 @@ public sealed class JiraDetailDialog : Grid
         if (!opened) return;
         UpdateLayout();
         scroll.ChangeView(null, 0, null, true);
+        if (pages.Count > 0)
+        {
+            pages[^1].Focus();
+            JiraUi.Announce(close, pages[^1].Title);
+            return;
+        }
         FocusAnchor();
         JiraUi.Announce(Anchor, Spoken(shown));
     }
@@ -579,6 +712,8 @@ public sealed class JiraDetailDialog : Grid
         if (entry.Loading) return heading + ". " + L.T("Jira_LoadingDetails", "Loading work item details");
         return entry.Failed ? heading + ". " + entry.Detail?.Message : heading;
     }
+
+    private IEnumerable<JiraFieldButton> FieldButtons() => chips?.Children.OfType<JiraFieldButton>() ?? Enumerable.Empty<JiraFieldButton>();
 
     private Button Anchor => back.Visibility == Visibility.Visible ? back : noAccessClose ?? close;
 
@@ -600,6 +735,7 @@ public sealed class JiraDetailDialog : Grid
         var host = Within(focused, childrenHost) ? childrenHost : Within(focused, linksHost) ? linksHost : null;
         var inText = focused is Hyperlink;
         var inside = inText || Within(focused, this);
+        var editing = shown.Editor?.Holds(focused) == true;
         var same = ReferenceEquals(rendered, entry);
         var offset = scroll.VerticalOffset;
         keep = row?.Url;
@@ -610,17 +746,20 @@ public sealed class JiraDetailDialog : Grid
         leastChildren = 0;
         leastLinks = 0;
         if (opened) UpdateLayout();
-        if (inside && (whole || !inText)) Refocus(focused, state, row, host);
+        if (inside && (whole || !inText)) Refocus(focused, state, row, host, editing);
         if (!opened || !same) return;
         UpdateLayout();
         if (inside || Math.Abs(scroll.VerticalOffset - offset) > 0.5) scroll.ChangeView(null, offset, null, true);
     }
 
-    private void Refocus(object? focused, FocusState state, JiraRelatedRow? row, Border? host)
+    private void Refocus(object? focused, FocusState state, JiraRelatedRow? row, Border? host, bool editing)
     {
-        if (Within(focused, this) && !(shown.NoAccess && ReferenceEquals(focused, close))) return;
+        if (pages.Count > 0) return;
+        if (Within(focused, this) && focused is not Control { IsEnabled: false } && !(shown.NoAccess && ReferenceEquals(focused, close))) return;
         if (row is not null && host is not null && JiraRelated.Find(host.Child, row.Url) is { } same) same.Focus(state == FocusState.Unfocused ? FocusState.Programmatic : state);
         else if (focused is JiraStatusButton && statusHost.Child is JiraStatusButton status) status.Focus(FocusState.Programmatic);
+        else if (focused is JiraFieldButton old && FieldButtons().FirstOrDefault(b => b.Field == old.Field) is { IsEnabled: true } chip) chip.Focus(state == FocusState.Unfocused ? FocusState.Programmatic : state);
+        else if (editing && shown.Editor is { } editor) editor.FocusText();
         else FocusAnchor();
     }
 
@@ -656,7 +795,145 @@ public sealed class JiraDetailDialog : Grid
         }
         Refresh(entry, RenderAll);
         if (opened && ReferenceEquals(entry, shown)) JiraUi.Announce(Anchor, Spoken(entry));
-        if (entry.Loaded) await LoadChildren(entry);
+        if (!entry.Loaded) return;
+        if (startImplement && ReferenceEquals(entry, shown))
+        {
+            startImplement = false;
+            OpenImplement(entry);
+        }
+        entry.Form?.Update(entry.Issue);
+        LoadEdit(entry).Forget();
+        await LoadChildren(entry);
+    }
+
+    private async Task LoadEdit(Entry entry)
+    {
+        if (closing || !entry.Loaded) return;
+        var version = ++entry.EditVersion;
+        if (entry.EditError is not null)
+        {
+            entry.EditError = null;
+            Refresh(entry, RenderFields);
+        }
+        JiraEditInfo? info = null;
+        string? error = null;
+        try
+        {
+            info = await JiraHub.Editor.Load(entry.Issue, JiraHub.Boards.Page, stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception e)
+        {
+            error = JiraConnections.Explain(e, new Uri(entry.Issue.Url).Host);
+        }
+        if (stop.IsCancellationRequested || version != entry.EditVersion) return;
+        entry.Edit = info;
+        entry.EditError = error;
+        if (!ReferenceEquals(entry, shown)) return;
+        if (FieldButtons().FirstOrDefault(b => b.Flyout?.IsOpen == true) is not { } busy)
+        {
+            Refresh(entry, RenderFields);
+            return;
+        }
+        void Later(object? sender, object e)
+        {
+            busy.Flyout.Closed -= Later;
+            Refresh(entry, RenderFields);
+        }
+        busy.Flyout.Closed += Later;
+    }
+
+    public async Task Save(JiraFieldId field, Func<JiraIssue, JiraEditInfo, Task<JiraEditResult>> write, Func<JiraEditInfo, JiraEditInfo> after)
+    {
+        var entry = shown;
+        var result = await Write(entry, field, write, after);
+        if (result.Outcome != JiraEditOutcome.Refused || string.IsNullOrEmpty(result.Error)) return;
+        entry.MoveError = result.Error;
+        if (closing) JiraMove.Toast(entry.Issue, result.Error);
+        else if (ReferenceEquals(entry, shown))
+        {
+            RenderStatus();
+            JiraUi.Announce(Anchor, result.Error);
+        }
+        else entry.MoveErrorUnseen = true;
+    }
+
+    private async Task<JiraEditResult> Write(Entry entry, JiraFieldId field, Func<JiraIssue, JiraEditInfo, Task<JiraEditResult>> write, Func<JiraEditInfo, JiraEditInfo> after)
+    {
+        if (closing || entry.Locked || entry.Edit is not { } info) return new JiraEditResult(JiraEditOutcome.Busy);
+        entry.Saving = field;
+        entry.MoveError = null;
+        if (ReferenceEquals(entry, shown)) RenderStatus();
+        Refresh(entry, RenderFields);
+        JiraEditResult result;
+        try
+        {
+            result = await write(entry.Issue, info);
+        }
+        finally
+        {
+            entry.Saving = null;
+        }
+        if (result.Outcome == JiraEditOutcome.Saved)
+        {
+            entry.Edit = after(entry.Edit ?? info);
+            if (result.Issue is { } updated) onChange(updated);
+        }
+        if (closing || !ReferenceEquals(entry, shown)) return result;
+        var idle = opened && pages.Count == 0 && ReferenceEquals(FocusManager.GetFocusedElement(root), Anchor);
+        Refresh(entry, RenderFields);
+        if (idle) FieldButtons().FirstOrDefault(b => b.Field == field)?.Focus(FocusState.Programmatic);
+        return result;
+    }
+
+    private void BeginEdit(Entry entry)
+    {
+        if (closing || entry.Locked || entry.Editor is not null || entry.Edit is not { CanDescribe: true } started) return;
+        entry.Editor = new JiraDescriptionEditor(entry.Issue, started, async (text, overwrite) =>
+        {
+            var result = await Write(entry, JiraFieldId.Description, (issue, _) => JiraHub.Editor.SetDescription(issue, started, text, overwrite), info => info with { Description = text });
+            if (closing) JiraMove.Toast(entry.Issue, result.Outcome == JiraEditOutcome.Conflict ? L.T("Jira_Conflict", "Someone changed this description in Jira while you were editing.") : result.Error);
+            return result;
+        }, () => EndEdit(entry));
+        Refresh(entry, RenderFields);
+        if (ReferenceEquals(entry, shown)) entry.Editor.FocusText();
+    }
+
+    private void EndEdit(Entry entry)
+    {
+        entry.Editor = null;
+        if (discard is { } page && !HasDrafts)
+        {
+            discard = null;
+            ClosePage(page);
+        }
+        Refresh(entry, RenderFields);
+        if (ReferenceEquals(entry, shown) && opened && !closing && pages.Count == 0) FocusDescription();
+    }
+
+    private void FocusDescription()
+    {
+        var target = facts.Children.OfType<JiraDescription>().FirstOrDefault()?.Edit as Control ?? facts.Children.OfType<Button>().FirstOrDefault();
+        if (target is not { IsEnabled: true } || !target.Focus(FocusState.Programmatic)) FocusAnchor();
+    }
+
+    private void OpenImplement(Entry entry)
+    {
+        if (closing || !entry.Loaded || pages.Count > 0) return;
+        Page? page = null;
+        void Return() => ClosePage(page!);
+        entry.Form ??= new JiraImplementView(entry.Issue);
+        var form = entry.Form;
+        form.OnBack = Return;
+        form.OnStarted = Close;
+        page = new Page(form, () =>
+        {
+            if (!form.Starting) Return();
+        }, form.FocusFirst, L.T("Jira_Implement", "Implement with agent"));
+        OpenPage(page);
     }
 
     private async Task LoadChildren(Entry entry)
@@ -686,39 +963,76 @@ public sealed class JiraDetailDialog : Grid
 
     private async Task Move(Entry entry, JiraTransition transition)
     {
-        if (entry.Moving || closing) return;
+        if (entry.Locked || closing) return;
         var started = changes.Version;
         entry.Moving = true;
         entry.MoveError = null;
         if (ReferenceEquals(entry, shown)) RenderStatus();
-        var (updated, failure) = await JiraMove.Run(entry.Issue, transition);
+        Refresh(entry, RenderFields, whole: false);
+        JiraIssue? updated;
+        string? failure;
+        using (var later = new JiraTransitionDialog(root))
+        {
+            (updated, failure) = await JiraMove.Run(entry.Issue, transition, question => Ask(question, later));
+        }
         entry.Moving = false;
+        CloseQuestion();
         if (updated is not null)
         {
-            var fresh = changes.Fresh(updated, started);
-            Apply(fresh);
-            onChange(fresh);
-            if (!ReferenceEquals(current, this)) Update(fresh);
+            onChange(changes.Fresh(updated, started));
+            Refresh(entry, RenderFields, whole: false);
+            if (ReferenceEquals(entry, shown) && !closing) RenderStatus();
             return;
         }
         entry.MoveError = failure;
-        entry.MoveErrorUnseen = !closing;
+        entry.MoveErrorUnseen = !closing && !string.IsNullOrEmpty(failure);
         if (closing) JiraMove.Toast(entry.Issue, failure);
         else if (ReferenceEquals(entry, shown))
         {
             RenderStatus();
+            Refresh(entry, RenderFields, whole: false);
             if (!string.IsNullOrEmpty(failure)) JiraUi.Announce(Anchor, failure);
         }
     }
 
+    private async Task<IReadOnlyDictionary<string, string>?> Ask(JiraFieldQuestion question, JiraTransitionDialog later)
+    {
+        if (closing)
+        {
+            await finished.Task;
+            return AppViewModel.Shared.Phase == Phase.LoggedIn ? await later.Ask(question) : null;
+        }
+        if (asking is { } open) return await open.Ask(question.Error);
+        var view = asking = new JiraFieldsPage(question);
+        var page = new Page(view, view.Cancel, view.FocusFirst, JiraFieldsForm.Title(question));
+        view.Tag = page;
+        var answer = view.Ask(question.Error);
+        OpenPage(page);
+        return await answer;
+    }
+
+    private void CloseQuestion()
+    {
+        if (asking is not { } view) return;
+        asking = null;
+        view.Give(null);
+        if (view.Tag is Page page) ClosePage(page);
+    }
+
     private void Apply(JiraIssue updated)
     {
+        if (closing) return;
         changes.Add(updated);
+        var again = new List<Entry>();
         var before = shown.Issue;
         var changed = false;
         foreach (var entry in entries.Values.Distinct())
         {
-            if (entry.Issue.Url == updated.Url) entry.MoveError = null;
+            if (entry.Issue.Url == updated.Url)
+            {
+                entry.MoveError = null;
+                if (entry.Loaded) again.Add(entry);
+            }
             entry.Issue = entry.Issue.Url == updated.Url ? updated : JiraFamily.Replace(entry.Issue, updated);
             if (entry.Children is { } children && children.Issues.Any(i => i.Url == updated.Url))
             {
@@ -727,20 +1041,26 @@ public sealed class JiraDetailDialog : Grid
             }
         }
         if (changed || !ReferenceEquals(before, shown.Issue)) Refresh(shown, RenderAll);
+        foreach (var entry in again)
+        {
+            entry.Form?.Update(entry.Issue);
+            LoadEdit(entry).Forget();
+        }
     }
 
     private void RenderAll()
     {
         var entry = shown;
         var issue = entry.Issue;
-        AutomationProperties.SetName(dialog, Heading(issue));
+        if (pages.Count == 0) AutomationProperties.SetName(dialog, Heading(issue));
         AutomationProperties.SetName(scroll, Heading(issue));
         rendered = shown;
         noAccessClose = null;
-        facts.Children.Clear();
         RenderBack();
         if (shown.NoAccess)
         {
+            chips = null;
+            facts.Children.Clear();
             parentHost.Child = null;
             parentHost.Visibility = Visibility.Collapsed;
             header.Visibility = Visibility.Collapsed;
@@ -762,19 +1082,7 @@ public sealed class JiraDetailDialog : Grid
 
         RenderStatus();
 
-        if (issue.Summary.Length > 0)
-        {
-            var summary = Ui.Text(issue.Summary, 17, "text", FontWeights.SemiBold, wrap: true, select: true);
-            summary.TextWrapping = TextWrapping.Wrap;
-            AutomationProperties.SetHeadingLevel(summary, AutomationHeadingLevel.Level1);
-            facts.Children.Add(summary);
-        }
-        facts.Children.Add(statusError);
-        var complete = shown.Loaded || issue.Updated is not null;
-        if (complete || issue.Assignee is not null || issue.Priority is not null || issue.Reporter is not null) facts.Children.Add(JiraUi.Meta(issue, complete));
-        if (issue.Description.Length > 0) facts.Children.Add(new JiraDescription(issue.Description, Follow, entry.Expanded, on => entry.Expanded = on));
-        else if (shown.Loading) facts.Children.Add(Placeholder());
-        if (shown.Failed) facts.Children.Add(Failure(shown));
+        RenderFields();
 
         var links = JiraRelated.Links(issue, Go, keep, leastLinks);
         linksHost.Child = links;
@@ -782,13 +1090,58 @@ public sealed class JiraDetailDialog : Grid
         RenderChildren();
 
         footer.Visibility = Visibility.Visible;
+        var start = implement ? JiraUi.Small(L.T("Jira_Implement", "Implement with agent"), "\uE768", () => OpenImplement(entry), accent: true) : null;
+        if (start is not null) start.IsEnabled = entry.Loaded;
         footer.Child = Ui.V(14, Ui.Line(), new WrapPanel(8,
+            start,
             JiraUi.Small(L.T("Jira_Open", "Open in Jira"), "\uE8A7", () => LinkBrowser.Open(issue.Url)),
             JiraUi.CopyButton(L.T("Jira_CopyLink", "Copy link"), issue.Url, "\uE71B"),
             JiraUi.CopyButton(L.F("Jira_CopyKey", "Copy {0}", issue.Key), issue.Key, "\uE8C8", L.T("Jira_CopyKeyTip", "Copy the work item key")))
         {
             VerticalSpacing = 8
         });
+    }
+
+    private void RenderFields()
+    {
+        var entry = shown;
+        if (entry.NoAccess) return;
+        var issue = entry.Issue;
+        var locked = entry.Locked;
+        var next = new List<UIElement>();
+        if (issue.Summary.Length > 0)
+        {
+            var summary = Ui.Text(issue.Summary, 17, "text", FontWeights.SemiBold, wrap: true, select: true);
+            summary.TextWrapping = TextWrapping.Wrap;
+            AutomationProperties.SetHeadingLevel(summary, AutomationHeadingLevel.Level1);
+            next.Add(summary);
+        }
+        next.Add(statusError);
+        var complete = entry.Loaded || issue.Updated is not null;
+        chips = null;
+        if (complete || issue.Assignee is not null || issue.Priority is not null || issue.Reporter is not null)
+            next.Add(chips = JiraFieldChips.Build(issue, entry.Edit, complete, entry.Saving, locked, this));
+        Action? edit = entry.Loaded && entry.Edit?.CanDescribe == true ? () => BeginEdit(entry) : null;
+        if (entry.Editor is { } editor)
+        {
+            editor.Locked = locked && !editor.Saving;
+            next.Add(editor);
+        }
+        else if (issue.Description.Length > 0) next.Add(new JiraDescription(issue.Description, Follow, entry.Expanded, on => entry.Expanded = on, edit, !locked));
+        else if (entry.Loading) next.Add(Placeholder());
+        else if (edit is not null)
+        {
+            var add = JiraUi.Small(L.T("Jira_AddDescription", "Add description"), "\uE70F", edit);
+            add.HorizontalAlignment = HorizontalAlignment.Left;
+            add.IsEnabled = !locked;
+            next.Add(add);
+        }
+        if (entry.Failed) next.Add(Failure(entry.Detail?.Message, () => Load(entry).Forget()));
+        else if (entry.EditError is { } problem) next.Add(Failure(problem, () => LoadEdit(entry).Forget()));
+        for (var i = facts.Children.Count - 1; i >= 0; i--)
+            if (!next.Contains(facts.Children[i])) facts.Children.RemoveAt(i);
+        for (var i = 0; i < next.Count; i++)
+            if (i >= facts.Children.Count || !ReferenceEquals(facts.Children[i], next[i])) facts.Children.Insert(i, next[i]);
     }
 
     private void RenderBack()
@@ -859,11 +1212,11 @@ public sealed class JiraDetailDialog : Grid
         return Ui.Named(block, L.T("Jira_LoadingDetails", "Loading work item details"));
     }
 
-    private FrameworkElement Failure(Entry entry)
+    private static FrameworkElement Failure(string? text, Action again)
     {
-        var message = Ui.Text(entry.Detail?.Message, 13, "red", wrap: true, select: true);
+        var message = Ui.Text(text, 13, "red", wrap: true, select: true);
         message.TextWrapping = TextWrapping.Wrap;
-        var retry = JiraUi.Small(L.T("Jira_TryAgain", "Try again"), "\uE72C", () => Load(entry).Forget());
+        var retry = JiraUi.Small(L.T("Jira_TryAgain", "Try again"), "\uE72C", again);
         retry.HorizontalAlignment = HorizontalAlignment.Left;
         return Ui.V(10, message, retry);
     }
@@ -885,7 +1238,7 @@ public sealed class JiraDetailDialog : Grid
             : L.F("Jira_NoAccessSite", "{0} isn’t one of your connected Jira sites. You can add it in Settings → Jira.", host), 13, "muted", wrap: true, select: true);
         detail.TextAlignment = TextAlignment.Center;
         detail.HorizontalAlignment = HorizontalAlignment.Center;
-        noAccessClose = Ui.Button(L.T("Jira_Close", "Close"), Close);
+        noAccessClose = Ui.Button(L.T("Jira_Close", "Close"), () => Leave(true));
         noAccessClose.Padding = new Thickness(10, 4, 10, 5);
         var actions = Ui.H(8, JiraUi.Small(L.T("Jira_Open", "Open in Jira"), "\uE8A7", () => LinkBrowser.Open(issue.Url)), noAccessClose);
         actions.HorizontalAlignment = HorizontalAlignment.Center;

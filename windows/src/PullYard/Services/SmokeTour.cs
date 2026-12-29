@@ -169,6 +169,7 @@ public static class SmokeTour
             await Step("claude chat feed", 4000);
             await Shot("16-claude-chat");
             await AgentTour.Run(root, Shot, Step, Fail);
+            await JiraTour.Run(root, Shot, Step, Fail);
             if (ThemeService.IsBrand && ThemeService.IsDark) await LogoFrames(window);
             app.Section = Section.Prs(PRFilter.ReviewRequested);
             await SidebarScreens(root);
