@@ -691,6 +691,8 @@ public sealed partial class AppViewModel : ObservableObject
         ActivateRequested?.Invoke();
     }
 
+    public event Action<string>? AgentLinkRequested;
+
     public void RequestOpenLink() => OpenLinkRequested?.Invoke();
 
     public void RequestSettings() => SettingsRequested?.Invoke();
@@ -787,11 +789,7 @@ public sealed partial class AppViewModel : ObservableObject
         {
             Section = Section.Claude;
             var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-            if (uri.AbsolutePath == "/new" && query["folder"] is { } folder && Directory.Exists(folder))
-            {
-                var mode = query["mode"] is { } m ? ClaudeEnums.ParseMode(m) : (ClaudeMode?)null;
-                Claude.NewSession(folder, query["prompt"], query["name"], mode);
-            }
+            if (uri.AbsolutePath == "/new") AgentLinkRequested?.Invoke(url);
             if (uri.AbsolutePath == "/resume" && query["id"] is { } id)
             {
                 var kind = query["kind"] switch
@@ -822,7 +820,7 @@ public sealed partial class AppViewModel : ObservableObject
     private async Task ResumeById(string id, ClaudeTabKind? kind)
     {
         if (!Claude.AllSessions.Any(s => s.Id == id)) await Claude.ReloadProjects();
-        if (Claude.AllSessions.FirstOrDefault(s => s.Id == id) is { } s) Claude.Resume(s, kind: kind);
+        if (Claude.AllSessions.FirstOrDefault(s => s.Id == id) is { } s) Claude.OpenAsleep(s, kind);
     }
 
     public bool ForgeReviews => Api is null && forgeReview is not null;

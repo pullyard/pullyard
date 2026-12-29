@@ -537,7 +537,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         var args = new List<string> { "--session-id", sessionId };
         var viaShim = ClaudeLauncher.Command?.UsesCmdShell == true;
         if (!string.IsNullOrEmpty(name)) args.AddRange(new[] { "-n", viaShim ? ClaudeLauncher.SanitizeName(name) : name });
-        if (!viaShim && !string.IsNullOrEmpty(prompt)) args.Add(ClaudeLauncher.FitCommandLine(prompt));
+        if (!viaShim && !string.IsNullOrEmpty(prompt)) args.Add(PromptArgument(prompt));
         var t = MakeTab(folder, ClaudeTabKind.Terminal, title, sessionId, configDir);
         LaunchTerminal(t, args, mode);
         return t;
@@ -585,6 +585,30 @@ public sealed partial class ClaudeWorkspace : ObservableObject
             if (fork) args.Add("--fork-session");
             LaunchTerminal(tab, args, null);
         }
+        return tab;
+    }
+
+    internal static string PromptArgument(string prompt) => ClaudeLauncher.FitCommandLine(prompt.StartsWith('-') ? " " + prompt : prompt);
+
+    public ClaudeTab OpenAsleep(ClaudeSessionInfo s, ClaudeTabKind? kind = null)
+    {
+        if (TabForSession(s.Id) is { } open)
+        {
+            SelectedTab = open;
+            return open;
+        }
+        var tab = MakeTab(s.Cwd, kind ?? PreferredKind, s.Title, s.Id, ConfigDirFor(s.ProfileId));
+        if (tab.Chat is { } chat)
+        {
+            chat.LoadHistory(s.File);
+            Listen(tab, chat);
+            if (ModelValue.Length > 0) chat.ModelValue = ModelValue;
+            if (Effort != ClaudeEffort.Standard) chat.Effort = Effort.Raw();
+            chat.SessionId = s.Id;
+            chat.Sleeping = true;
+        }
+        else tab.TerminalSleeping = true;
+        tab.UpdateState();
         return tab;
     }
 

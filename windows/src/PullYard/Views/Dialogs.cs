@@ -19,6 +19,8 @@ public static class Dialogs
 {
     private static bool open;
 
+    public static bool IsOpen => open;
+
     public static ContentDialog Create(XamlRoot root, string title, UIElement content, string? primary = null, string? secondary = null, string close = "Cancel", double maxWidth = 620)
     {
         var d = new ContentDialog

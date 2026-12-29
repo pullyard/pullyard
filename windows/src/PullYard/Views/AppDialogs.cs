@@ -58,6 +58,75 @@ public static class OpenLinkDialog
     }
 }
 
+public static class AgentLinkDialog
+{
+    private static bool asking;
+
+    public static async Task Ask(Func<XamlRoot?> root, string url)
+    {
+        if (asking)
+        {
+            ShellView.Toast(L.T("AgentLink_Busy", "Answer the question about the first link, then open this one again."), true);
+            return;
+        }
+        asking = true;
+        try
+        {
+            while (root() is null || Dialogs.IsOpen) await Task.Delay(200);
+            var model = AppViewModel.Shared;
+            if (model.Phase != Phase.LoggedIn)
+            {
+                model.Handle(url);
+                return;
+            }
+            var link = AgentLink.Parse(url);
+            var title = L.T("AgentLink_Title", "Start a Claude session from a link?");
+            if (Refusal(link) is { } refusal)
+            {
+                await Dialogs.Alert(root(), title, refusal);
+                return;
+            }
+            var folder = Ui.Text(L.F("AgentLink_Folder", "Folder: {0}", link.Folder), 13, "text", wrap: true, select: true);
+            var note = Ui.Text(L.T("AgentLink_Note", "The session starts in Plan mode: Claude can read files but asks before it edits anything or runs commands. Read the whole prompt before you start it."), 13, "muted", wrap: true);
+            var content = Ui.V(10, folder, note);
+            if (link.Prompt.Length > 0)
+            {
+                var prompt = Dialogs.Editor("", link.Prompt, 120, mono: true);
+                prompt.IsReadOnly = true;
+                prompt.MaxHeight = 280;
+                content.Children.Add(prompt);
+            }
+            var d = Dialogs.Create(root()!, title, content, L.T("AgentLink_Start", "Start in Plan Mode"));
+            d.DefaultButton = ContentDialogButton.Close;
+            if (await Dialogs.ShowAsync(d) != ContentDialogResult.Primary) return;
+            if (model.Phase != Phase.LoggedIn)
+            {
+                ShellView.Toast(L.T("AgentLink_SignedOut", "The session from the link wasn't started. Sign in or unlock, then open the link again."), true);
+                return;
+            }
+            if (Refusal(AgentLink.Parse(url)) is { } changed)
+            {
+                ShellView.Toast(changed, true);
+                return;
+            }
+            model.Section = Section.Claude;
+            model.Claude.NewSession(link.Folder, link.Prompt, link.Name, ClaudeMode.Plan);
+        }
+        finally
+        {
+            asking = false;
+        }
+    }
+
+    private static string? Refusal(AgentLink link) => link.Problem switch
+    {
+        AgentLinkProblem.PromptTooLong => L.F("AgentLink_TooLong", "The link's prompt is longer than PullYard accepts from a link ({0} characters). Nothing was started.", AgentLink.MaxPrompt),
+        AgentLinkProblem.FolderNotLocal => L.T("AgentLink_NotLocal", "A link can only start a session in a folder on this computer's own drives. Nothing was started."),
+        AgentLinkProblem.FolderMissing => L.F("AgentLink_Missing", "The link's folder doesn't exist on this computer: {0}", link.Folder),
+        _ => null
+    };
+}
+
 public static class SettingsDialog
 {
     public static async Task Show(XamlRoot? root)
