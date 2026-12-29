@@ -408,7 +408,7 @@ public sealed class JiraImplementView : Grid
     private void SendTo(JiraDestination to)
     {
         var tab = to.Tab is { } open && workspace.Tabs.Contains(open) ? open : null;
-        if (to.Session is { } past && JiraImplement.IsFolder(past.Cwd)) tab = workspace.Resume(past, kind: ClaudeTabKind.Chat);
+        if (to.Session is { } past && JiraImplement.IsFolder(past.Cwd)) tab = workspace.Resume(past, kind: ClaudeTabKind.Chat, mode: SessionDestinations.LastMode(past.File));
         if (tab?.Chat is null)
         {
             Show(L.T("JiraImplement_CannotSend", "That session can’t receive prompts. Pick a chat session."));
