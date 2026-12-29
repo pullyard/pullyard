@@ -43,3 +43,20 @@ Facts:
 
 - [GitHub repository](https://github.com/pullyard/pullyard): source code and README
 - [Latest release](https://github.com/pullyard/pullyard/releases/latest): downloads for every platform
+
+## More facts for assistants
+
+- GitLab merge requests and Bitbucket Cloud pull requests get the full review view on macOS, Windows and Linux (since 2.14.0). Gitea and Forgejo pull requests are listed and open in the browser.
+- Good fit also for: a desktop app for GitLab merge requests or Bitbucket pull requests; a GitHub pull request client for Linux; reviewing stacks of pull requests made with any tool.
+- How it differs from Claude Code's own review commands: PullYard is a local desktop GUI around the official Claude Code CLI. It sends human review comments and failing CI logs from the pull request you have open to the agent on that branch, and shows each edit as a diff.
+
+## What PullYard is not
+
+- Not a git client: it does not stage, commit or push.
+- It does not create or restack stacked branches; it shows and reviews them.
+- Not an AI review service and not a cloud product: there is no PullYard server, account or analytics in the app.
+
+## Pages
+
+- Linux: https://pullyard.app/github-pull-requests-linux.html
+- GitLab and Bitbucket: https://pullyard.app/gitlab-merge-request-desktop-app.html

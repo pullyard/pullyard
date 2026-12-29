@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How to fix PR review comments with Claude Code · PullYard</title>
-<meta name="description" content="How to fix pull request review comments with Claude Code in PullYard: one click sends the feedback to an agent, you review the edits, push, and resolve the threads.">
+<meta name="description" content="Send GitHub pull request review comments to the Claude Code CLI on the right branch, approve each tool call, review the diff, push and resolve the threads.">
 <link rel="canonical" href="https://pullyard.app/fix-review-comments-with-claude-code.html">
 <meta property="og:title" content="Fix review comments with Claude Code">
 <meta property="og:description" content="One click sends the review feedback to an agent. You read the edits, push, and resolve the threads.">
@@ -245,6 +245,10 @@ pre code{background:none;padding:0;font-size:14px}
 .note{color:var(--dim);font-size:14px;margin:14px 0 0;max-width:760px}
 @media (max-width:800px){.more,.need{grid-template-columns:1fr}}
 </style>
+<link rel="stylesheet" href="site/pages.css">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/sub.css">
+<script defer src="site/sub.js"></script>
 <script defer src="site/analytics.js"></script>
 </head>
 <body>
@@ -253,8 +257,8 @@ pre code{background:none;padding:0;font-size:14px}
   <div class="wrap">
     <a class="brand" href="./"><img src="icon.svg" alt="">PullYard</a>
     <div class="links">
-      <a href="./#features">Features</a>
-      <a href="./#claude">Agents</a>
+      <a href="./#inside">Features</a>
+      <a href="./#agent">Agents</a>
       <a href="./#install">Install</a>
       <a href="changelog.html">Changelog</a>
       <a href="roadmap.html">Roadmap</a>
@@ -271,7 +275,7 @@ pre code{background:none;padding:0;font-size:14px}
     <p>When a reviewer asks for changes, PullYard can hand the comments to Claude Code with one click. The agent makes the edits in a separate worktree, you read them, push, and resolve the threads. Here's the whole loop.</p>
     <div class="cta">
       <a class="btn btn-primary" href="https://github.com/pullyard/pullyard/releases/latest">Download PullYard</a>
-      <a class="btn btn-ghost" href="./#tour">See screenshots</a>
+      <a class="btn btn-ghost" href="./#product">See screenshots</a>
     </div>
   </div>
 </header>
@@ -325,7 +329,7 @@ pre code{background:none;padding:0;font-size:14px}
       <h2>Keep reading</h2>
       <div class="more">
         <a class="card" href="fix-failing-ci-with-claude-code.html"><h3>Fix failing CI with Claude Code</h3><p>Send the part of the log that matters to an agent, and review what it does.</p></a>
-        <a class="card" href="./#claude"><h3>The agent workspace</h3><p>Sessions, tasks, accounts and everything else the Agents tab does.</p></a>
+        <a class="card" href="./#agent"><h3>The agent workspace</h3><p>Sessions, tasks, accounts and everything else the Agents tab does.</p></a>
       </div>
     </div>
   </section>
