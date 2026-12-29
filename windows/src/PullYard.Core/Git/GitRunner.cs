@@ -91,7 +91,7 @@ public sealed class GitRunner
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var a in new[] { "-C", dir, "-c", "core.quotepath=off", "-c", "core.fsmonitor=false" }) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "-C", dir, "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false" }) psi.ArgumentList.Add(a);
         if (OperatingSystem.IsWindows())
         {
             psi.ArgumentList.Add("-c");

@@ -153,6 +153,8 @@ public static partial class JiraText
     private static readonly (Regex Pattern, string Replacement)[] Tags =
     {
         (Tag(@"<br\s*/?>"), "\n"),
+        (Tag(@"</[uo]l>(\s*(?:</li>|\n))"), "$1"),
+        (Tag(@"</[uo]l>"), "\n"),
         (Tag(@"</(p|div|h[1-6]|tr|table|blockquote|pre)>"), "\n"),
         (Tag(@"<li[^>]*>"), "\n• "),
         (Tag(@"</t[dh]>"), " · "),

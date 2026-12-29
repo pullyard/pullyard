@@ -327,7 +327,7 @@ public sealed class WorktreeReviewTests : WorktreeSandbox
         await Git(wt.Path, "tag", "kept");
         await Git(wt.Path, "reset", "--quiet", "--hard", "HEAD~1");
         var report = await Look(wt.Path);
-        Assert.Equal((2, two, $"pullyard/saved-{two[..7]}"), (report.LostCommits.Count, report.NewestLost, report.SavedLostBranch));
+        Assert.Equal((2, two, $"pullyard/saved-{two[..7]}"), (report.LostCommits.Count, Assert.Single(report.LostTips), Assert.Single(report.SavedLostBranches)));
         Assert.DoesNotContain(three, report.LostCommits);
         Assert.False(report.HasChanges);
         var failing = new GitRunner { Hook = (_, a) => a[0] == "branch" ? GitResult.TimedOut : null };
@@ -335,8 +335,8 @@ public sealed class WorktreeReviewTests : WorktreeSandbox
         Assert.True(Directory.Exists(wt.Path));
         var result = await WorktreeRemoval.Remove(report, false, Free);
         Assert.True(result.Removed, $"{result.Outcome} {result.Detail}");
-        Assert.Equal(report.SavedLostBranch, result.SavedLostBranch);
-        Assert.Equal(two, await Git(Clone, "rev-parse", report.SavedLostBranch!));
+        Assert.Equal(report.SavedLostBranches, result.SavedLostBranches);
+        Assert.Equal(two, await Git(Clone, "rev-parse", report.SavedLostBranches[0]));
     }
 
     [Fact]
@@ -439,7 +439,7 @@ public sealed class WorktreeReviewTests : WorktreeSandbox
         var checks = 0;
         var seen = await WorktreeSafety.Inspect(wt.Path, Free, new GitRunner { Hook = (_, _) => { checks++; return null; } });
         Assert.NotNull(seen.SavedBranch);
-        Assert.NotNull(seen.SavedLostBranch);
+        Assert.Single(seen.SavedLostBranches);
         for (var target = checks; ; target++)
         {
             var calls = 0;
@@ -459,7 +459,7 @@ public sealed class WorktreeReviewTests : WorktreeSandbox
             Assert.Equal("SECRET=1", File.ReadAllText(Path.Combine(wt.Path, ".env")));
             Assert.True(await HasBranch(Clone, wt.Branch), failed);
             Assert.Equal(seen.Head, await Git(wt.Path, "rev-parse", "HEAD"));
-            foreach (var saved in new[] { seen.SavedBranch, seen.SavedLostBranch })
+            foreach (var saved in new[] { seen.SavedBranch, seen.SavedLostBranches[0] })
                 if (await HasBranch(Clone, saved!)) await Git(Clone, "branch", "-D", saved!);
             if (!failed.Contains("worktree remove")) continue;
             Assert.True(target > checks * 2, target.ToString());
@@ -468,6 +468,6 @@ public sealed class WorktreeReviewTests : WorktreeSandbox
         var done = await WorktreeRemoval.Remove(seen, true, Free);
         Assert.True(done.Removed);
         Assert.Equal(seen.Head, await Git(Clone, "rev-parse", seen.SavedBranch!));
-        Assert.Equal(seen.NewestLost, await Git(Clone, "rev-parse", seen.SavedLostBranch!));
+        Assert.Equal(seen.LostTips[0], await Git(Clone, "rev-parse", seen.SavedLostBranches[0]));
     }
 }

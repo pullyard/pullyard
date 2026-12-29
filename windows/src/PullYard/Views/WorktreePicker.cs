@@ -180,8 +180,22 @@ public sealed class WorktreePicker : StackPanel
     {
         var mine = ++checks;
         if (OnDisk is not { } path) return;
-        busy.Visibility = AppViewModel.Shared.Claude.WorksIn(path) ? Visibility.Visible : Visibility.Collapsed;
+        try
+        {
+            busy.Text = L.T("Worktree_OtherSession", "Another session works in this worktree.");
+            busy.Visibility = AppViewModel.Shared.Claude.WorksIn(path) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception e)
+        {
+            ErrorLog.Write(e, "worktree session check failed");
+            busy.Text = L.T("Worktree_OtherSessionUnchecked", "Couldn’t check whether another session works in this worktree.");
+            busy.Visibility = Visibility.Visible;
+        }
         var changed = await Task.Run(() => SessionWorktrees.HasChanges(path));
-        if (mine == checks) changes.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+        if (mine != checks) return;
+        changes.Text = changed is null
+            ? L.T("Worktree_UncommittedUnchecked", "Couldn’t check this worktree for uncommitted changes.")
+            : L.T("Worktree_Uncommitted", "This worktree has uncommitted changes.");
+        changes.Visibility = changed == false ? Visibility.Collapsed : Visibility.Visible;
     }
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using PullYard.Core.Git;
 using PullYard.Core.Util;
 
 namespace PullYard.Core.Claude;
@@ -183,6 +184,8 @@ public static class ClaudeLauncher
         ClaudeTarget.Desktop => DesktopInstalled && Available,
         _ => true
     };
+
+    internal static string HelperFolder() => GitRunner.EmptyFolder(Path.Combine(AppInfo.DataDirectory, "helper"));
 
     public static Dictionary<string, string?> ProcessEnvironment(string? configDir, bool withEndpoint = true)
     {

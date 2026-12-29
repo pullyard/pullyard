@@ -19,14 +19,17 @@ public sealed class ComposerWorktree
     private readonly ClaudeTab tab;
     private readonly ChatSession chat;
     private readonly Action changed;
-    private bool available;
-    private bool dirty;
+    private bool? available;
+    private string? failure;
+    private bool? dirty = false;
     private bool? choice;
+    private bool deciding;
 
     public FrameworkElement Status { get; }
     public bool Creating { get; private set; }
 
     private readonly TextBlock note = Ui.Text("", 12, "amber", wrap: true);
+    private readonly StackPanel wait = Ui.H(8, Ui.Spinner(), Ui.Text(L.T("Composer_CheckingFolder", "Checking the folder…"), 12, "muted"));
     private readonly StackPanel progress = Ui.H(8, Ui.Spinner(), Ui.Text(L.T("Composer_CreatingWorktree", "Creating worktree…"), 12, "muted"));
 
     public ComposerWorktree(ClaudeTab tab, Action changed)
@@ -34,7 +37,7 @@ public sealed class ComposerWorktree
         this.tab = tab;
         chat = tab.Chat!;
         this.changed = changed;
-        Status = Ui.V(4, progress, note);
+        Status = Ui.V(4, wait, progress, note);
         Update();
         Refresh().Forget();
     }
@@ -47,13 +50,32 @@ public sealed class ComposerWorktree
             Known.Clear();
             knownFor = projects;
         }
-        if (!Known.TryGetValue(folder, out var known)) Known[folder] = known = Task.Run(() => SessionWorktrees.CanCreate(folder));
+        if (!Known.TryGetValue(folder, out var known) || known.IsFaulted || known.IsCanceled) Known[folder] = known = Task.Run(() => SessionWorktrees.CanCreate(folder));
         return known;
     }
 
     private bool Fresh => !chat.Items.Any(i => i is UserItem or TextItem or ToolItem);
-    public bool Visible => available && (Fresh || Creating);
-    public bool On => Visible && (choice ?? Settings.Shared.GetBool(Keys.AgentsUseWorktree, true));
+    private bool Chosen => choice ?? Settings.Shared.GetBool(Keys.AgentsUseWorktree, true);
+    public bool Visible => (available == true || failure is not null) && (Fresh || Creating);
+    public bool On => Visible && Chosen;
+    public bool Undecided => available is null && !Creating && Fresh && Chosen;
+
+    public async Task<bool> Decide()
+    {
+        if (deciding) return false;
+        deciding = true;
+        Update();
+        try
+        {
+            await Refresh();
+        }
+        finally
+        {
+            deciding = false;
+            Update();
+        }
+        return !Undecided && AppViewModel.Shared.Claude.Tabs.Contains(tab);
+    }
 
     public async Task Refresh()
     {
@@ -61,12 +83,14 @@ public sealed class ComposerWorktree
         try
         {
             available = await CanCreate(tab.Folder);
-            dirty = available && await Task.Run(() => SessionWorktrees.HasChanges(tab.Folder));
+            failure = null;
+            dirty = available == true ? await Task.Run(() => SessionWorktrees.HasChanges(tab.Folder)) : false;
         }
         catch (Exception e)
         {
             ErrorLog.Write(e, "worktree availability check failed");
-            available = false;
+            available = null;
+            failure = e.Message;
         }
         Update();
         changed();
@@ -75,9 +99,14 @@ public sealed class ComposerWorktree
     public void Update()
     {
         progress.Visibility = Creating ? Visibility.Visible : Visibility.Collapsed;
-        note.Text = L.F("Composer_WorktreeDirty", "Uncommitted changes in {0} are not in the new worktree.", tab.ProjectName);
-        note.Visibility = On && dirty && !Creating ? Visibility.Visible : Visibility.Collapsed;
-        Status.Visibility = progress.Visibility == Visibility.Visible || note.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        wait.Visibility = deciding ? Visibility.Visible : Visibility.Collapsed;
+        note.Text = failure is not null
+            ? L.F("Composer_WorktreeUnchecked", "Couldn’t check whether a worktree can be created: {0}. Send again to retry, or turn off Worktree to work right in {1}.", failure, tab.ProjectName)
+            : dirty is null
+                ? L.F("Composer_WorktreeDirtyUnchecked", "Couldn’t check {0} for uncommitted changes. They are not in the new worktree.", tab.ProjectName)
+                : L.F("Composer_WorktreeDirty", "Uncommitted changes in {0} are not in the new worktree.", tab.ProjectName);
+        note.Visibility = On && (failure is not null || dirty != false) && !Creating && !deciding ? Visibility.Visible : Visibility.Collapsed;
+        Status.Visibility = wait.Visibility == Visibility.Visible || progress.Visibility == Visibility.Visible || note.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public FrameworkElement Toggle()

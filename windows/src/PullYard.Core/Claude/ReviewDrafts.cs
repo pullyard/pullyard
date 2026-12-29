@@ -197,7 +197,7 @@ public static class ReviewDrafts
     }
 
     public static IReadOnlyList<string> Arguments() =>
-        new[] { "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence" };
+        new[] { "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--setting-sources", "user", "--no-session-persistence" };
 
     internal static string Prefix(string s, int max) => s.Length > max ? s[..max] : s;
 }
@@ -245,7 +245,7 @@ public sealed class ReviewDraftRun
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
-            WorkingDirectory = Path.GetTempPath(),
+            WorkingDirectory = ClaudeLauncher.HelperFolder(),
             StandardOutputEncoding = new UTF8Encoding(false),
             StandardErrorEncoding = new UTF8Encoding(false),
             StandardInputEncoding = new UTF8Encoding(false)

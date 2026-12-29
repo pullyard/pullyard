@@ -56,7 +56,8 @@ public sealed class JiraImplementView : Grid
     private bool existing;
     private bool checking;
     private bool repository;
-    private bool dirty;
+    private bool? dirty = false;
+    private string? failure;
     private bool filling;
     private int check;
 
@@ -167,7 +168,8 @@ public sealed class JiraImplementView : Grid
 
     private string Written => prompt.Text.ReplaceLineEndings("\n");
 
-    private bool InWorktree => !existing && repository && worktree.IsChecked == true;
+    private bool Offers => repository || failure is not null;
+    private bool InWorktree => !existing && Offers && worktree.IsChecked == true;
 
     private JiraDestination? Target => (sessions.SelectedItem as ComboBoxItem)?.Tag as JiraDestination;
 
@@ -298,6 +300,7 @@ public sealed class JiraImplementView : Grid
         folder = next;
         repository = false;
         dirty = false;
+        failure = null;
         FillSessions();
         Look(next).Forget();
     }
@@ -309,20 +312,23 @@ public sealed class JiraImplementView : Grid
         Sync();
         if (next is null) return;
         var can = false;
-        var changed = false;
+        bool? changed = false;
+        string? problem = null;
         try
         {
             can = await Task.Run(() => SessionWorktrees.CanCreate(next));
-            changed = can && await Task.Run(() => SessionWorktrees.HasChanges(next));
+            if (can) changed = await Task.Run(() => SessionWorktrees.HasChanges(next));
         }
         catch (Exception e)
         {
             ErrorLog.Write(e, "worktree availability check failed");
+            problem = e.Message;
         }
         if (turn != check) return;
         checking = false;
         repository = can;
         dirty = changed;
+        failure = problem;
         Sync();
     }
 
@@ -335,12 +341,16 @@ public sealed class JiraImplementView : Grid
         existingOptions.Visibility = existing ? Visibility.Visible : Visibility.Collapsed;
         modeNote.Text = Detail(mode);
         modeWarning.Visibility = mode == ClaudeMode.Auto ? Visibility.Visible : Visibility.Collapsed;
-        worktreeOptions.Visibility = repository ? Visibility.Visible : Visibility.Collapsed;
+        worktreeOptions.Visibility = Offers ? Visibility.Visible : Visibility.Collapsed;
         worktreeNote.Text = worktree.IsChecked == true
             ? L.T("JiraImplement_WorktreeOn", "A separate checkout on a new claude/{slug}-… branch, so your current work stays untouched.").Replace("{slug}", WorktreeNames.Slug(JiraImplement.SessionName(issue)))
             : L.F("JiraImplement_WorktreeOff", "The agent works right in {0}, on whatever is checked out there.", name);
-        dirtyNote.Text = L.F("JiraImplement_Dirty", "Your uncommitted changes stay in {0}.", name);
-        dirtyNote.Visibility = dirty && worktree.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        dirtyNote.Text = failure is not null
+            ? L.F("JiraImplement_Unchecked", "Couldn’t check whether a worktree can be created: {0}", failure)
+            : dirty is null
+                ? L.F("JiraImplement_DirtyUnchecked", "Couldn’t check {0} for uncommitted changes. They stay there.", name)
+                : L.F("JiraImplement_Dirty", "Your uncommitted changes stay in {0}.", name);
+        dirtyNote.Visibility = (failure is not null || dirty != false) && worktree.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         var text = Written;
         count.Text = L.F("JiraImplement_Characters", "{0} characters", text.Length);
         template.IsEnabled = text != filled && !Starting;
@@ -378,7 +388,7 @@ public sealed class JiraImplementView : Grid
         var text = Written;
         var separate = InWorktree;
         var with = mode;
-        var offered = repository;
+        var offered = Offers;
         var name = JiraImplement.SessionName(issue);
         var profile = (accounts.SelectedItem as ComboBoxItem)?.Tag as string;
         var work = chosen;

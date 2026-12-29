@@ -790,6 +790,11 @@ public sealed class ChatView : Grid
         }
         var message = input.Text;
         if (worktree.Creating || (message.Trim().Length == 0 && attached.Count == 0)) return;
+        if (worktree.Undecided)
+        {
+            AfterDecision(Submit).Forget();
+            return;
+        }
         if (worktree.On)
         {
             HideCompletion();
@@ -803,9 +808,27 @@ public sealed class ChatView : Grid
         HideCompletion();
     }
 
+    private async Task AfterDecision(Action send)
+    {
+        if (await worktree.Decide()) send();
+    }
+
     private void SendFirst(string text)
     {
         if (worktree.Creating) return;
+        if (worktree.Undecided)
+        {
+            if (input.Text.Trim().Length == 0 && attached.Count == 0)
+            {
+                input.Text = text;
+                AfterDecision(Submit).Forget();
+            }
+            else
+            {
+                AfterDecision(() => SendFirst(text)).Forget();
+            }
+            return;
+        }
         if (!worktree.On)
         {
             Send(text, new List<ChatImage>());

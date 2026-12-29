@@ -97,32 +97,48 @@ public static class SessionWorktrees
         var git = runner ?? GitRunner.Shared;
         if (WorktreePaths.IsWsl(folder) || !Directory.Exists(folder) || WorktreePaths.IsWorktree(folder)) return false;
         var r = await git.Run(folder, new[] { "rev-parse", "--is-inside-work-tree" }, null, ct).ConfigureAwait(false);
-        if (!r.Ok || Line(r.Out) != "true") return false;
+        if (r.Outcome == GitOutcome.Exit && r.Err.Contains("not a git repository", StringComparison.OrdinalIgnoreCase)) return false;
+        if (r.Outcome == GitOutcome.NotStarted && !HasGitFolder(folder)) return false;
+        if (!r.Ok) throw new GitException($"git rev-parse failed: {r.Reason}");
+        return Line(r.Out) switch
+        {
+            "true" => WorktreePaths.Same(await GitDir(folder, "--git-dir", git, ct).ConfigureAwait(false), await CommonDir(folder, git, ct).ConfigureAwait(false)),
+            "false" => false,
+            var odd => throw new GitException($"git rev-parse failed: unexpected answer {odd}")
+        };
+    }
+
+    private static bool HasGitFolder(string folder)
+    {
         try
         {
-            return WorktreePaths.Same(await GitDir(folder, "--git-dir", git, ct).ConfigureAwait(false), await CommonDir(folder, git, ct).ConfigureAwait(false));
-        }
-        catch (GitException)
-        {
+            for (var at = WorktreePaths.Clean(folder); at is not null; at = Path.GetDirectoryName(at))
+                if (WorktreePaths.Exists(Path.Combine(at, ".git"))) return true;
             return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 
     public static async Task<bool> Changed(string folder, GitRunner? runner = null, CancellationToken ct = default)
     {
-        var r = await (runner ?? GitRunner.Shared).Run(folder, new[] { "status", "--porcelain" }, null, ct).ConfigureAwait(false);
+        var git = runner ?? GitRunner.Shared;
+        await GitFilters.CheckPullRequest(folder, git, ct).ConfigureAwait(false);
+        var r = await git.Run(folder, new[] { "status", "--porcelain" }, null, ct).ConfigureAwait(false);
         return r.Ok ? r.Out.Trim().Length > 0 : throw new GitException($"git status failed: {r.Reason}");
     }
 
-    public static async Task<bool> HasChanges(string folder, GitRunner? runner = null, CancellationToken ct = default)
+    public static async Task<bool?> HasChanges(string folder, GitRunner? runner = null, CancellationToken ct = default)
     {
         try
         {
             return await Changed(folder, runner, ct).ConfigureAwait(false);
         }
-        catch (GitException)
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
         {
-            return false;
+            return null;
         }
     }
 

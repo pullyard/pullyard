@@ -2,8 +2,9 @@ namespace PullYard.Core.Git;
 
 public enum RemovalOutcome { Removed, Blocked, CheckFailed, Changed, SaveFailed, LinkFailed, InUse, RenameStuck, GitFailed, FilesLeft }
 
-public sealed record RemovalResult(RemovalOutcome Outcome, string Detail = "", WorktreeReport? Report = null, string? SavedBranch = null, bool BranchDeleted = false, string? SavedLostBranch = null)
+public sealed record RemovalResult(RemovalOutcome Outcome, string Detail = "", WorktreeReport? Report = null, string? SavedBranch = null, bool BranchDeleted = false, IReadOnlyList<string>? SavedLost = null)
 {
+    public IReadOnlyList<string> SavedLostBranches => SavedLost ?? Array.Empty<string>();
     public bool Removed => Outcome == RemovalOutcome.Removed;
 }
 
@@ -48,12 +49,13 @@ public static class WorktreeRemoval
             if (problem is not null) return new RemovalResult(RemovalOutcome.SaveFailed, problem, now);
             saved = save;
         }
-        string? savedLost = null;
-        if (now is { SavedLostBranch: { } lost, NewestLost: { } newest })
+        var savedLost = new List<string>();
+        foreach (var sha in now.LostTips)
         {
-            var problem = await Save(now.Main, lost, newest, git, ct).ConfigureAwait(false);
-            if (problem is not null) return new RemovalResult(RemovalOutcome.SaveFailed, problem, now, saved);
-            savedLost = lost;
+            var name = WorktreeReport.LostBranch(sha);
+            var problem = await Save(now.Main, name, sha, git, ct).ConfigureAwait(false);
+            if (problem is not null) return new RemovalResult(RemovalOutcome.SaveFailed, problem, now, saved, SavedLost: savedLost);
+            savedLost.Add(name);
         }
 
         RemovalResult Result(RemovalOutcome outcome, string detail = "", WorktreeReport? report = null, bool deleted = false) => new(outcome, detail, report ?? now, saved, deleted, savedLost);

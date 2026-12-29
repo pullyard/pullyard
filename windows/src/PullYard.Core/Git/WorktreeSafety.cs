@@ -3,7 +3,7 @@ using System.Text;
 
 namespace PullYard.Core.Git;
 
-public enum WorktreeBlock { NotRemovable, OpenSession, InUse, Locked, Submodules, NestedRepository }
+public enum WorktreeBlock { NotRemovable, OpenSession, InUse, Locked, Submodules, NestedRepository, TooManyCommits }
 
 public sealed class WorktreeCheckException(string what, string error) : Exception($"{what}: {error}")
 {
@@ -44,19 +44,22 @@ public sealed record WorktreeReport
     public string Fingerprint { get; init; } = "";
     public bool FingerprintComplete { get; init; } = true;
     public IReadOnlyList<string> LostCommits { get; init; } = Array.Empty<string>();
-    public string? NewestLost { get; init; }
+    public IReadOnlyList<string> LostTips { get; init; } = Array.Empty<string>();
     internal IReadOnlyList<WorktreeMark> Marks { get; init; } = Array.Empty<WorktreeMark>();
 
     public bool HasChanges => Changed.Count > 0 || Operation is not null;
     public bool DeletesBranch => Branch is not null && BranchIsOurs && OwnCommits == 0 && Stashes == 0;
     public string? SavedBranch => Branch is null && OwnCommits > 0 ? $"pullyard/saved-{Name}-{Head[..Math.Min(7, Head.Length)]}" : null;
-    public string? SavedLostBranch => NewestLost is { } sha ? $"pullyard/saved-{sha[..Math.Min(7, sha.Length)]}" : null;
+    public IReadOnlyList<string> SavedLostBranches => LostTips.Select(LostBranch).ToList();
+
+    internal static string LostBranch(string sha) => $"pullyard/saved-{sha[..Math.Min(7, sha.Length)]}";
 }
 
 public static class WorktreeSafety
 {
     public const int FingerprintLimit = 2000;
     public const int ScanLimit = 1_000_000;
+    public const int LostLimit = 20;
     private const int ShaBatch = 200;
     private static readonly TimeSpan ScanTime = TimeSpan.FromSeconds(60);
 
@@ -220,6 +223,10 @@ public static class WorktreeSafety
         if (list.FirstOrDefault(e => !WorktreePaths.Same(e.Path, path) && WorktreePaths.Inside(path, e.Path)) is { } inner)
             return report with { Block = WorktreeBlock.NestedRepository, BlockDetail = inner.Path };
 
+        var number = PullRequestNumber(report.Main, path);
+        if (number is not null || WorktreeList.Find(list, path)?.Branch?.StartsWith("pullyard/pr-", StringComparison.Ordinal) == true)
+            await Filters(path, report.Main, git, ct).ConfigureAwait(false);
+
         const string files = "for changed files";
         var status = await Ask(git, path, files, ct, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none").ConfigureAwait(false);
         var withIgnored = await Ask(git, path, "for ignored files", ct, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--ignored=matching").ConfigureAwait(false);
@@ -255,11 +262,11 @@ public static class WorktreeSafety
         }
         var head = (await Ask(git, path, "the branch", ct, "rev-parse", "--verify", "HEAD^{commit}").ConfigureAwait(false)).Trim();
         if (head.Length < 40 || !head.All(Uri.IsHexDigit)) throw new WorktreeCheckException("the branch", $"unexpected answer {head}");
-        var number = PullRequestNumber(report.Main, path);
         var own = await Own(git, path, branch, number, ct).ConfigureAwait(false);
         var stashes = branch is null ? 0 : StashesOn(branch, await Ask(git, path, "stashes", ct, "stash", "list", "--format=%gd%x09%gs").ConfigureAwait(false));
 
-        var (lost, newest) = await Lost(git, path, number, ct).ConfigureAwait(false);
+        var (lost, tips) = await Lost(git, path, number, ct).ConfigureAwait(false);
+        if (tips.Count > LostLimit) return report with { Block = WorktreeBlock.TooManyCommits, BlockDetail = tips.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) };
 
         var (marks, complete) = Marks(path, status, withIgnored, new[] { tags, head }, changed.Concat(ignored.Where(i => !IsBuildFolder(i))));
         return report with
@@ -277,9 +284,21 @@ public static class WorktreeSafety
             Fingerprint = Print(marks),
             FingerprintComplete = complete,
             LostCommits = lost,
-            NewestLost = newest,
+            LostTips = tips,
             Marks = marks
         };
+    }
+
+    private static async Task Filters(string path, string main, GitRunner git, CancellationToken ct)
+    {
+        try
+        {
+            await GitFilters.Check(path, new[] { main, path }, git, ct).ConfigureAwait(false);
+        }
+        catch (GitException e)
+        {
+            throw new WorktreeCheckException("the git filters", e.Message);
+        }
     }
 
     internal static async Task<int> Own(GitRunner git, string dir, string? branch, int? number, CancellationToken ct)
@@ -300,7 +319,7 @@ public static class WorktreeSafety
         return await Count(git, dir, what, ct, args.ToArray()).ConfigureAwait(false);
     }
 
-    private static async Task<(List<string> Commits, string? Newest)> Lost(GitRunner git, string dir, int? number, CancellationToken ct)
+    private static async Task<(List<string> Commits, List<string> Tips)> Lost(GitRunner git, string dir, int? number, CancellationToken ct)
     {
         const string what = "for commits that are only in the history of this worktree";
         var tips = Shas(await Ask(git, dir, what, ct, "rev-list", "--walk-reflogs", "HEAD").ConfigureAwait(false), what);
@@ -314,9 +333,19 @@ public static class WorktreeSafety
             throw new WorktreeCheckException(what, e.Message);
         }
         var lost = new HashSet<string>();
+        var parents = new HashSet<string>();
         foreach (var batch in tips.Distinct().Chunk(ShaBatch))
-            lost.UnionWith(Shas(await Ask(git, dir, what, ct, new[] { "rev-list" }.Concat(batch).Concat(known).ToArray()).ConfigureAwait(false), what));
-        return (lost.Order(StringComparer.Ordinal).ToList(), tips.FirstOrDefault(lost.Contains));
+        {
+            var answer = await Ask(git, dir, what, ct, new[] { "rev-list", "--parents" }.Concat(batch).Concat(known).ToArray()).ConfigureAwait(false);
+            foreach (var line in answer.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var commits = Shas(line.Replace(' ', '\n'), what);
+                if (commits.Count == 0) throw new WorktreeCheckException(what, "unexpected answer");
+                lost.Add(commits[0]);
+                parents.UnionWith(commits.Skip(1));
+            }
+        }
+        return (lost.Order(StringComparer.Ordinal).ToList(), tips.Distinct().Where(t => lost.Contains(t) && !parents.Contains(t)).ToList());
     }
 
     private static List<string> Shas(string raw, string what)
@@ -324,6 +353,10 @@ public static class WorktreeSafety
         var list = raw.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
         return list.Find(l => l.Length < 40 || !l.All(Uri.IsHexDigit)) is { } odd ? throw new WorktreeCheckException(what, $"unexpected answer {odd}") : list;
     }
+
+    private static readonly string[] RepositoryParts = { "HEAD", "objects", "refs" };
+
+    private static bool IsRepositoryPart(string name) => RepositoryParts.Contains(name, OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
 
     internal static string? NestedRepository(string root, int limit, CancellationToken ct = default)
     {
@@ -339,6 +372,7 @@ public static class WorktreeSafety
                 ct.ThrowIfCancellationRequested();
                 if (clock.Elapsed > ScanTime) throw new WorktreeCheckException(what, "the folder is too large");
                 var folder = folders.Pop();
+                var parts = 0;
                 foreach (var child in new DirectoryInfo(folder).EnumerateFileSystemInfos())
                 {
                     if (++count > limit) throw new WorktreeCheckException(what, "the folder has too many files");
@@ -347,6 +381,7 @@ public static class WorktreeSafety
                         if (folder == root) continue;
                         return folder;
                     }
+                    if (IsRepositoryPart(child.Name) && ++parts == RepositoryParts.Length) return folder;
                     if ((child.Attributes & FileAttributes.Directory) == 0) continue;
                     if ((child.Attributes & FileAttributes.ReparsePoint) != 0 && child.LinkTarget is not null) continue;
                     folders.Push(child.FullName);

@@ -919,5 +919,10 @@ public sealed class JiraBoardView : Grid
 
     internal void Find(string text) => search.Text = text;
 
-    internal void OpenTab(string tab) => SetTab(tab);
+    internal void OpenTab(string tab)
+    {
+        SetTab(tab);
+        tabsKey = "";
+        Render();
+    }
 }

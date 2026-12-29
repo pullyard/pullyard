@@ -449,7 +449,7 @@ public sealed class ChangesPanel : Grid
         header.Children.Clear();
         var summary = Ui.H(8);
         if (git.Loading) summary.Children.Add(Ui.Spinner(12));
-        summary.Children.Add(Ui.Caption(git.Changes.Count == 0 ? L.T("Changes_None", "No uncommitted changes") : Fmt.Plural(git.Changes.Count, "file changed", "files changed")));
+        summary.Children.Add(Ui.Caption(git.Problem is not null ? L.T("Changes_Unchecked", "Couldn’t check for changes") : git.Changes.Count == 0 ? L.T("Changes_None", "No uncommitted changes") : Fmt.Plural(git.Changes.Count, "file changed", "files changed")));
         if (git.Changes.Count > 0) summary.Children.Add(Ui.DiffStat(git.TotalAdditions, git.TotalDeletions));
         header.Children.Add(Ui.Columns((summary, Ui.Star), (git.Changes.Count > 0 ? WrapToggle() : null, Ui.Auto), (Ui.IconButton("", L.T("Common_Refresh", "Refresh"), () => git.Refresh().Forget()), Ui.Auto)));
         if (git.Unpushed.Count > 0)
@@ -459,7 +459,7 @@ public sealed class ChangesPanel : Grid
         }
         if (git.Changes.Count == 0)
         {
-            empty.Content = Ui.Empty("", "green", L.T("Changes_Help", "Changes Claude makes will show up here automatically"));
+            empty.Content = git.Problem is { } problem ? Ui.Error(problem, () => git.Refresh().Forget()) : Ui.Empty("", "green", L.T("Changes_Help", "Changes Claude makes will show up here automatically"));
             empty.Visibility = Visibility.Visible;
             html.Visibility = Visibility.Collapsed;
             return;

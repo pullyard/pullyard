@@ -1486,7 +1486,7 @@ public static class Dialogs
                     }
                     else if (picker.Place == FixPlace.Isolated)
                     {
-                        var worktree = await Task.Run(() => PRWorktrees.Prepare(clone, model.Ref.Repo, pr.Number));
+                        var worktree = await Task.Run(() => PRWorktrees.Prepare(clone, model.Ref.Repo, pr.Number, expectedHead: pr.HeadRefOid));
                         prompt = PRWorktrees.Adapt(prompt, worktree, pr, model.Ref.Repo);
                         launchFolder = worktree.Path;
                         hook = worktree.Warning;

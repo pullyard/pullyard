@@ -1,3 +1,4 @@
+using PullYard.Core.Git;
 using PullYard.Core.Util;
 
 namespace PullYard.Core.Claude;
@@ -25,15 +26,28 @@ public static class SessionTitler
         return s.Length == 0 ? "New session" : Capital(s);
     }
 
+    internal static IReadOnlyList<string> Arguments() =>
+        new[] { "-p", "--model", "haiku", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--setting-sources", "user", "--disable-slash-commands", "--system-prompt", SystemPrompt };
+
     public static async Task<string> Title(string message, string? configDir, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(message) || ClaudeLauncher.Command is not { UsesCmdShell: false } command) return Fallback(message);
         if (AgentEndpoints.Endpoint(configDir) is { Endpoint.Kind: AgentEndpointKind.Custom }) return Fallback(message);
-        var args = command.PrefixArgs.Concat(new[]
+        return await Ask(command, message, ClaudeLauncher.ProcessEnvironment(configDir), ct).ConfigureAwait(false) ?? Fallback(message);
+    }
+
+    internal static async Task<string?> Ask(ClaudeCommand command, string message, Dictionary<string, string?> environment, CancellationToken ct = default)
+    {
+        string folder;
+        try
         {
-            "-p", "--model", "haiku", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SystemPrompt
-        });
-        var r = await Proc.Run(command.File, args, Path.GetTempPath(), ClaudeLauncher.ProcessEnvironment(configDir), message.Length > 2000 ? message[..2000] : message, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
-        return (r.Ok ? Clean(r.Out) : null) ?? Fallback(message);
+            folder = ClaudeLauncher.HelperFolder();
+        }
+        catch (GitException)
+        {
+            return null;
+        }
+        var r = await Proc.Run(command.File, command.PrefixArgs.Concat(Arguments()), folder, environment, message.Length > 2000 ? message[..2000] : message, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        return r.Ok ? Clean(r.Out) : null;
     }
 }

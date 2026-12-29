@@ -4,7 +4,7 @@ using PullYard.Core.Util;
 
 namespace PullYard.Core.Git;
 
-public sealed record PRWorktree(string Path, string Branch, string Remote, string HeadOid, bool Reused, bool Dirty, int LocalCommits = 0, string? Warning = null);
+public sealed record PRWorktree(string Path, string Branch, string Remote, string HeadOid, bool Reused, bool Dirty, int LocalCommits = 0, string? Warning = null, bool CanPush = true);
 
 public sealed class GitException(string message) : Exception(message);
 
@@ -39,12 +39,25 @@ public static class PRWorktrees
         foreach (var line in remotes.Replace("\r", "").Split('\n'))
         {
             var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 2) continue;
-            var url = parts[1].ToLowerInvariant();
-            if (url.EndsWith(".git")) url = url[..^4];
-            if (url.EndsWith("/" + target) || url.EndsWith(":" + target)) return parts[0];
+            if (parts.Length < 2 || parts[^1] == "(push)") continue;
+            if (PointsTo(parts[1], target)) return parts[0];
         }
         return null;
+    }
+
+    private static bool PointsTo(string address, string target)
+    {
+        var url = address.ToLowerInvariant();
+        if (url.EndsWith(".git")) url = url[..^4];
+        return url.EndsWith("/" + target) || url.EndsWith(":" + target);
+    }
+
+    internal static bool PushesTo(RepoRef repo, string remote, string remotes)
+    {
+        var addresses = remotes.Replace("\r", "").Split('\n')
+            .Select(l => l.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            .Where(p => p.Length > 2 && p[0] == remote && p[^1] == "(push)").ToList();
+        return addresses.Count > 0 && addresses.All(p => PointsTo(p[1], repo.Full.ToLowerInvariant()));
     }
 
     private static async Task<string> MainRoot(string clone, IReadOnlyList<WorktreeEntry> list, GitRunner git, CancellationToken ct) =>
@@ -69,11 +82,11 @@ public static class PRWorktrees
         if (await WorktreeRemoval.Save(dir, saved, sha, git, ct).ConfigureAwait(false) is { } problem) throw new GitException($"git branch failed: {problem}");
     }
 
-    public static async Task<PRWorktree> Prepare(string clone, RepoRef repo, int number, CancellationToken ct = default, GitRunner? runner = null)
+    public static async Task<PRWorktree> Prepare(string clone, RepoRef repo, int number, CancellationToken ct = default, GitRunner? runner = null, string? expectedHead = null)
     {
         try
         {
-            return await PrepareLocked(clone, repo, number, (runner ?? GitRunner.Shared).WithoutHooks(), ct).ConfigureAwait(false);
+            return await PrepareLocked(clone, repo, number, expectedHead, (runner ?? GitRunner.Shared).WithoutHooks(), ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -81,24 +94,35 @@ public static class PRWorktrees
         }
     }
 
-    private static async Task<PRWorktree> PrepareLocked(string clone, RepoRef repo, int number, GitRunner git, CancellationToken ct)
+    private static async Task<PRWorktree> PrepareLocked(string clone, RepoRef repo, int number, string? expectedHead, GitRunner git, CancellationToken ct)
     {
         var common = await SessionWorktrees.CommonDir(clone, git, ct).ConfigureAwait(false);
         using var gate = await SessionWorktrees.Lock(common, ct).ConfigureAwait(false);
-        var remotes = await git.Run(clone, new[] { "remote", "-v" }, null, ct).ConfigureAwait(false);
-        var remote = Remote(repo, remotes.Ok ? remotes.Out : "") ?? "origin";
-        await Ask(git, clone, ct, "fetch", "--quiet", remote, $"+refs/pull/{number}/head:{FetchRef(number)}").ConfigureAwait(false);
-        var head = await Ask(git, clone, ct, "rev-parse", "--verify", FetchRef(number) + "^{commit}").ConfigureAwait(false);
-        var branch = Branch(number);
         var list = await WorktreeList.Load(clone, git, ct).ConfigureAwait(false);
         var root = await MainRoot(clone, list, git, ct).ConfigureAwait(false);
         var path = NewPath(root, number);
+        var legacy = LegacyPath(root, number);
+        var roots = new[] { root, path, legacy };
+        await GitFilters.Check(clone, roots, git, ct).ConfigureAwait(false);
+        var remotes = await Ask(git, clone, ct, "remote", "-v").ConfigureAwait(false);
+        var matched = Remote(repo, remotes);
+        var remote = matched ?? "origin";
+        var canPush = matched is not null && PushesTo(repo, remote, remotes);
+        await Ask(git, clone, ct, "fetch", "--quiet", remote, $"+refs/pull/{number}/head:{FetchRef(number)}").ConfigureAwait(false);
+        var head = await Ask(git, clone, ct, "rev-parse", "--verify", FetchRef(number) + "^{commit}").ConfigureAwait(false);
+        if (matched is null && !string.Equals(head, expectedHead, StringComparison.OrdinalIgnoreCase))
+            throw new GitException($"No remote of this clone points to {repo.Full}, and origin does not have the current commit of pull request #{number}. Add a remote for {repo.Full} or choose another clone.");
+        var branch = Branch(number);
         if (IsLink(path)) throw new GitException($"{path} is a link. Remove it first.");
-        foreach (var place in new[] { path, LegacyPath(root, number) })
+        foreach (var place in new[] { path, legacy })
         {
             if (WorktreeList.Find(list, place) is not { } entry) continue;
             if (IsLink(place)) throw new GitException($"{place} is a link. Remove it first.");
-            if (WorktreePaths.Exists(place)) return await Reuse(place, branch, remote, head, number, git, ct).ConfigureAwait(false);
+            if (WorktreePaths.Exists(place))
+            {
+                await GitFilters.Check(place, roots, git, ct).ConfigureAwait(false);
+                return await Reuse(place, branch, remote, head, number, git, ct).ConfigureAwait(false) with { CanPush = canPush };
+            }
             if (entry is { Detached: true, Head: { } sha }) await KeepCommits(git, clone, sha, sha, head, number, ct).ConfigureAwait(false);
             await Ask(git, clone, ct, "worktree", "remove", entry.Path).ConfigureAwait(false);
         }
@@ -110,7 +134,7 @@ public static class PRWorktrees
         var warning = await SessionWorktrees.AddedDespite(add, clone, path, branch, head, git).ConfigureAwait(false) ? add.Reason : null;
         if (!add.Ok && warning is null) throw new GitException($"git worktree failed: {add.Reason}");
         await Ask(git, clone, ct, "update-ref", PullRef(number), head).ConfigureAwait(false);
-        return new PRWorktree(path, branch, remote, head, false, false, Warning: warning);
+        return new PRWorktree(path, branch, remote, head, false, false, Warning: warning, CanPush: canPush);
     }
 
     private static bool IsLink(string path) => WorktreePaths.Exists(path) && WorktreePaths.IsLink(path);
@@ -133,7 +157,7 @@ public static class PRWorktrees
             var kept = own;
             if (await SessionWorktrees.RefSha(path, "refs/heads/" + branch, git, ct).ConfigureAwait(false) is not null)
                 kept = Math.Max(kept, await Own(git, path, "refs/heads/" + branch, head, number, ct).ConfigureAwait(false));
-            var status = await WorktreeSafety.Ask(git, path, "for changed files", ct, "status", "--porcelain=v1", "--untracked-files=all").ConfigureAwait(false);
+            var status = await WorktreeSafety.Ask(git, path, "for changed files", ct, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none").ConfigureAwait(false);
             dirty = status.Trim().Length > 0
                 || (await WorktreeSafety.Hidden(path, git, ct).ConfigureAwait(false)).Count > 0
                 || await WorktreeSafety.Operation(path, git, ct).ConfigureAwait(false) is not null;
@@ -198,7 +222,7 @@ public static class PRWorktrees
             output = output.Replace(hit, hit.StartsWith("Before starting") ? "Before starting: " + note : note);
         else
             output = note + "\n\n" + output;
-        var push = PushRule.AskFirst(pr, repo) ?? (PushRule.IsPlain(pr.HeadRefName)
+        var push = PushRule.AskFirst(pr, repo) ?? (!worktree.CanPush ? $"ask me before pushing: no remote of this clone pushes to {repo.Full}" : PushRule.IsPlain(pr.HeadRefName)
             ? $"`git push {worktree.Remote} HEAD:{pr.HeadRefName}`"
             : "ask me before pushing: the branch name has unusual characters, so do not put it in a command");
         return output.Replace("(`git push`)", $"({push})");

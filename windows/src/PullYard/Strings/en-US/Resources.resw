@@ -147,6 +147,7 @@
   <data name="Board_NoStatus" xml:space="preserve"><value>No Status</value></data>
   <data name="Changes_Help" xml:space="preserve"><value>Changes Claude makes will show up here automatically</value></data>
   <data name="Changes_None" xml:space="preserve"><value>No uncommitted changes</value></data>
+  <data name="Changes_Unchecked" xml:space="preserve"><value>Couldn’t check for changes</value></data>
   <data name="Changes_Unpushed" xml:space="preserve"><value>Unpushed commits · {0}</value></data>
   <data name="Changes_WrapTip" xml:space="preserve"><value>Wrap long lines</value></data>
   <data name="ChatWeb_Cancel" xml:space="preserve"><value>Cancel</value></data>
@@ -463,13 +464,16 @@
   <data name="Common_Undo" xml:space="preserve"><value>Undo</value></data>
   <data name="Composer_AutoSendNow" xml:space="preserve"><value>Auto send now</value></data>
   <data name="Composer_AutoSendNowHelp" xml:space="preserve"><value>Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end</value></data>
+  <data name="Composer_CheckingFolder" xml:space="preserve"><value>Checking the folder…</value></data>
   <data name="Composer_CreatingWorktree" xml:space="preserve"><value>Creating worktree…</value></data>
   <data name="Composer_SendHint" xml:space="preserve"><value>Send comment (Ctrl+Enter)</value></data>
   <data name="Composer_Sending" xml:space="preserve"><value>Sending…</value></data>
   <data name="Composer_Worktree" xml:space="preserve"><value>Worktree</value></data>
   <data name="Composer_WorktreeDirty" xml:space="preserve"><value>Uncommitted changes in {0} are not in the new worktree.</value></data>
+  <data name="Composer_WorktreeDirtyUnchecked" xml:space="preserve"><value>Couldn’t check {0} for uncommitted changes. They are not in the new worktree.</value></data>
   <data name="Composer_WorktreeFailed" xml:space="preserve"><value>Couldn’t create a worktree: {0}</value></data>
   <data name="Composer_WorktreeHelp" xml:space="preserve"><value>Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees</value></data>
+  <data name="Composer_WorktreeUnchecked" xml:space="preserve"><value>Couldn’t check whether a worktree can be created: {0}. Send again to retry, or turn off Worktree to work right in {1}.</value></data>
   <data name="Composer_WriteFirst" xml:space="preserve"><value>Write a comment to send it</value></data>
   <data name="Conversation_Newest" xml:space="preserve"><value>Newest</value></data>
   <data name="Conversation_NewestFirst" xml:space="preserve"><value>Newest first</value></data>
@@ -750,6 +754,7 @@
   <data name="JiraImplement_Creating" xml:space="preserve"><value>Creating worktree…</value></data>
   <data name="JiraImplement_Destination" xml:space="preserve"><value>Send to</value></data>
   <data name="JiraImplement_Dirty" xml:space="preserve"><value>Your uncommitted changes stay in {0}.</value></data>
+  <data name="JiraImplement_DirtyUnchecked" xml:space="preserve"><value>Couldn’t check {0} for uncommitted changes. They stay there.</value></data>
   <data name="JiraImplement_ExistingNote" xml:space="preserve"><value>The session keeps its folder, account and mode.</value></data>
   <data name="JiraImplement_ExistingSession" xml:space="preserve"><value>Existing session</value></data>
   <data name="JiraImplement_FolderMissing" xml:space="preserve"><value>That folder is no longer there. Choose another project.</value></data>
@@ -767,6 +772,7 @@
   <data name="JiraImplement_Template" xml:space="preserve"><value>Template</value></data>
   <data name="JiraImplement_TemplateTip" xml:space="preserve"><value>Put the original text back</value></data>
   <data name="JiraImplement_TerminalNote" xml:space="preserve"><value>Terminal sessions can’t receive prompts from here</value></data>
+  <data name="JiraImplement_Unchecked" xml:space="preserve"><value>Couldn’t check whether a worktree can be created: {0}</value></data>
   <data name="JiraImplement_Worktree" xml:space="preserve"><value>Work in a new git worktree</value></data>
   <data name="JiraImplement_WorktreeFailed" xml:space="preserve"><value>Couldn’t create a worktree: {0}</value></data>
   <data name="JiraImplement_WorktreeOff" xml:space="preserve"><value>The agent works right in {0}, on whatever is checked out there.</value></data>
@@ -1754,6 +1760,7 @@ to an agent.</value></data>
   <data name="WhatsNew_Title" xml:space="preserve"><value>What’s new in {0}</value></data>
   <data name="WhatsNew_TitleDated" xml:space="preserve"><value>What’s new in {0} · {1}</value></data>
   <data name="Worktree_AndMore" xml:space="preserve"><value>{0} and {1} more</value></data>
+  <data name="Worktree_BlockCommits" xml:space="preserve"><value>{0} separate lines of earlier commits from this worktree are on no branch. That is too many to save as branches here. Save the ones you need with git and remove the worktree with git.</value></data>
   <data name="Worktree_BlockInUse" xml:space="preserve"><value>Another program is using {0}.</value></data>
   <data name="Worktree_BlockLocked" xml:space="preserve"><value>The worktree is locked: {0}</value></data>
   <data name="Worktree_BlockLockedPlain" xml:space="preserve"><value>The worktree is locked.</value></data>
@@ -1775,7 +1782,8 @@ to an agent.</value></data>
   <data name="Worktree_Current" xml:space="preserve"><value>{0}, {1}, selected</value></data>
   <data name="Worktree_DeleteChanges" xml:space="preserve"><value>Delete Changes Too</value></data>
   <data name="Worktree_Detached" xml:space="preserve"><value>detached HEAD</value></data>
-  <data name="Worktree_EarlierMany" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. The newest is saved as {1}.</value></data>
+  <data name="Worktree_EarlierBranches" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. They are saved as {1} branches: {2}.</value></data>
+  <data name="Worktree_EarlierMany" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. They are saved as {1}.</value></data>
   <data name="Worktree_EarlierOne" xml:space="preserve"><value>1 earlier commit from this worktree is on no branch. It is saved as {0}.</value></data>
   <data name="Worktree_Existing" xml:space="preserve"><value>Existing worktrees</value></data>
   <data name="Worktree_FilesLeft" xml:space="preserve"><value>Some files in {0} are still in use. Close the program that uses them and delete the folder.</value></data>
@@ -1801,6 +1809,7 @@ to an agent.</value></data>
   <data name="Worktree_NotRemoved" xml:space="preserve"><value>The worktree was not removed: {0}</value></data>
   <data name="Worktree_OnlyOurs" xml:space="preserve"><value>PullYard removes only worktrees under .claude/worktrees.</value></data>
   <data name="Worktree_OtherSession" xml:space="preserve"><value>Another session works in this worktree.</value></data>
+  <data name="Worktree_OtherSessionUnchecked" xml:space="preserve"><value>Couldn’t check whether another session works in this worktree.</value></data>
   <data name="Worktree_OwnMany" xml:space="preserve"><value>The branch {0} has {1} commits that are nowhere else. The branch stays.</value></data>
   <data name="Worktree_OwnOne" xml:space="preserve"><value>The branch {0} has 1 commit that is nowhere else. The branch stays.</value></data>
   <data name="Worktree_Preparing" xml:space="preserve"><value>Preparing the worktree…</value></data>
@@ -1821,6 +1830,7 @@ to an agent.</value></data>
   <data name="Worktree_TooMany" xml:space="preserve"><value>There are too many files to delete them safely here. Commit, move or delete them first.</value></data>
   <data name="Worktree_TryAgain" xml:space="preserve"><value>Try Again</value></data>
   <data name="Worktree_Uncommitted" xml:space="preserve"><value>This worktree has uncommitted changes.</value></data>
+  <data name="Worktree_UncommittedUnchecked" xml:space="preserve"><value>Couldn’t check this worktree for uncommitted changes.</value></data>
   <data name="Worktree_Unfinished" xml:space="preserve"><value>A {0} is not finished.</value></data>
   <data name="Worktree_Unknown" xml:space="preserve"><value>couldn’t check</value></data>
   <data name="Worktree_Untouched" xml:space="preserve"><value>{0} · your checkout stays untouched</value></data>
