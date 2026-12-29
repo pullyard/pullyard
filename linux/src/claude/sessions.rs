@@ -1,11 +1,13 @@
-use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+
+use super::ClaudeMode;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionInfo {
@@ -23,12 +25,12 @@ pub struct SessionInfo {
     pub parent_id: Option<String>,
     pub desktop_id: Option<String>,
     pub archived: bool,
+    pub profile_id: Option<String>,
 }
 
 impl SessionInfo {
     pub fn worktree_name(&self) -> Option<String> {
-        let idx = self.cwd.find("/.claude/worktrees/")?;
-        self.cwd[idx + "/.claude/worktrees/".len()..].split('/').next().map(|s| s.to_string())
+        super::worktree_paths::locate(&self.cwd).map(|p| p.name)
     }
 }
 
@@ -56,14 +58,79 @@ impl Project {
 static CACHE: LazyLock<Mutex<HashMap<String, (SystemTime, Option<SessionInfo>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn project_root(cwd: &str) -> String {
-    match cwd.find("/.claude/worktrees/") {
-        Some(i) => cwd[..i].to_string(),
-        None => cwd.to_string(),
+    super::worktree_paths::locate(cwd).map(|p| p.root).unwrap_or_else(|| cwd.to_string())
+}
+
+pub fn missing_folders(projects: &[Project], exists: impl Fn(&str) -> bool) -> HashSet<String> {
+    let folders: HashSet<&str> = projects.iter().flat_map(|p| &p.sessions).map(|s| s.cwd.as_str()).collect();
+    folders.into_iter().filter(|f| !exists(f)).map(str::to_string).collect()
+}
+
+const MODES: [&str; 6] = ["plan", "dontAsk", "default", "acceptEdits", "auto", "bypassPermissions"];
+
+pub fn last_mode(file: &Path) -> Option<String> {
+    let mut lines = BufReader::new(std::fs::File::open(file).ok()?);
+    let mut line = vec![];
+    let mut mode = None;
+    while lines.read_until(b'\n', &mut line).ok()? > 0 {
+        if String::from_utf8_lossy(&line).contains("\"permissionMode\"") {
+            let entry = serde_json::from_slice::<Value>(&line).unwrap_or(Value::Null);
+            let aside = entry.get("isSidechain").and_then(Value::as_bool) == Some(true);
+            if let Some(key) = entry.get("permissionMode").and_then(Value::as_str).filter(|_| !aside) {
+                mode = Some(if key == "manual" { "default" } else { key }.to_string());
+            }
+        }
+        line.clear();
+    }
+    mode
+}
+
+pub fn stricter_mode(own: &str, preferred: &str) -> String {
+    let place = |mode: &str| MODES.iter().position(|m| *m == mode);
+    match (place(own), place(preferred)) {
+        (Some(a), Some(b)) if a < b => own.to_string(),
+        _ => preferred.to_string(),
     }
 }
 
-pub fn load_all(root: PathBuf) -> Vec<Project> {
-    load_with(root, &super::desktop::load())
+pub fn mode_to_send_into(last: Option<&str>, preferred: &str) -> String {
+    stricter_mode(last.filter(|m| MODES.contains(m)).unwrap_or(ClaudeMode::Standard.key()), preferred)
+}
+
+pub fn load_accounts(roots: Vec<(String, PathBuf)>) -> Vec<Project> {
+    let desktop = super::desktop::load();
+    let loaded = roots.into_iter().map(|(id, root)| (id, load_with(root, &desktop))).collect();
+    merge_accounts(loaded)
+}
+
+pub fn merge_accounts(loaded: Vec<(String, Vec<Project>)>) -> Vec<Project> {
+    let mut by_path: HashMap<String, Vec<SessionInfo>> = HashMap::new();
+    let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut order: Vec<String> = vec![];
+    for (profile, projects) in loaded {
+        for project in projects {
+            for mut s in project.sessions {
+                if !ids.insert(s.id.clone()) {
+                    continue;
+                }
+                s.profile_id = Some(profile.clone());
+                if !by_path.contains_key(&project.path) {
+                    order.push(project.path.clone());
+                }
+                by_path.entry(project.path.clone()).or_default().push(s);
+            }
+        }
+    }
+    let mut projects: Vec<Project> = order
+        .into_iter()
+        .filter_map(|path| {
+            let mut sessions = by_path.remove(&path)?;
+            sessions.sort_by(|a, b| b.modified.cmp(&a.modified));
+            Some(Project { id: path.clone(), path, sessions })
+        })
+        .collect();
+    projects.sort_by_key(|p| std::cmp::Reverse(p.last_activity()));
+    projects
 }
 
 pub fn load_with(root: PathBuf, desktop: &HashMap<String, super::desktop::Link>) -> Vec<Project> {
@@ -142,7 +209,7 @@ fn text_of(message: Option<&Value>) -> Option<String> {
 }
 
 pub fn clean_prompt(raw: &str) -> Option<String> {
-    let mut s = raw.trim().to_string();
+    let mut s = super::send_now::strip(raw.trim()).trim().to_string();
     if s.starts_with("<command-name>") || s.starts_with("<local-command") || s.starts_with("<task-notification>") || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") {
         return None;
     }
@@ -274,6 +341,7 @@ fn parse_uncached(file: &Path, mtime: SystemTime) -> Option<SessionInfo> {
         parent_id: None,
         desktop_id: None,
         archived: false,
+        profile_id: None,
     })
 }
 
@@ -321,7 +389,7 @@ mod tests {
             "{\"type\":\"user\",\"cwd\":\"/home/x/repo\",\"gitBranch\":\"feat-a\",\"message\":{\"content\":\"Fix the bug please\"}}\n{\"type\":\"assistant\",\"message\":{\"model\":\"claude-x\"}}\n{\"type\":\"pr-link\",\"prUrl\":\"https://github.com/a/b/pull/3\",\"prNumber\":3}\n",
         )
         .unwrap();
-        let all = load_all(dir.clone());
+        let all = load_with(dir.clone(), &HashMap::new());
         assert_eq!(all.len(), 1);
         let s = &all[0].sessions[0];
         assert_eq!(s.title, "Fix the bug please");
@@ -352,7 +420,75 @@ mod tests {
             parent_id: parent.map(|p| p.to_string()),
             desktop_id: None,
             archived: false,
+            profile_id: None,
         }
+    }
+
+    #[test]
+    fn reads_the_last_mode_of_a_past_session() {
+        let file = std::env::temp_dir().join(format!("sy-mode-{}.jsonl", uuid::Uuid::new_v4()));
+        assert_eq!(last_mode(&file), None);
+        for (text, mode) in [
+            ("{\"type\":\"user\"}\n", None),
+            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"plan\"}\n{\"message\":{\"permissionMode\":\"auto\"}}\n{\"permissionMode\":\n", Some("plan")),
+            ("{\"permissionMode\":\"plan\"}\n{\"permissionMode\":\"acceptEdits\"}", Some("acceptEdits")),
+            ("{\"permissionMode\":\"plan\"}\n{\"isSidechain\":true,\"permissionMode\":\"auto\"}\n", Some("plan")),
+            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"manual\"}\n", Some("default")),
+            ("{\"permissionMode\":\"bypassPermissions\"}\n", Some("bypassPermissions")),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(last_mode(&file).as_deref(), mode, "{text}");
+        }
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn the_stricter_mode_wins() {
+        for (i, own) in MODES.iter().enumerate() {
+            for (j, preferred) in MODES.iter().enumerate() {
+                assert_eq!(stricter_mode(own, preferred), MODES[i.min(j)]);
+            }
+        }
+        assert_eq!(stricter_mode("new", "auto"), "auto");
+    }
+
+    #[test]
+    fn text_for_a_session_with_an_unknown_mode_is_never_sent_looser_than_ask() {
+        assert_eq!(mode_to_send_into(Some("plan"), "auto"), "plan");
+        assert_eq!(mode_to_send_into(Some("auto"), "plan"), "plan");
+        assert_eq!(mode_to_send_into(Some("auto"), "auto"), "auto");
+        for last in [None, Some("new")] {
+            for (preferred, mode) in [("auto", "default"), ("acceptEdits", "default"), ("default", "default"), ("plan", "plan")] {
+                assert_eq!(mode_to_send_into(last, preferred), mode);
+            }
+        }
+    }
+
+    #[test]
+    fn folders_that_are_gone_are_found_once() {
+        let at = |id: &str, cwd: &str| SessionInfo { cwd: cwd.into(), ..info(id, None, 1) };
+        let projects = vec![Project { id: "/p".into(), path: "/p".into(), sessions: vec![at("a", "/p"), at("b", "/p/gone"), at("c", "/p/gone")] }];
+        let asked = std::cell::Cell::new(0);
+        let missing = missing_folders(&projects, |f| {
+            asked.set(asked.get() + 1);
+            f == "/p"
+        });
+        assert_eq!((missing, asked.get()), (HashSet::from(["/p/gone".to_string()]), 2));
+    }
+
+    #[test]
+    fn merges_history_from_every_account() {
+        let a = vec![Project { id: "/p".into(), path: "/p".into(), sessions: vec![info("s1", None, 10), info("s2", None, 30)] }];
+        let b = vec![
+            Project { id: "/p".into(), path: "/p".into(), sessions: vec![info("s3", None, 20), info("s1", None, 10)] },
+            Project { id: "/q".into(), path: "/q".into(), sessions: vec![info("s4", None, 5)] },
+        ];
+        let merged = merge_accounts(vec![("default".into(), a), ("work".into(), b)]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].path, "/p");
+        let ids: Vec<(&str, &str)> = merged[0].sessions.iter().map(|s| (s.id.as_str(), s.profile_id.as_deref().unwrap())).collect();
+        assert_eq!(ids, vec![("s2", "default"), ("s3", "work"), ("s1", "default")]);
+        assert_eq!(merged[1].sessions[0].profile_id.as_deref(), Some("work"));
     }
 
     #[test]

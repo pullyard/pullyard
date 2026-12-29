@@ -28,6 +28,7 @@ enum MarkdownHTML {
             }.joined()
             return ordered ? "<ol>\(rows)</ol>" : "<ul>\(rows)</ul>"
         case .quote(let text):
+            if let alert = alert(text, base: base) { return alert }
             return "<blockquote>\(render(text, base: base))</blockquote>"
         case .table(let rows):
             guard let head = rows.first else { return "" }
@@ -37,6 +38,19 @@ enum MarkdownHTML {
         case .rule:
             return "<hr>"
         }
+    }
+
+    /// GitHub alert syntax (`> [!NOTE]` …) as GitHub renders it: a `markdown-alert` block with a
+    /// coloured title (styled in `ConversationHTML.css`).
+    private static func alert(_ text: String, base: String?) -> String? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let first = lines.first?.trimmingCharacters(in: .whitespaces).uppercased() else { return nil }
+        let kinds = ["NOTE": "Note", "TIP": "Tip", "IMPORTANT": "Important", "WARNING": "Warning", "CAUTION": "Caution"]
+        guard first.hasPrefix("[!"), first.hasSuffix("]") else { return nil }
+        let key = String(first.dropFirst(2).dropLast())
+        guard let title = kinds[key] else { return nil }
+        let body = lines.dropFirst().joined(separator: "\n")
+        return "<div class=\"markdown-alert markdown-alert-\(key.lowercased())\"><p class=\"markdown-alert-title\">\(title)</p>\(render(body, base: base))</div>"
     }
 
     static func inline(_ text: String, base: String? = nil) -> String {

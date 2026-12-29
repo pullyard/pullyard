@@ -11,6 +11,10 @@ struct FilesTab: View {
     @State private var cache = DiffRowsCache()
     @AppStorage(DiffPrefs.wrapKey) private var wrap = true
     @AppStorage(DiffPrefs.splitKey) private var split = false
+    @AppStorage(DiffPrefs.filesWidthKey) private var listWidth: Double = 260
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var glass: Bool { PRGlass.isOn(reduceTransparency) }
 
     var body: some View {
         Group {
@@ -18,14 +22,14 @@ struct FilesTab: View {
                 HStack(spacing: 0) {
                     if showList {
                         HStack(spacing: 0) {
-                            FileListPane(model: model, focus: focus, filter: $filter, files: visibleFiles).frame(width: 260).surface(.list)
-                            Divider()
+                            FileListPane(model: model, focus: focus, filter: $filter, files: visibleFiles).frame(width: CGFloat(listWidth)).surface(.list)
+                            ColumnResizeHandle(width: $listWidth, range: 200...420, edge: .leading, reset: 260)
                         }
                     }
                     VStack(spacing: 0) {
                         reviewBar
                         if let e = model.filesError {
-                            diffNotice(icon: "exclamationmark.triangle.fill", color: .syAmber, text: "Couldn't refresh the diff — it may be out of date", help: e, action: "Retry") {
+                            diffNotice(icon: "exclamationmark.triangle.fill", color: .syAmber, text: "Couldn’t refresh the diff — it may be out of date", help: e, action: "Retry") {
                                 Task { await model.loadFiles(force: true) }
                             }
                         }
@@ -51,7 +55,7 @@ struct FilesTab: View {
                     })
                 }
             } else if let e = model.filesError {
-                ErrorStateView(message: e) { Task { await model.loadFiles(force: true) } }
+                ErrorStateView(title: "Couldn’t load the changed files", message: e) { Task { await model.loadFiles(force: true) } }
             } else {
                 LoadingView()
             }
@@ -124,13 +128,13 @@ struct FilesTab: View {
             Image(systemName: icon).foregroundStyle(color)
             Text(text).foregroundStyle(Color.syText).lineLimit(2)
             Spacer(minLength: 8)
-            Button(action, action: run).controlSize(.small)
+            Button(action, action: run).prGlassSecondary().controlSize(.small)
         }
         .font(.syCallout)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(color.opacity(0.08))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        .unlessGlass(glass) { $0.background(color.opacity(0.08)).overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) } }
+        .modifier(GlassInsetBanner(color: color, on: glass))
         .help(help ?? "")
     }
 
@@ -142,21 +146,26 @@ struct FilesTab: View {
             .buttonStyle(.borderless)
             .help(showList ? "Hide file list" : "Show file list")
             .accessibilityLabel(showList ? "Hide file list" : "Show file list")
-            HStack(spacing: 2) {
+            navGroup("File") {
                 navButton("chevron.up", "Previous file", key: "P") { perform("p") }
                 navButton("chevron.down", "Next file", key: "N") { perform("n") }
             }
-            HStack(spacing: 2) {
-                navButton("arrow.up.to.line", "Previous hunk", key: "[") { perform("[") }
-                navButton("arrow.down.to.line", "Next hunk", key: "]") { perform("]") }
+            navGroup("Change") {
+                navButton("chevron.up", "Previous change", key: "[") { perform("[") }
+                navButton("chevron.down", "Next change", key: "]") { perform("]") }
             }
             if model.pr?.reviewThreads.nodes.contains(where: { !$0.isOutdated }) == true {
-                HStack(spacing: 2) {
-                    navButton("text.bubble", "Previous comment", key: "⇧C") { perform("C") }
-                    navButton("arrow.down.message", "Next comment", key: "C") { perform("c") }
+                navGroup("Comment") {
+                    navButton("chevron.up", "Previous comment", key: "⇧C") { perform("C") }
+                    navButton("chevron.down", "Next comment", key: "C") { perform("c") }
                 }
             }
-            if let reviewed = model.lastReviewed {
+            if let reviewed = model.lastReviewed, glass {
+                GlassSegmented(selection: $model.diffScope, options: [(DiffScope.all, "All changes"), (DiffScope.sinceReview, sinceTitle(reviewed))], height: 24)
+                    .fixedSize()
+                    .help("Show only what changed since your last review")
+                    .accessibilityLabel("Changes to show")
+            } else if let reviewed = model.lastReviewed {
                 Picker("Changes", selection: $model.diffScope) {
                     Text("All changes").tag(DiffScope.all)
                     Text(sinceTitle(reviewed)).tag(DiffScope.sinceReview)
@@ -172,13 +181,21 @@ struct FilesTab: View {
                 .toggleStyle(.checkbox)
                 .help("Wrap long lines (W)")
                 .accessibilityLabel("Wrap lines")
-            Picker("Diff layout", selection: Binding(get: { splitActive }, set: { split = $0 })) {
-                Text("Unified").tag(false)
-                Text("Split").tag(true)
+            Group {
+                if glass {
+                    GlassSegmented(selection: Binding(get: { splitActive }, set: { split = $0 }), options: [(false, "Unified"), (true, "Split")], height: 24)
+                        .fixedSize()
+                        .opacity(splitAvailable ? 1 : 0.5)
+                } else {
+                    Picker("Diff layout", selection: Binding(get: { splitActive }, set: { split = $0 })) {
+                        Text("Unified").tag(false)
+                        Text("Split").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
             .disabled(!splitAvailable)
             .help(splitAvailable ? "Unified or side-by-side diff (S)" : "Widen the window to use split view")
             .accessibilityLabel("Diff layout")
@@ -186,8 +203,17 @@ struct FilesTab: View {
         .font(.syCaption)
         .controlSize(.small)
         .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .frame(minHeight: 28)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+    }
+
+    private func navGroup<Content: View>(_ title: String, @ViewBuilder _ buttons: () -> Content) -> some View {
+        HStack(spacing: 0) {
+            Text(title).foregroundStyle(Color.syMuted).padding(.trailing, 2)
+            buttons()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 
     private func sinceTitle(_ r: ReviewedCommit) -> String {
@@ -201,7 +227,7 @@ struct FilesTab: View {
             if model.interdiffLoading { return "Comparing with the commit you reviewed…" }
             if let e = model.interdiffError { return "Couldn’t load changes since your review: \(e)" }
             if model.interdiffRebased { return "The branch was rebased or force-pushed after your review, so this can include changes from \(model.pr?.baseRefName ?? "the base branch")." }
-            if model.interdiffFiles.isEmpty { return "No file changes since your review." }
+            if model.interdiffFiles.isEmpty { return "No file changes since your review" }
             return nil
         }()
         if let text {
@@ -212,13 +238,13 @@ struct FilesTab: View {
                 Text(text).font(.syCaption).foregroundStyle(Color.syMuted)
                 Spacer()
                 if model.interdiffError != nil {
-                    Button("Retry") { Task { await model.loadInterdiff(force: true) } }.controlSize(.small)
+                    Button("Retry") { Task { await model.loadInterdiff(force: true) } }.prGlassSecondary().controlSize(.small)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(Color.syAmber.opacity(Tint.banner))
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+            .unlessGlass(glass) { $0.background(Color.syAmber.opacity(Tint.banner)).overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) } }
+            .modifier(GlassInsetBanner(color: .syAmber, on: glass))
         } else {
             Text("Read-only: comments are hidden while comparing with your last review. Switch to All changes to comment.")
                 .font(.syCaption)
@@ -232,7 +258,7 @@ struct FilesTab: View {
 
     private func navButton(_ symbol: String, _ title: String, key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 22, height: 20).contentShape(Rectangle())
+            Image(systemName: symbol).frame(width: 20, height: 20).contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .help("\(title) (\(key))")
@@ -390,48 +416,164 @@ private struct FileListPane: View {
     let focus: FileFocus
     @Binding var filter: String
     let files: [DiffFile]
+    @Environment(AppModel.self) private var app
+    @AppStorage(DiffPrefs.filesTreeKey) private var tree = false
+    @State private var mineOnly = false
+    @State private var mine: Set<String> = []
+    @State private var allViewedMoment = false
+
+    private var mineKey: String {
+        let owners: String
+        switch model.codeOwners {
+        case .loaded(let c): owners = c.path
+        default: owners = "-"
+        }
+        return "\(app.user?.login ?? "")|\(owners)|\(model.filesOid ?? "")|\(model.displayedFiles.count)"
+    }
+
+    private func computeMine() {
+        guard let me = app.user?.login.lowercased(), let summary = model.ownership else {
+            mine = []
+            return
+        }
+        mine = Set(summary.groups.filter { $0.owners.contains { $0.handle.lowercased() == me } }.flatMap(\.files))
+    }
+
+    private var shown: [DiffFile] {
+        mineOnly ? files.filter { mine.contains($0.id) } : files
+    }
+
+    private var folders: [(dir: String, files: [DiffFile])] {
+        var order: [String] = []
+        var map: [String: [DiffFile]] = [:]
+        for f in shown {
+            let dir = (f.id as NSString).deletingLastPathComponent
+            if map[dir] == nil { order.append(dir) }
+            map[dir, default: []].append(f)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
 
     var body: some View {
+        let total = model.displayedFiles.count
+        let viewed = model.viewedPaths.intersection(model.displayedFiles.map(\.id)).count
+        let ownMine = mine
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                TextField("Filter files", text: $filter).textFieldStyle(.roundedBorder).controlSize(.small)
-                if model.features.viewedFiles {
-                    Text("\(model.viewedPaths.intersection(model.displayedFiles.map(\.id)).count)/\(model.displayedFiles.count)")
-                        .font(.syCaption.monospacedDigit()).foregroundStyle(Color.syMuted).help("Viewed")
-                } else {
-                    Text("\(model.displayedFiles.count)").font(.syCaption.monospacedDigit()).foregroundStyle(Color.syMuted).help("Files")
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    TextField("Filter files", text: $filter).textFieldStyle(.roundedBorder).controlSize(.small)
+                    Button { tree.toggle() } label: {
+                        Image(systemName: tree ? "folder" : "list.bullet").frame(width: 18, height: 18).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut("t", modifiers: .option)
+                    .help(tree ? "Show as a flat list (⌥T)" : "Group by folder (⌥T)")
+                    .accessibilityLabel(tree ? "Show as a flat list" : "Group by folder")
                 }
+                HStack(spacing: 6) {
+                    if model.features.viewedFiles, total > 0, viewed == total {
+                        CompletionMark(size: 12, color: .ghGreen, play: allViewedMoment)
+                        Text(total == 1 ? "Viewed" : "All \(total) viewed")
+                            .font(.syCaption.weight(.medium))
+                            .foregroundStyle(Color.syText)
+                            .fixedSize()
+                        Spacer(minLength: 4)
+                        if model.pr?.isOpen == true, model.pr?.viewerDidAuthor == false {
+                            Button("Review…") { model.reviewNudge += 1 }
+                                .buttonStyle(.link)
+                                .font(.syCaption.weight(.semibold))
+                                .help("Write your review (⇧⌘R)")
+                                .transition(.opacity)
+                        }
+                    } else if model.features.viewedFiles {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.syLineStrong)
+                                Capsule().fill(Color.syAccent).frame(width: total > 0 ? geo.size.width * CGFloat(viewed) / CGFloat(total) : 0)
+                            }
+                        }
+                        .frame(height: 4)
+                        .animation(Motion.settle, value: viewed)
+                        Text("\(viewed)/\(total) viewed")
+                            .countTransition(viewed)
+                            .font(.syCaption.monospacedDigit())
+                            .foregroundStyle(Color.syMuted)
+                            .fixedSize()
+                    } else {
+                        Text(plural(total, "file", "files"))
+                            .font(.syCaption.monospacedDigit())
+                            .foregroundStyle(Color.syMuted)
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    if !ownMine.isEmpty {
+                        Button { mineOnly.toggle() } label: {
+                            StatusChip(text: "Mine \(ownMine.count)", icon: "person.crop.circle", color: mineOnly ? .syAccentFill : .syMuted)
+                        }
+                        .buttonStyle(PYPress())
+                        .help(mineOnly ? "Show all files" : "Show only files you own (CODEOWNERS)")
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(model.features.viewedFiles ? "\(viewed) of \(total) files viewed" : plural(total, "file", "files"))
+                .animation(Motion.settle, value: total > 0 && viewed == total)
+                .onChange(of: total > 0 && viewed == total) { was, now in allViewedMoment = !was && now }
             }
             .padding(8)
-            List(files, selection: Binding(get: { focus.current ?? model.scrollTarget }, set: { p in if let p { model.revealFile(p) } })) { f in
-                HStack(spacing: 6) {
-                    Text(f.statusLetter)
-                        .font(.syCaption2.weight(.bold).monospaced())
-                        .foregroundStyle(statusColor(f.status))
-                        .frame(width: 12)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text((f.id as NSString).lastPathComponent).font(.syBody).lineLimit(1)
-                        Text((f.id as NSString).deletingLastPathComponent).font(.syCaption2).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.head)
+            List(selection: Binding(get: { focus.current ?? model.scrollTarget }, set: { p in if let p { model.revealFile(p) } })) {
+                if tree {
+                    ForEach(folders, id: \.dir) { folder in
+                        Section {
+                            ForEach(folder.files) { row($0, showDir: false) }
+                        } header: {
+                            Text(folder.dir.isEmpty ? "/" : folder.dir)
+                                .font(.syCaption.monospaced())
+                                .foregroundStyle(Color.syMuted)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                                .help(folder.dir)
+                        }
                     }
-                    Spacer(minLength: 2)
-                    if model.threadCount(f.id) > 0 {
-                        Image(systemName: "text.bubble").font(.syCaption2).foregroundStyle(Color.syMuted).accessibilityLabel("Has comments")
-                    }
-                    if model.viewedPaths.contains(f.id) {
-                        Image(systemName: "checkmark.circle.fill").font(.syCaption).foregroundStyle(Color.ghGreen).accessibilityLabel("Viewed")
-                    }
+                } else {
+                    ForEach(shown) { row($0, showDir: true) }
                 }
-                .rowAppear(f.id, model.fileRows)
-                .tag(f.id)
             }
             .listStyle(.inset)
             .surface(.list)
+            .onChange(of: mineKey, initial: true) { computeMine() }
             .overlay {
-                if files.isEmpty {
+                if shown.isEmpty {
                     ListEmptyNote(title: model.displayedFiles.isEmpty ? "No files" : "No files match", compact: true)
                 }
             }
         }
+    }
+
+    private func row(_ f: DiffFile, showDir: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(f.statusLetter)
+                .font(.syCaption2.weight(.semibold).monospaced())
+                .foregroundStyle(statusColor(f.status))
+                .frame(width: 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Text((f.id as NSString).lastPathComponent).font(.syBody).lineLimit(1)
+                if showDir {
+                    Text((f.id as NSString).deletingLastPathComponent).font(.syCaption2).foregroundStyle(Color.syMuted).lineLimit(1).truncationMode(.head)
+                }
+            }
+            Spacer(minLength: 2)
+            if model.threadCount(f.id) > 0 {
+                Image(systemName: "text.bubble").font(.syCaption2).foregroundStyle(Color.syMuted).accessibilityLabel("Has comments")
+            }
+            if model.viewedPaths.contains(f.id) {
+                Image(systemName: "checkmark.circle.fill").font(.syCaption).foregroundStyle(Color.ghGreen).accessibilityLabel("Viewed")
+            } else {
+                DiffStat(additions: f.additions, deletions: f.deletions).font(.syCaption2)
+            }
+        }
+        .help(f.id)
+        .rowAppear(f.id, model.fileRows)
+        .tag(f.id)
     }
 
     private func statusColor(_ s: String) -> Color {
@@ -467,7 +609,7 @@ struct FileHeader: View {
             } label: {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down").frame(width: 12)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PYPress())
             .help(collapsed ? "Expand file" : "Collapse file")
             .accessibilityLabel(collapsed ? "Expand file" : "Collapse file")
             Group {
@@ -492,6 +634,23 @@ struct FileHeader: View {
                     .accessibilityLabel("Code owners " + owners.map(\.handle).joined(separator: ", "))
             }
             Spacer()
+            if model.api != nil, model.diffScope != .sinceReview, file.hasPatch, file.status != "removed" {
+                if model.expandingFiles.contains(file.id) {
+                    PYLoader(size: 12, label: "Loading the full file")
+                } else if model.expandedFiles[file.id] != nil {
+                    Button("Show changes only") { model.collapseFile(file.id) }
+                        .buttonStyle(.link)
+                        .font(.syCaption)
+                } else {
+                    Button { Task { await model.expandFile(file) } } label: {
+                        Label("Full file", systemImage: "arrow.up.and.down.text.horizontal")
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.syCaption)
+                    .foregroundStyle(Color.syMuted)
+                    .help("Show the whole file with the changes in place")
+                }
+            }
             if model.features.viewedFiles {
                 Toggle("Viewed", isOn: Binding(get: { viewed }, set: { _ in Task { await model.toggleViewed(file.id) } }))
                     .toggleStyle(.checkbox)
@@ -499,25 +658,25 @@ struct FileHeader: View {
                     .help(review == nil ? "Mark file as viewed" : "Mark file as viewed (V)")
             }
             Menu {
-                Button("Copy path") { copyToPasteboard(file.id) }
+                Button("Copy Path") { copyToPasteboard(file.id) }
                 if file.status != "removed", let onBlame {
                     Button("Blame") { onBlame(file) }
                 }
                 Button(showList ? "Hide file list" : "Show file list") { showList.toggle() }
-                Button("Collapse all") { model.collapsed = Set(model.files.map(\.id)) }
-                Button("Expand all") { model.collapsed = [] }
+                Button("Collapse All") { model.collapsed = Set(model.files.map(\.id)) }
+                Button("Expand All") { model.collapsed = [] }
                 if let review {
                     Divider()
-                    Button("Next file (N)") { review.perform("n") }
-                    Button("Previous file (P)") { review.perform("p") }
-                    Button("Next hunk (])") { review.perform("]") }
-                    Button("Previous hunk ([)") { review.perform("[") }
+                    Button("Next File (N)") { review.perform("n") }
+                    Button("Previous File (P)") { review.perform("p") }
+                    Button("Next Hunk (])") { review.perform("]") }
+                    Button("Previous Hunk ([)") { review.perform("[") }
                     if model.features.viewedFiles {
                         Button(viewed ? "Mark as not viewed (V)" : "Mark as viewed (V)") { Task { await model.toggleViewed(file.id) } }
                     }
                     Divider()
-                    Toggle("Wrap lines (W)", isOn: Binding(get: { review.wrap }, set: { _ in review.perform("w") }))
-                    Toggle("Split view (S)", isOn: Binding(get: { review.split }, set: { _ in review.perform("s") }))
+                    Toggle("Wrap Lines (W)", isOn: Binding(get: { review.wrap }, set: { _ in review.perform("w") }))
+                    Toggle("Split View (S)", isOn: Binding(get: { review.split }, set: { _ in review.perform("s") }))
                         .disabled(!review.splitAvailable)
                 }
             } label: {
@@ -531,9 +690,7 @@ struct FileHeader: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Theme.isBrand ? AnyShapeStyle(Color.syRaised) : AnyShapeStyle(.bar))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
-        .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        .modifier(FileHeaderBackground())
         .padding(.top, 8)
     }
 }
@@ -562,9 +719,12 @@ struct DiffLineView: View, Equatable {
                 .background(Self.hunkBG)
         } else {
             HStack(alignment: .top, spacing: 0) {
+                Rectangle()
+                    .fill(line.kind == .add ? Color.syGreen : line.kind == .del ? Color.syRed : Color.clear)
+                    .frame(width: 3)
                 Text(gutterText)
-                    .foregroundStyle(Color.syDim)
-                    .frame(width: TextZoom.shared.size(108), alignment: .trailing)
+                    .foregroundStyle(Color(nsColor: .syGutter))
+                    .frame(width: TextZoom.shared.size(105), alignment: .trailing)
                     .onTapGesture { if line.commentable { onComment?() } }
                 Text(sign + line.text)
                     .foregroundStyle(line.kind == .meta ? .secondary : .primary)
@@ -618,7 +778,7 @@ struct InlineThreadView: View {
                 Button { expanded = !open } label: {
                     Image(systemName: open ? "chevron.down" : "chevron.right").frame(width: 20, height: 20).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PYPress())
                 .help(open ? "Collapse thread" : "Expand thread")
                 .accessibilityLabel(open ? "Collapse thread" : "Expand thread")
                 Image(systemName: "text.bubble")
@@ -627,9 +787,9 @@ struct InlineThreadView: View {
                 if thread.isResolved { Text("resolved").font(.syCaption2).foregroundStyle(Color.ghGreen) }
                 Spacer()
                 if thread.isResolved, thread.viewerCanUnresolve {
-                    Button("Unresolve") { Task { await model.setResolved(thread.id, false) } }.controlSize(.small)
+                    Button("Unresolve") { Task { await model.setResolved(thread.id, false) } }.prGlassSecondary().controlSize(.small)
                 } else if !thread.isResolved, thread.viewerCanResolve {
-                    Button("Resolve") { Task { await model.setResolved(thread.id, true) } }.controlSize(.small)
+                    Button("Resolve") { Task { await model.setResolved(thread.id, true) } }.prGlassSecondary().controlSize(.small)
                 }
             }
             .padding(.horizontal, 10)
@@ -676,10 +836,12 @@ struct InlineThreadView: View {
                                         let body = reply.wrappedValue
                                         Task { if await model.reply(thread.id, body: body) { model.replyDrafts[thread.id] = nil } }
                                     }
+                                    .prGlassPrimary()
                                     .buttonStyle(.borderedProminent)
                                     .keyboardShortcut(.return, modifiers: .command)
                                     .disabled(reply.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
                                 }
+                                .prGlassSecondary()
                                 .controlSize(.small)
                             }
                             .padding(8)
@@ -694,7 +856,7 @@ struct InlineThreadView: View {
             }
         }
         .font(.syCallout)
-        .card(radius: 10)
+        .prGlassCard(radius: 12, fallback: .syRaised, fallbackRadius: 10)
         .padding(.horizontal, 12)
         .padding(.leading, 96)
         .padding(.vertical, 6)
@@ -759,6 +921,7 @@ extension PendingCommentView {
 struct InlineComposer: View {
     @Bindable var model: PRDetailModel
     let anchor: DiffAnchor
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focused: Bool
     @State private var confirmDiscard = false
 
@@ -777,19 +940,26 @@ struct InlineComposer: View {
                     Button("Keep editing", role: .cancel) {}
                 }
                 Spacer()
+                if anchor.side == "RIGHT", let original = suggestionSource {
+                    Button("Suggest change") { insertSuggestion(original) }
+                        .keyboardShortcut("g", modifiers: .command)
+                        .help("Insert a suggestion block GitHub can apply (⌘G)")
+                }
                 Button("Add to review") { submit(immediately: false) }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(empty)
                     .help("Save as pending and submit with the review")
                 Button("Add single comment") { submit(immediately: true) }
+                    .prGlassPrimary()
                     .buttonStyle(.borderedProminent)
                     .disabled(empty || model.busy)
             }
+            .prGlassSecondary()
             .controlSize(.small)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.syRaised))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.syAccent.opacity(0.5)))
+        .prGlassCard(radius: 12, fallback: .syRaised)
+        .overlay(RoundedRectangle(cornerRadius: PRGlass.isOn(reduceTransparency) ? 12 : 10, style: PRGlass.isOn(reduceTransparency) ? .continuous : .circular).strokeBorder(Color.syAccent.opacity(0.5)))
         .padding(.horizontal, 12)
         .padding(.leading, 96)
         .padding(.vertical, 6)
@@ -799,6 +969,17 @@ struct InlineComposer: View {
 
     private var empty: Bool { model.composerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    private var suggestionSource: String? {
+        let lines = model.expandedFiles[anchor.path] ?? model.files.first { $0.id == anchor.path }?.lines ?? []
+        return lines.first { $0.newLine == anchor.line && $0.kind != .del }?.text
+    }
+
+    private func insertSuggestion(_ original: String) {
+        let block = "```suggestion\n\(original)\n```"
+        let current = model.composerDraft
+        model.composerDraft = current.isEmpty ? block : current + "\n\n" + block
+    }
+
     private func cancel() {
         model.composerDraft = ""
         model.composer = nil
@@ -807,5 +988,51 @@ struct InlineComposer: View {
     private func submit(immediately: Bool) {
         let body = model.composerDraft
         Task { _ = await model.addInline(anchor, body: body, immediately: immediately) }
+    }
+}
+
+/// Notice/banner above the diff: full-bleed strip with glass off; under glass an inset rounded
+/// tinted banner (design rules: no full-bleed strips).
+private struct GlassInsetBanner: ViewModifier {
+    let color: Color
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .prGlassBanner(color, radius: 10)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+        } else {
+            content
+        }
+    }
+}
+
+/// Per-file header in the diff (pinned while its file scrolls). Glass off: bar material /
+/// raised fill with hairlines as before. Under glass: an opaque, flat lift of the content
+/// layer colour (it floats over scrolling diff lines, so it must stay opaque but cheap).
+private struct FileHeaderBackground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if PRGlass.isOn(reduceTransparency) {
+            let dark = scheme == .dark
+            content
+                .background {
+                    ZStack {
+                        GlassChrome.contentColor(dark: dark)
+                        Color.syText.opacity(dark ? 0.05 : 0.04)
+                    }
+                }
+                .overlay(alignment: .bottom) { Rectangle().fill(PRGlass.cardRing(dark: dark)).frame(height: 0.5) }
+                .overlay(alignment: .top) { Rectangle().fill(PRGlass.cardRing(dark: dark)).frame(height: 0.5) }
+        } else {
+            content
+                .background(Theme.isBrand ? AnyShapeStyle(Color.syRaised) : AnyShapeStyle(.bar))
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.syLine).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
+        }
     }
 }

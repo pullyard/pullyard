@@ -63,7 +63,7 @@ pub fn run() -> i32 {
             step(&mut failures, &format!("pr {}", pr.title()), async {
                 let r = api.pull_request(&pr).await?;
                 let Some(p) = r.repository.and_then(|r| r.pull_request) else { return Ok("not a PR".into()) };
-                let html = conversation_html::render_pr(&p, Look { dark: false, brand: true });
+                let html = conversation_html::render_pr(&p, Look { dark: false, brand: true, newest_first: true });
                 let fix = fix_prompt::latest(&p);
                 let unresolved: Vec<_> = p.review_threads.nodes.iter().filter(|t| !t.is_resolved).collect();
                 let composed = fix_prompt::build(&p, &pr.repo, &unresolved, &fix_prompt::general_feedback(&p), &FixOptions::default());

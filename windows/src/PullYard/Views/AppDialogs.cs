@@ -8,6 +8,7 @@ using PullYard.Core;
 using PullYard.Core.Api;
 using PullYard.Core.Auth;
 using PullYard.Core.Claude;
+using PullYard.Core.Theming;
 using PullYard.Core.Update;
 using PullYard.Core.Util;
 using PullYard.Services;
@@ -55,6 +56,75 @@ public static class OpenLinkDialog
         };
         await Dialogs.ShowAsync(d);
     }
+}
+
+public static class AgentLinkDialog
+{
+    private static bool asking;
+
+    public static async Task Ask(Func<XamlRoot?> root, string url)
+    {
+        if (asking)
+        {
+            ShellView.Toast(L.T("AgentLink_Busy", "Answer the question about the first link, then open this one again."), true);
+            return;
+        }
+        asking = true;
+        try
+        {
+            while (root() is null || Dialogs.IsOpen) await Task.Delay(200);
+            var model = AppViewModel.Shared;
+            if (model.Phase != Phase.LoggedIn)
+            {
+                model.Handle(url);
+                return;
+            }
+            var link = AgentLink.Parse(url);
+            var title = L.T("AgentLink_Title", "Start a Claude session from a link?");
+            if (Refusal(link) is { } refusal)
+            {
+                await Dialogs.Alert(root(), title, refusal);
+                return;
+            }
+            var folder = Ui.Text(L.F("AgentLink_Folder", "Folder: {0}", link.Folder), 13, "text", wrap: true, select: true);
+            var note = Ui.Text(L.T("AgentLink_Note", "The session starts in Plan mode: Claude can read files but asks before it edits anything or runs commands. Read the whole prompt before you start it."), 13, "muted", wrap: true);
+            var content = Ui.V(10, folder, note);
+            if (link.Prompt.Length > 0)
+            {
+                var prompt = Dialogs.Editor("", link.Prompt, 120, mono: true);
+                prompt.IsReadOnly = true;
+                prompt.MaxHeight = 280;
+                content.Children.Add(prompt);
+            }
+            var d = Dialogs.Create(root()!, title, content, L.T("AgentLink_Start", "Start in Plan Mode"));
+            d.DefaultButton = ContentDialogButton.Close;
+            if (await Dialogs.ShowAsync(d) != ContentDialogResult.Primary) return;
+            if (model.Phase != Phase.LoggedIn)
+            {
+                ShellView.Toast(L.T("AgentLink_SignedOut", "The session from the link wasn't started. Sign in or unlock, then open the link again."), true);
+                return;
+            }
+            if (Refusal(AgentLink.Parse(url)) is { } changed)
+            {
+                ShellView.Toast(changed, true);
+                return;
+            }
+            model.Section = Section.Claude;
+            model.Claude.NewSession(link.Folder, link.Prompt, link.Name, ClaudeMode.Plan);
+        }
+        finally
+        {
+            asking = false;
+        }
+    }
+
+    private static string? Refusal(AgentLink link) => link.Problem switch
+    {
+        AgentLinkProblem.PromptTooLong => L.F("AgentLink_TooLong", "The link's prompt is longer than PullYard accepts from a link ({0} characters). Nothing was started.", AgentLink.MaxPrompt),
+        AgentLinkProblem.FolderNotLocal => L.T("AgentLink_NotLocal", "A link can only start a session in a folder on this computer's own drives. Nothing was started."),
+        AgentLinkProblem.FolderMissing => L.F("AgentLink_Missing", "The link's folder doesn't exist on this computer: {0}", link.Folder),
+        _ => null
+    };
 }
 
 public static class SettingsDialog
@@ -194,7 +264,7 @@ public static class SettingsDialog
         {
             if ((zoom.SelectedItem as ComboBoxItem)?.Tag is double v) TextZoom.Set(v);
         };
-        panel.Children.Add(Group(L.T("Settings_Appearance", "Appearance"), "", "violet", Row(L.T("Settings_Theme", "Theme"), style), Row(L.T("Settings_Mode", "Mode"), mode), Row(L.T("Settings_TextSize", "Text size"), zoom)));
+        panel.Children.Add(Group(L.T("Settings_Appearance", "Appearance"), "", "violet", Row(L.T("Settings_Theme", "Theme"), style), Row(L.T("Settings_Mode", "Mode"), mode), Row(L.T("Settings_TextSize", "Text size"), zoom), Row(L.T("Sidebar_Title", "Sidebar"), CustomizeSidebar())));
 
         var account = Ui.V(8);
         if (app.User is { } u)
@@ -235,7 +305,7 @@ public static class SettingsDialog
         foreach (var b in LinkBrowser.Installed) browsers.Items.Add(new ComboBoxItem { Content = b.Name, Tag = b.Id });
         browsers.SelectedItem = browsers.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == LinkBrowser.Selected) ?? browsers.Items[0];
         browsers.SelectionChanged += (_, _) => LinkBrowser.Selected = (browsers.SelectedItem as ComboBoxItem)?.Tag as string ?? LinkBrowser.SystemDefault;
-        var clipboard = new ToggleSwitch { IsOn = Settings.Shared.GetBool(Keys.ClipboardWatch, true), OnContent = "", OffContent = "" };
+        var clipboard = Ui.Switch(Settings.Shared.GetBool(Keys.ClipboardWatch, true));
         clipboard.Toggled += (_, _) =>
         {
             Settings.Shared.Set(Keys.ClipboardWatch, clipboard.IsOn);
@@ -256,9 +326,9 @@ public static class SettingsDialog
                 app.StartPolling();
             }
         };
-        var tray = new ToggleSwitch { IsOn = Settings.Shared.GetBool(Keys.CloseToTray, true), OnContent = "", OffContent = "" };
+        var tray = Ui.Switch(Settings.Shared.GetBool(Keys.CloseToTray, true));
         tray.Toggled += (_, _) => Settings.Shared.Set(Keys.CloseToTray, tray.IsOn);
-        var showTray = new ToggleSwitch { IsOn = Settings.Shared.GetBool(Keys.TrayShow, true), OnContent = "", OffContent = "" };
+        var showTray = Ui.Switch(Settings.Shared.GetBool(Keys.TrayShow, true));
         tray.IsEnabled = showTray.IsOn;
         showTray.Toggled += (_, _) =>
         {
@@ -267,24 +337,31 @@ public static class SettingsDialog
         };
         panel.Children.Add(Group(L.T("Settings_Refresh", "Refresh"), "", "green", Row(L.T("Settings_AutoRefreshLists", "Auto-refresh lists"), poll), Row(L.F("Settings_TrayShow", "Show {0} in the notification area", AppInfo.DisplayName), showTray), Row(L.T("Settings_CloseToTray", "Keep running in the notification area when the window is closed"), tray)));
 
-        panel.Children.Add(Group(L.T("Settings_Notifications", "Notifications"), "\uEA8F", "amber", NotificationSettings()));
+        notificationGroup = Group(L.T("Settings_Notifications", "Notifications"), "\uEA8F", "amber", NotificationSettings());
+        panel.Children.Add(notificationGroup);
 
         if (app.Phase == Phase.LoggedIn) panel.Children.Add(Group(L.T("Section_Claude", "Agents"), "", "coral", ClaudeSettings(app)));
 
         panel.Children.Add(Group(L.T("Jira_Title", "Jira"), "\uE8EC", "sky", new JiraConnectForm()));
 
-        var auto = new ToggleSwitch { IsOn = UpdaterViewModel.AutoCheck, OnContent = "", OffContent = "" };
+        var auto = Ui.Switch(UpdaterViewModel.AutoCheck);
         auto.Toggled += (_, _) => UpdaterViewModel.AutoCheck = auto.IsOn;
         var check = Ui.Button(L.T("Settings_CheckNow", "Check Now"), () =>
         {
             CloseOpenDialog();
             app.Updater.Check(true).Forget();
         });
+        var whatsNew = Ui.Button(WhatsNewDialog.Command, () =>
+        {
+            var root = App.MainWindow?.Content?.XamlRoot;
+            CloseOpenDialog();
+            App.MainWindow?.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => WhatsNewDialog.Show(root).Forget());
+        });
         panel.Children.Add(Group(L.T("Settings_Updates", "Updates"), "", "green",
             Row(L.T("Settings_AutoUpdates", "Check for updates automatically"), auto),
-            Ui.Columns((Ui.Text(L.F("Settings_CurrentVersion", "Current version {0}", AppInfo.Version), 13, "muted"), Ui.Star), (check, Ui.Auto))));
+            Ui.Columns((Ui.Text(L.F("Settings_CurrentVersion", "Current version {0}", AppInfo.Version), 13, "muted"), Ui.Star), (whatsNew, Ui.Auto), (check, Ui.Auto))));
 
-        var diagnostics = new ToggleSwitch { IsOn = DiagnosticsService.Enabled, OnContent = "", OffContent = "" };
+        var diagnostics = Ui.Switch(DiagnosticsService.Enabled);
         diagnostics.Toggled += (_, _) => DiagnosticsService.Enabled = diagnostics.IsOn;
         panel.Children.Add(Group(L.T("Settings_Diagnostics", "Diagnostics"), "\uE9D9", "slate",
             Row(L.T("Settings_DiagnosticsRecord", "Record network requests and timings"), diagnostics),
@@ -309,6 +386,18 @@ public static class SettingsDialog
         panel.Children.Add(Group(L.F("Support_Title", "Support {0}", AppInfo.DisplayName), "\uEB51", "coral", pizza));
         panel.Children.Add(Group(L.T("Settings_About", "About"), "\uE946", "slate", AboutSection()));
         return panel;
+    }
+
+    private static FrameworkElement CustomizeSidebar()
+    {
+        var button = Ui.Button(L.T("Sidebar_CustomizeMenu", "Customize Sidebar…"), () =>
+        {
+            var root = App.MainWindow?.Content?.XamlRoot;
+            CloseOpenDialog();
+            App.MainWindow?.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => SidebarDialogs.Customize(root).Forget());
+        });
+        button.IsEnabled = AppViewModel.Shared.Phase == Phase.LoggedIn;
+        return Ui.Named(button, L.T("Sidebar_CustomizeMenu", "Customize Sidebar…"));
     }
 
     private static FrameworkElement AboutSection()
@@ -345,6 +434,9 @@ public static class SettingsDialog
 
     private static ContentDialog? openDialog;
     private static ScrollViewer? openScroll;
+    private static FrameworkElement? notificationGroup;
+
+    public static void ScrollToNotifications() => notificationGroup?.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
 
     public static void ScrollToEnd() => openScroll?.ChangeView(null, openScroll.ScrollableHeight, null);
 
@@ -354,7 +446,7 @@ public static class SettingsDialog
     {
         var panel = Ui.V(6);
         var protectedNow = app.Lock.IsProtected(account.Id);
-        var pin = new ToggleSwitch { IsOn = protectedNow, OnContent = "", OffContent = "" };
+        var pin = Ui.Switch(protectedNow);
         pin.Toggled += (_, _) =>
         {
             if (pin.IsOn == app.Lock.IsProtected(account.Id)) return;
@@ -374,7 +466,7 @@ public static class SettingsDialog
         }
         if (protectedNow && WindowsHello.Available)
         {
-            var hello = new ToggleSwitch { IsOn = app.Lock.HelloEnabled(account.Id), OnContent = "", OffContent = "" };
+            var hello = Ui.Switch(app.Lock.HelloEnabled(account.Id));
             hello.Toggled += async (_, _) =>
             {
                 if (hello.IsOn == app.Lock.HelloEnabled(account.Id)) return;
@@ -471,7 +563,7 @@ public static class SettingsDialog
         };
         panel.Children.Add(Row(L.T("Claude_DefaultMode", "Permission mode for new sessions"), mode));
         panel.Children.Add(modeHelp);
-        var remember = new ToggleSwitch { IsOn = ws.RememberComposerChoice, OnContent = "", OffContent = "" };
+        var remember = Ui.Switch(ws.RememberComposerChoice);
         remember.Toggled += (_, _) => ws.RememberComposerChoice = remember.IsOn;
         panel.Children.Add(Row(L.T("Claude_RememberComposer", "Remember changes made in the chat composer"), remember));
         panel.Children.Add(Ui.Text(L.T("Claude_RememberComposerHelp", "When on, picking a model, effort or mode in a chat also makes it the default for the next chats."), 12, "muted", wrap: true));
@@ -516,7 +608,7 @@ public static class SettingsDialog
 
     private static FrameworkElement Group(string title, string glyph, string color, params UIElement[] rows)
     {
-        var panel = Ui.V(10, Ui.H(8, Ui.IconTile(glyph, color, 18), Ui.Text(title, 14, "text", FontWeights.SemiBold)));
+        var panel = Ui.V(10, Ui.H(8, Ui.IconTile(glyph, ThemeTokens.Decor(color), 18), Ui.Text(title, 14, "text", FontWeights.SemiBold)));
         var inner = Ui.V(10);
         foreach (var r in rows) inner.Children.Add(r);
         panel.Children.Add(Ui.Card(inner, 10, "raised", 12));
@@ -526,7 +618,9 @@ public static class SettingsDialog
     private static string NotifyTitle(NotifyKind kind) => kind switch
     {
         NotifyKind.ReviewRequest => L.T("Notify_ReviewRequest", "New review requests"),
-        NotifyKind.CiFailed => L.T("Notify_CiFailed", "Checks failed on my pull requests"),
+        NotifyKind.CiFailed => L.T("Notify_CiFailed", "Checks on my pull requests failed, and green again"),
+        NotifyKind.ReadyToMerge => L.T("Notify_ReadyToMerge", "My pull requests ready to merge"),
+        NotifyKind.Merged => L.T("Notify_Merged", "My pull requests merged"),
         NotifyKind.ReviewDecision => L.T("Notify_ReviewDecision", "My pull requests approved or changes requested"),
         NotifyKind.AgentInput => L.T("Notify_AgentInput", "Agent needs permission or an answer"),
         _ => L.T("Notify_AgentFinished", "Agent finished")
@@ -537,14 +631,15 @@ public static class SettingsDialog
         var rows = new List<UIElement>();
         foreach (var kind in NotifyKinds.All)
         {
-            var toggle = new ToggleSwitch { IsOn = kind.Enabled(Settings.Shared), OnContent = "", OffContent = "" };
+            var toggle = Ui.Switch(kind.Enabled(Settings.Shared));
             var k = kind;
             toggle.Toggled += (_, _) => k.SetEnabled(Settings.Shared, toggle.IsOn);
             rows.Add(Row(NotifyTitle(kind), toggle));
         }
         rows.Add(Ui.Text(L.F("Notify_Help", "Pull request alerts compare each refresh with the previous one, so nothing fires for what was already waiting when {0} opened or switched accounts. Agent alerts only appear when you aren't looking at that session.", AppInfo.DisplayName), 12.5, "muted", wrap: true));
-        var badge = new ToggleSwitch { IsOn = AppBadge.Enabled, OnContent = "", OffContent = "" };
-        var agents = new ToggleSwitch { IsOn = AppBadge.IncludesAgents, IsEnabled = AppBadge.Enabled, OnContent = "", OffContent = "" };
+        var badge = Ui.Switch(AppBadge.Enabled);
+        var agents = Ui.Switch(AppBadge.IncludesAgents);
+        agents.IsEnabled = AppBadge.Enabled;
         badge.Toggled += (_, _) =>
         {
             AppBadge.Enabled = badge.IsOn;
@@ -560,7 +655,6 @@ public static class SettingsDialog
     private static FrameworkElement Row(string label, UIElement control)
     {
         var l = Ui.Text(label, 13, "text", wrap: true);
-        l.MaxWidth = 260;
         l.HorizontalAlignment = HorizontalAlignment.Left;
         if (string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(control))) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
         var g = Ui.Columns((l, Ui.Star), (control, Ui.Auto));

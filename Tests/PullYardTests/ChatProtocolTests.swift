@@ -168,6 +168,62 @@ final class ChatQueueTests: XCTestCase {
         XCTAssertEqual(finished, 1)
     }
 
+    private func sendNowThenResult(_ chat: ChatSession) {
+        chat.send("first")
+        chat.send("steer")
+        chat.sendNow(chat.queuedIDs[0])
+        chat.handle(["type": "result", "total_cost_usd": 0.01])
+    }
+
+    func testANewTurnAfterSendNowKeepsTheChatBusyUntilItsFirstToken() async throws {
+        let chat = makeSession()
+        chat.autoSendNow = false
+        var finished = 0
+        chat.onTurnFinished = { finished += 1 }
+        sendNowThenResult(chat)
+        chat.send("later")
+        chat.handle(["type": "system", "subtype": "init", "session_id": "s"])
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertTrue(chat.busy)
+        XCTAssertEqual(finished, 0)
+        XCTAssertEqual(delivered.filter { $0 == "later" }.count, 0)
+        chat.handle(["type": "assistant", "message": ["id": "m", "content": [["type": "text", "text": "ok"]]]])
+        chat.handle(["type": "result", "total_cost_usd": 0.02])
+        XCTAssertEqual(delivered.filter { $0 == "later" }.count, 1)
+        XCTAssertEqual(finished, 0)
+        chat.handle(["type": "result", "total_cost_usd": 0.03])
+        XCTAssertEqual(finished, 1)
+        XCTAssertFalse(chat.busy)
+    }
+
+    func testAnAnnouncedTurnThatNeverStartsEndsOnce() async throws {
+        let chat = makeSession()
+        chat.autoSendNow = false
+        chat.newTurnWait = 0.3
+        var finished = 0
+        chat.onTurnFinished = { finished += 1 }
+        sendNowThenResult(chat)
+        chat.handle(["type": "system", "subtype": "init", "session_id": "s"])
+        chat.handle(["type": "assistant", "parent_tool_use_id": "agent", "message": ["id": "m", "content": []]])
+        XCTAssertTrue(chat.busy)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(chat.busy)
+        XCTAssertEqual(finished, 1)
+    }
+
+    func testAResultWithoutTokensLeavesNoTimerForTheNextTurn() async throws {
+        let chat = makeSession()
+        chat.autoSendNow = false
+        chat.newTurnWait = 0.3
+        sendNowThenResult(chat)
+        chat.handle(["type": "system", "subtype": "init", "session_id": "s"])
+        chat.handle(["type": "result", "total_cost_usd": 0.02])
+        XCTAssertFalse(chat.busy)
+        chat.send("next")
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(chat.busy)
+    }
+
     func testPromptHistoryAndTranscript() {
         let chat = makeSession()
         chat.send("alpha")

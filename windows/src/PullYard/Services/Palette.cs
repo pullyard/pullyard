@@ -114,14 +114,15 @@ public static class Palette
 
     private static Color HighContrast(string key, byte alpha)
     {
+        key = ThemeTokens.Undecorated(key);
         if (key == "hover") return SystemColor(UIElementType.Window, 0);
         var type = key switch
         {
             "window" or "sidebar" or "list" or "panel" or "raised" or "overlay" or "sunken" or "bar" or "sub" or "code" or "button" => UIElementType.Window,
-            "dim" or "gutter" or "line" => UIElementType.GrayText,
-            "accent" or "sky" or "link" => UIElementType.Hotlight,
-            "selected" or "accentFill" or "greenFill" or "violetFill" or "redFill" or "slateFill" or "coralFill" => UIElementType.Highlight,
-            "onFill" => UIElementType.HighlightText,
+            "dim" or "gutter" or "line" or "harborLine" or "wake" => UIElementType.GrayText,
+            "accent" or "sky" or "link" or "progressInk" => UIElementType.Hotlight,
+            "selected" or "accentFill" or "greenFill" or "violetFill" or "redFill" or "slateFill" or "coralFill" or "addWord" or "delWord" => UIElementType.Highlight,
+            "onFill" or "onCoral" => UIElementType.HighlightText,
             _ => UIElementType.WindowText
         };
         return SystemColor(type, alpha);

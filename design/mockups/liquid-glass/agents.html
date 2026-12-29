@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PullYard — Agents · Liquid Glass themes (macOS)</title>
+<style>
+/* Mockup only. Layout = current Agents screen. Colours = Theme.swift (ColorMode × light/dark, PullYard/System style).
+   Liquid Glass model: a translucent window over the wallpaper, a content layer (chat) that scrolls UNDER
+   floating glass controls (tab bar, control bar, composer), and floating glass panels (sidebars). */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font:calc(13px*var(--z,1))/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;color:var(--text);
+  display:flex;align-items:center;justify-content:center;padding:24px;-webkit-font-smoothing:antialiased;overflow:hidden;
+  background:var(--wall);transition:background .5s}
+.mono{font-family:"SF Mono",ui-monospace,Menlo,monospace}
+.muted{color:var(--muted)} .dim{color:var(--dim)}
+svg.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* wallpaper shapes so the glass has something to bend */
+.wall{position:fixed;inset:0;z-index:-2;overflow:hidden;pointer-events:none}
+.wall i{position:absolute;border-radius:50%;filter:blur(10px);opacity:var(--wallop,.9)}
+.wall i:nth-child(1){width:46vw;height:46vw;left:-8vw;top:-14vw;background:var(--w1)}
+.wall i:nth-child(2){width:38vw;height:38vw;right:-6vw;top:8vh;background:var(--w2)}
+.wall i:nth-child(3){width:52vw;height:30vw;left:22vw;bottom:-14vw;background:var(--w3)}
+.wall i:nth-child(4){width:18vw;height:18vw;left:38vw;top:22vh;background:var(--w4)}
+
+/* ---------- glass ---------- */
+.glass{position:relative;background:var(--glass);
+  backdrop-filter:blur(var(--blur)) saturate(var(--sat)) brightness(var(--bri));-webkit-backdrop-filter:blur(var(--blur)) saturate(var(--sat)) brightness(var(--bri));
+  box-shadow:inset 0 1px 0 var(--rimTop),inset 0 -1px 0 var(--rimBot),inset 0 0 0 .5px var(--rim),0 10px 30px var(--shadow)}
+/* gradient rim: bright top-left edge, darker bottom-right — the "lens" edge */
+.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(135deg,var(--edgeA),transparent 35%,transparent 65%,var(--edgeB));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+/* specular sheen */
+.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(120% 70% at 0% 0%,var(--sheen),transparent 55%)}
+.capsule{border-radius:999px}
+
+/* ---------- window ---------- */
+.window{position:relative;isolation:isolate;overflow:hidden;width:min(1560px,100%);height:min(940px,calc(100vh - 48px));
+  border-radius:22px;
+  box-shadow:0 40px 100px var(--shadow),inset 0 0 0 .5px var(--rim),inset 0 1px 0 var(--rimTop);
+  display:grid;grid-template-rows:56px minmax(0,1fr);grid-template-columns:236px 300px minmax(0,1fr) 300px}
+
+.winbg{position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--win);
+  backdrop-filter:blur(var(--winblur)) saturate(160%);-webkit-backdrop-filter:blur(var(--winblur)) saturate(160%)}
+.ibtn{width:28px;height:28px;border-radius:999px;display:grid;place-items:center;color:var(--muted);cursor:pointer}
+.ibtn:hover{background:var(--hover);color:var(--text)}
+.kbd{font-size:11px;color:var(--dim)}
+
+/* toolbar */
+.toolbar{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 12px 0 18px;z-index:3}
+.traffic{display:flex;gap:8px}
+.traffic span{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2)}
+.tbgroup{display:flex;align-items:center;gap:2px;height:36px;padding:0 4px}
+.ttl b{display:block;font-size:13.5px;line-height:1.15} .ttl span{font-size:11.5px;color:var(--dim)}
+.searchbar{display:flex;align-items:center;gap:8px;height:36px;width:300px;padding:0 14px;color:var(--dim)}
+
+/* col 1 */
+.appside{margin:0 0 12px 12px;border-radius:20px;display:flex;flex-direction:column;overflow:hidden;padding:8px 8px 0}
+.nav{display:flex;align-items:center;gap:10px;height:var(--rowh);padding:0 10px;border-radius:10px;color:var(--text);cursor:pointer;position:relative;z-index:1}
+.nav svg{color:var(--navic)}
+body.coded .nav svg{color:var(--c,var(--navic))}
+.nav:hover{background:var(--hover)}
+.nav.on{background:var(--sel);box-shadow:inset 0 .5px 0 var(--rimTop)}
+.nav .n{margin-left:auto;font-size:11.5px;color:var(--dim)}
+.navsec{font-size:11.5px;font-weight:600;color:var(--dim);padding:12px 10px 4px}
+.filter{display:flex;align-items:center;gap:8px;margin:10px 2px 2px;height:30px;padding:0 10px;border-radius:10px;color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 10%,transparent);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--accent) 25%,transparent)}
+.filter .x{margin-left:auto;width:16px;height:16px;border-radius:50%;background:var(--hover);display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.today{margin:auto 0 8px;padding:10px 11px;border-radius:14px;background:var(--inset);box-shadow:inset 0 0 0 .5px var(--line)}
+.today .h{display:flex;align-items:center;gap:7px;font-weight:700;font-size:14px;margin-bottom:6px}
+.today div.r{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted);padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me{display:flex;align-items:center;gap:9px;padding:10px 12px 10px 14px;border-top:.5px solid var(--line);margin:0 -8px}
+.av{width:26px;height:26px;border-radius:50%;flex:none;background:linear-gradient(135deg,#9aa0ab,#5a5e68);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:700}
+
+/* col 2 */
+.agents{display:flex;flex-direction:column;overflow:hidden;padding:0 10px}
+.acct{display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:8px}
+.acct .badge{width:22px;height:22px;border-radius:6px;background:var(--hover);display:grid;place-items:center;font-size:10px;font-weight:700}
+.acct .t b{display:block;font-size:13px} .acct .t span{font-size:11px;color:var(--dim)}
+.newrow{display:flex;align-items:center;gap:10px;height:36px;padding:0 14px;border-radius:999px;font-weight:600;cursor:pointer}
+.newrow .kbd{margin-left:auto}
+.sh{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--dim);padding:14px 10px 5px}
+.sh .r{margin-left:auto;display:flex;align-items:center;gap:6px}
+.open{display:flex;align-items:center;gap:9px;height:calc(var(--rowh) + 2px);padding:0 10px;border-radius:10px;cursor:pointer}
+.open:hover{background:var(--hover)}
+.open.on{background:var(--sel);box-shadow:inset 0 .5px 0 var(--rimTop)}
+.open .t{font-weight:600;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{width:6px;height:6px;border-radius:50%;flex:none;background:var(--dim)}
+.spin{width:11px;height:11px;border-radius:50%;flex:none;border:1.5px solid var(--line2);border-top-color:var(--text);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.wave{background:linear-gradient(90deg,var(--text) 0 38%,var(--dim) 50%,var(--text) 62% 100%);background-size:260% 100%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;animation:wv 2.6s linear infinite}
+@keyframes wv{from{background-position:100% 0}to{background-position:-160% 0}}
+.list{flex:1;overflow:auto;margin:0 -4px;padding:0 4px 10px}
+.srow{display:flex;align-items:center;gap:8px;height:var(--rowh);padding:0 10px 0 24px;border-radius:9px;cursor:pointer}
+.srow:hover{background:var(--hover)}
+.srow .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow.child{padding-left:42px;color:var(--muted);position:relative}
+.srow.child::before{content:"";position:absolute;left:30px;top:0;bottom:0;border-left:.5px solid var(--line2)}
+.srow .age{font-size:11.5px;color:var(--dim);width:22px;text-align:right;flex:none}
+.prn{font:11.5px "SF Mono",monospace;flex:none}
+.prn.open{color:var(--green)} .prn.merged{color:var(--violet)} .prn.closed{color:var(--dim)}
+.proj{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;font-weight:600;cursor:pointer}
+.proj .dot{width:7px;height:7px;border-radius:2px;background:var(--dim)}
+.proj .c{font-weight:400;color:var(--dim);font-size:12px}
+.repo{color:var(--muted)}
+body.fleet .repo{color:var(--r)} body.fleet .proj .dot{background:var(--r)}
+
+/* col 3 — content layer + floating glass */
+.chatcol{position:relative;min-width:0;overflow:hidden;margin:0 0 12px;border-radius:20px;background:var(--content);
+  box-shadow:inset 0 0 0 .5px var(--line)}
+.chat{position:absolute;inset:0;overflow:auto;padding:118px 0 150px}
+.floattop{position:absolute;left:10px;right:10px;top:10px;z-index:2;border-radius:18px;padding:6px 8px 6px}
+.tabbar{display:flex;align-items:center;gap:4px}
+.tchip{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;color:var(--muted);font-size:12.5px;cursor:pointer;max-width:330px;position:relative;z-index:1}
+.tchip .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tchip .p{font-size:11.5px}
+.tchip.on{color:var(--text);font-weight:600;background:var(--sel);box-shadow:inset 0 .5px 0 var(--rimTop),inset 0 0 0 .5px var(--line)}
+.ctrl{display:flex;align-items:center;gap:10px;padding:6px 4px 2px 8px;font-size:12.5px;position:relative;z-index:1}
+.seg{display:flex;padding:2px;border-radius:999px;background:var(--inset)}
+.seg b{width:32px;height:24px;display:grid;place-items:center;border-radius:999px;color:var(--dim)}
+.seg b.on{color:var(--text);background:var(--sel);box-shadow:inset 0 .5px 0 var(--rimTop)}
+.branch{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;color:var(--muted);background:var(--inset)}
+.col{max-width:800px;margin:0 auto;padding:0 30px;display:flex;flex-direction:column;gap:12px}
+.prose{font-size:calc(14px*var(--z,1));line-height:1.6}
+.prose ul{padding-left:18px} .prose li{margin:3px 0}
+.prose code{font:calc(12.5px*var(--z,1)) "SF Mono",monospace;padding:1px 5px;border-radius:5px;background:var(--inset)}
+.user{align-self:flex-end;max-width:72%;padding:11px 15px;border-radius:18px;font-size:calc(14px*var(--z,1));line-height:1.5;
+  background:var(--bubble);box-shadow:inset 0 0 0 .5px var(--line2)}
+.toolpill{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 13px;border-radius:999px;font-size:13px;cursor:pointer;
+  background:var(--inset);box-shadow:inset 0 0 0 .5px var(--line)}
+.edit{border-radius:14px;overflow:hidden;background:var(--inset);box-shadow:inset 0 0 0 .5px var(--line)}
+.edit .h{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:12px;border-bottom:.5px solid var(--line)}
+.edit .h .r{margin-left:auto;font:11.5px "SF Mono",monospace}
+.code{font:12px/1.65 "SF Mono",monospace;padding:4px 0}
+.ln{display:grid;grid-template-columns:40px 16px 1fr;white-space:pre;padding-right:12px}
+.ln>span:first-child{color:var(--dim);text-align:right;padding-right:8px;opacity:.7}
+.ln.a{background:color-mix(in srgb,var(--green) 10%,transparent)} .ln.a>span:nth-child(2){color:var(--green)}
+.ln.d{background:color-mix(in srgb,var(--red) 10%,transparent)} .ln.d>span:nth-child(2){color:var(--red)}
+.kw{color:var(--violet)} .ty{color:var(--accent)}
+.ok{color:var(--green)} .fail{color:var(--red)}
+.thumb{width:200px;height:100px;border-radius:12px;box-shadow:inset 0 0 0 .5px var(--line2);background:linear-gradient(180deg,#f4f4f4,#e2e2e2)}
+.workrow{display:flex;align-items:center;justify-content:space-between}
+.working{display:inline-flex;align-items:center;gap:9px;height:34px;padding:0 14px;border-radius:999px;font-size:13px;background:var(--inset);box-shadow:inset 0 0 0 .5px var(--line)}
+.composer{position:absolute;left:14px;right:14px;bottom:14px;z-index:2;padding:12px 12px 10px 18px;border-radius:26px}
+.input{font-size:calc(14.5px*var(--z,1));color:var(--dim);min-height:34px;position:relative;z-index:1}
+.crow{display:flex;align-items:center;gap:11px;font-size:12.5px;color:var(--muted);white-space:nowrap;position:relative;z-index:1}
+.crow .o{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.chk{width:14px;height:14px;border-radius:4px;background:var(--accent);display:grid;place-items:center;color:#fff;font-size:10px;font-weight:800}
+.usage{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px}
+.usage b{color:var(--text);font-weight:600}
+.stopbtn{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--text)}
+.stopbtn i{width:9px;height:9px;border-radius:2px;background:var(--content-solid)}
+
+/* col 4 */
+.insp{margin:0 12px 12px;border-radius:20px;display:flex;flex-direction:column;overflow:hidden}
+.ihead{display:flex;align-items:center;gap:6px;padding:10px 10px 6px 12px;position:relative;z-index:1}
+.itab{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px;border-radius:999px;font-weight:600;font-size:13px;color:var(--dim);cursor:pointer}
+.itab.on{color:var(--text);background:var(--sel);box-shadow:inset 0 .5px 0 var(--rimTop)}
+.task{display:flex;align-items:center;gap:9px;margin:0 8px;padding:7px 8px;border-radius:9px;font-size:12.5px;position:relative;z-index:1}
+.task .r{margin-left:auto;font-size:11.5px;color:var(--dim)}
+.tsec{font-size:12px;font-weight:600;color:var(--muted);padding:12px 16px 4px;position:relative;z-index:1}
+.appside>*,.agents>*,.insp>*{position:relative;z-index:1}
+
+/* ---------- appearance panel (mirrors Settings › General) ---------- */
+.appear{position:fixed;right:18px;top:18px;width:390px;border-radius:22px;padding:14px 16px 16px;z-index:10;color:var(--text);font-size:12.5px}
+.appear h3{font-size:13px;margin-bottom:10px;display:flex;align-items:center;position:relative;z-index:1}
+.appear h3 .x{margin-left:auto;cursor:pointer;color:var(--dim);font-weight:400}
+.appear .row{display:flex;align-items:center;gap:10px;margin:9px 0;position:relative;z-index:1}
+.appear .row>label{width:78px;color:var(--muted);flex:none}
+.sg{display:flex;flex:1;padding:2px;border-radius:9px;background:var(--inset);box-shadow:inset 0 0 0 .5px var(--line)}
+.sg b{flex:1;text-align:center;padding:3px 0;border-radius:7px;font-weight:500;color:var(--muted);cursor:pointer;font-size:12px}
+.sg b.on{background:var(--sel2);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.15),inset 0 .5px 0 var(--rimTop)}
+.sw{display:flex;gap:8px;flex-wrap:wrap}
+.swatch{width:48px;cursor:pointer;text-align:center;font-size:10px;color:var(--muted)}
+.swatch .chipc{height:30px;border-radius:9px;display:flex;overflow:hidden;box-shadow:inset 0 0 0 .5px var(--line2);margin-bottom:3px}
+.swatch .chipc i{flex:1}
+.swatch.on .chipc{box-shadow:0 0 0 2px var(--accent)}
+.swatch.on{color:var(--text);font-weight:600}
+.detail{font-size:11.5px;color:var(--muted);margin:-2px 0 4px 88px;position:relative;z-index:1}
+.new{font-size:9.5px;font-weight:700;color:var(--accent);margin-left:4px;letter-spacing:.04em}
+.fab{position:fixed;right:18px;top:18px;z-index:9;height:34px;padding:0 14px;border-radius:999px;display:none;align-items:center;gap:7px;font-weight:600;cursor:pointer}
+body.closed .appear{display:none} body.closed .fab{display:flex}
+body.shot .appear,body.shot .fab{display:none}
+</style>
+</head>
+<body>
+<div class="wall"><i></i><i></i><i></i><i></i></div>
+
+<div class="window">
+  <div class="winbg"></div>
+  <header class="toolbar">
+    <div class="traffic"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div>
+    <div class="glass capsule tbgroup"><div class="ibtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></div></div>
+    <div class="ttl"><b>Agents</b><span>2 running</span></div>
+    <div style="margin-left:auto;display:flex;gap:10px;align-items:center">
+      <div class="glass capsule tbgroup" style="padding:0 6px 0 4px">
+        <div class="ibtn"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v4M10 13h4"/></svg></div>
+        <span style="display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--muted);padding:0 6px"><svg class="i" viewBox="0 0 24 24" style="width:12px;color:var(--amber)"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>5m ago</span>
+        <div class="ibtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg></div>
+      </div>
+      <div class="glass capsule searchbar"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search sessions</div>
+    </div>
+  </header>
+
+  <!-- COL 1 -->
+  <nav class="glass appside">
+    <div class="nav" style="--c:var(--accent)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</div>
+    <div class="nav" style="--c:var(--amber)"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/></svg>Notifications<span class="n">50</span></div>
+    <div class="nav on" style="--c:var(--coral)"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v14M12 3l7 12H12M12 6 6 15h6"/><path d="M3 19c2 1.5 4 1.5 6 0s4-1.5 6 0 4 1.5 6 0"/></svg>Agents<span class="n">2</span></div>
+    <div class="nav" style="--c:var(--indigo)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>Jira Board</div>
+    <div class="filter"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>2 repositories<span class="x">✕</span></div>
+    <div class="navsec">Pull requests</div>
+    <div class="nav" style="--c:var(--accent)"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Created by me<span class="n">1</span></div>
+    <div class="nav" style="--c:var(--accent)"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M7 3h10"/></svg>All PRs</div>
+    <div class="nav" style="--c:var(--violet)"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Review requests</div>
+    <div class="nav" style="--c:var(--teal)"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><circle cx="18" cy="17" r="3"/></svg>Assigned to me</div>
+    <div class="nav" style="--c:var(--plum)"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>Mentioned</div>
+    <div class="nav" style="--c:var(--green)"><svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="m9 10 2 2 4-4"/></svg>Reviewed by me</div>
+    <div class="nav" style="--c:var(--sand)"><svg class="i" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>Stacks</div>
+    <div class="navsec">Code</div>
+    <div class="nav" style="--c:var(--teal)"><svg class="i" viewBox="0 0 24 24"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M5 18a2 2 0 0 1 2-2h12"/></svg>Repositories</div>
+    <div class="nav" style="--c:var(--indigo)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>Projects</div>
+    <div class="today">
+      <div class="h">⛵︎ Today</div>
+      <div class="r"><span style="color:var(--coral)">▣</span>“Liquid glass design for PullYard”</div>
+      <div class="r"><span style="color:var(--amber)">●</span>50 unread notifications</div>
+      <div class="r"><span>⛵︎</span>1 sailed today</div>
+    </div>
+    <div class="me"><div class="av">R</div><div style="line-height:1.2"><div style="font-weight:600">Rafael</div><div class="dim" style="font-size:11px">@raffazatyan</div></div>
+      <div style="margin-left:auto;display:flex;gap:2px;color:var(--accent)"><div class="ibtn" style="color:inherit"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0"/><circle cx="17" cy="8" r="3"/></svg></div><div class="ibtn" style="color:inherit"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></div></div>
+    </div>
+  </nav>
+
+  <!-- COL 2 -->
+  <section class="agents">
+    <div class="acct"><span class="badge">M</span><div class="t"><b>Mabrook</b><span>Team account</span></div><span class="dim" style="margin-left:auto">⌃⌄</span></div>
+    <div class="glass newrow"><svg class="i" viewBox="0 0 24 24" style="color:var(--coral);position:relative;z-index:1"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span style="position:relative;z-index:1">New session</span><span class="kbd" style="position:relative;z-index:1">⌘N</span></div>
+    <div class="sh">Open<span class="r">947 MB</span></div>
+    <div class="open"><span class="st"></span><span class="t">iPad extended display…</span><span class="repo" style="--r:var(--plum);font-size:11.5px">Daily Questions</span></div>
+    <div class="open on"><span class="spin"></span><span class="t wave">Liquid glass design…</span><span class="dim" style="font-size:11.5px">Editing</span></div>
+    <div class="sh">Projects<span class="r">⇕ ≡</span></div>
+    <div class="list">
+      <div class="srow"><span class="t">WebView memory leak investigation</span><span class="age">2w</span></div>
+      <div class="srow"><span class="t">Krisp Watch player for meetings</span><span class="age">2w</span></div>
+      <div class="srow"><span class="t">WATCH <span class="dim" style="font-size:11px">⌄ 3</span></span><span class="prn open">#1130</span><span class="age">2w</span></div>
+      <div class="srow child"><span class="t">WATCH</span><span class="prn merged">#1095</span><span class="age">2w</span></div>
+      <div class="srow child"><span class="t">Side chat</span><span class="prn merged">#1101</span><span class="age">2w</span></div>
+      <div class="srow child"><span class="t">Side chat</span><span class="age">2w</span></div>
+      <div class="srow"><span class="t">Center alignment check</span><span class="age">2w</span></div>
+      <div class="srow"><span class="t">Folder contents shown twice</span><span class="prn open">#1102</span><span class="age">2w</span></div>
+      <div class="srow"><span class="t">Text field and button UI</span><span class="age">2w</span></div>
+      <div class="proj" style="--r:var(--violet)"><span class="dim">›</span><span class="dot"></span><span class="repo">Rlogs</span><span class="c">6</span></div>
+      <div class="proj" style="--r:var(--amber)"><span class="dim">›</span><span class="dot"></span><span class="repo">RMusic</span><span class="c">52</span></div>
+      <div class="proj" style="--r:var(--teal)"><span class="dim">⌄</span><span class="dot"></span><span class="repo">pullyard</span><span class="c">20</span></div>
+      <div class="srow"><span class="t">Pin open section from scrolling</span><span class="prn closed">#94</span><span class="age">1h</span></div>
+      <div class="srow"><span class="t">Prevent Cmd+W from quitting…</span><span class="prn closed">#94</span><span class="age">1d</span></div>
+      <div class="srow"><span class="t">Paste images support</span><span class="prn closed">#94</span><span class="age">2d</span></div>
+      <div class="srow"><span class="t">Connect several Jira accounts</span><span class="prn closed">#94</span><span class="age">4d</span></div>
+      <div class="srow"><span class="t">Agents see only one account</span><span class="age">4d</span></div>
+    </div>
+  </section>
+
+  <!-- COL 3 -->
+  <main class="chatcol">
+    <div class="chat" id="chat">
+      <div class="col">
+        <div class="prose"><p>Here is the plan for the agents screen:</p>
+          <ul>
+            <li><b>Sidebars</b> float as glass panels over the window.</li>
+            <li><b>Tabs, controls and composer</b> float as glass over the chat — the conversation scrolls underneath them.</li>
+            <li><b>Colour</b> comes from the selected PullYard colour theme; glass only adds light and depth.</li>
+          </ul>
+        </div>
+        <div class="toolpill">〰 Read 6 files<span class="dim">›</span></div>
+        <div class="user">Make the agents chat use Liquid Glass, but keep colours calm.</div>
+        <div class="prose"><p>Putting the chrome on <code>.glassEffect()</code> inside one <code>GlassEffectContainer</code>, so the tab bar and composer merge and morph together. Chat text sits on the content layer for legibility.</p></div>
+        <div class="edit">
+          <div class="h"><svg class="i" viewBox="0 0 24 24" style="width:13px"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            <span class="mono" style="font-size:12px">Features/Claude/ClaudeViews.swift</span><span class="r"><span class="ok">+3</span> <span class="fail">−2</span></span></div>
+          <div class="code">
+<div class="ln"><span>1450</span><span></span><span>                        }</span></div>
+<div class="ln d"><span>1451</span><span>−</span><span>                        .surface(.panel)</span></div>
+<div class="ln a"><span>1451</span><span>+</span><span>                        .<span class="kw">glassEffect</span>(.<span class="ty">regular</span>, in: .<span class="kw">rect</span>(cornerRadius: <span class="ty">20</span>))</span></div>
+<div class="ln d"><span>1452</span><span>−</span><span>                        .modifier(<span class="ty">ClaudeBarBackground</span>())</span></div>
+<div class="ln a"><span>1452</span><span>+</span><span>                        .<span class="kw">glassEffectID</span>(<span class="ty">"chat"</span>, in: glass)</span></div>
+<div class="ln a"><span>1453</span><span>+</span><span>                        .<span class="kw">backgroundExtensionEffect</span>()</span></div>
+          </div>
+        </div>
+        <div class="toolpill">〰 Running: Wrote<span class="fail">· 1 failed</span><span class="dim">›</span></div>
+        <div class="thumb"></div>
+        <div class="prose"><p>The composer keeps every control it has today — permission mode, model, effort, Auto send now, MCP status, saved prompts, image, dictation and usage — just on a glass capsule.</p></div>
+        <div class="workrow">
+          <span class="working"><span class="spin"></span><span class="wave">Working…</span><span class="dim" style="font-size:12px">1m 2s</span></span>
+          <span class="dim" style="font-size:12px">Stop</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="glass floattop">
+      <div class="tabbar">
+        <div class="tchip"><span class="st"></span><span class="t">iPad extended display auto…</span><span class="p repo" style="--r:var(--plum)">Daily Questions</span></div>
+        <div class="tchip on"><span class="spin"></span><span class="t">Liquid glass design for Pull…</span><span class="p repo" style="--r:var(--teal)">pullyard</span><span class="dim" style="font-weight:400">✕</span></div>
+        <div class="ibtn" style="color:var(--accent);position:relative;z-index:1">＋</div>
+      </div>
+      <div class="ctrl">
+        <b style="font-size:13.5px">pullyard</b>
+        <span class="branch">⑂ dev ⌄</span>
+        <span class="muted" style="display:inline-flex;gap:7px;align-items:center"><span class="spin" style="width:10px;height:10px"></span>Working · 560 MB</span>
+        <span style="margin-left:auto" class="muted">opus-5-5</span>
+        <div class="seg"><b class="on">💬︎</b><b>›_</b></div>
+        <div class="ibtn" style="color:var(--accent)">⋯</div>
+      </div>
+    </div>
+
+    <div class="glass composer">
+      <div class="input">Message will be queued…</div>
+      <div class="crow">
+        <span class="o" style="color:var(--accent)">⚡︎ Auto ⌄</span>
+        <span class="o">▣ Opus 5.5 ⌄</span>
+        <span class="o">◔ medium ⌄</span>
+        <span class="o"><span class="chk">✓</span>Auto send now</span>
+        <span class="o"><span style="color:var(--amber)">▲</span>18 down ⌄</span>
+        <span class="o">🔖︎</span><span class="o">▨</span><span class="o">🎙︎</span>
+        <span class="usage"><span>5h <b>8%</b></span><span>wk <b>28%</b></span>
+          <svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" stroke="var(--line2)" stroke-width="2.5" fill="none"/><circle cx="10" cy="10" r="7.5" stroke="var(--muted)" stroke-width="2.5" fill="none" stroke-dasharray="47" stroke-dashoffset="34" transform="rotate(-90 10 10)" stroke-linecap="round"/></svg>
+          <span class="stopbtn"><i></i></span></span>
+      </div>
+    </div>
+  </main>
+
+  <!-- COL 4 -->
+  <aside class="glass insp">
+    <div class="ihead"><span class="itab on">▤ Tasks</span><span class="itab">Changes</span><span style="margin-left:auto" class="dim">⋯ ⤢</span></div>
+    <div class="tsec">Running</div>
+    <div class="task"><span class="spin"></span><span class="wave">Build PullYard (debug)</span><span class="r">0:41</span></div>
+    <div class="tsec" style="color:var(--dim)">Finished 18 ›</div>
+    <div class="task"><span class="fail">✕</span>Screenshot main window<span class="r">failed</span></div>
+    <div class="task"><span class="ok">✓</span>Render glass mockup<span class="r">12s</span></div>
+    <div class="task"><span class="ok">✓</span>Read Theme.swift palette<span class="r">1s</span></div>
+    <div class="task"><span class="ok">✓</span>List agent views<span class="r">1s</span></div>
+  </aside>
+</div>
+
+<!-- Appearance panel = Settings › General, plus the proposed Glass option -->
+<div class="glass appear">
+  <h3>Appearance<span class="x" onclick="document.body.classList.add('closed')">✕</span></h3>
+  <div class="row"><label>Theme</label><div class="sg" data-k="style"><b data-v="pullyard">PullYard</b><b data-v="system">System</b></div></div>
+  <div class="row"><label>Mode</label><div class="sg" data-k="mode"><b data-v="auto">Match system</b><b data-v="light">Light</b><b data-v="dark">Dark</b></div></div>
+  <div class="row" id="colourRow"><label>Colour</label><div class="sw" id="sw"></div></div>
+  <div class="detail" id="detail"></div>
+  <div class="row"><label>Glass<span class="new">NEW</span></label><div class="sg" data-k="glass"><b data-v="off">Off</b><b data-v="regular">Regular</b><b data-v="clear">Clear</b></div></div>
+  <div class="row"><label>Text size</label><div class="sg" data-k="zoom"><b data-v="0.9">90%</b><b data-v="1">100%</b><b data-v="1.15">115%</b></div></div>
+  <div class="row"><label>Density</label><div class="sg" data-k="density"><b data-v="compact">Compact</b><b data-v="standard">Standard</b><b data-v="roomy">Roomy</b></div></div>
+</div>
+<div class="glass fab" onclick="document.body.classList.remove('closed')"><span style="position:relative;z-index:1">◐ Appearance</span></div>
+
+<script>
+// ----- palettes straight from Theme.swift -----
+const PREVIEW = { // ColorMode.preview(dark:)
+  graphite:{d:[0x0B0C10,0x0F1116,0x5BB8EC,0xEE6F5F,0x5DBE8A],l:[0xEEF0F3,0xFAFBFC,0x1F74AD,0xD8513F,0x2E8A57]},
+  classic:{d:[0x0A0F1B,0x0E1526,0x5BB8EC,0x9D8CF0,0x56C2B0],l:[0xEFECE5,0xF7F5F0,0x2A8BC8,0x6B55D6,0x23877A]},
+  tide:{d:[0x08101A,0x0B141D,0x5BB8EC,0x7DD3FC,0x5DBE8A],l:[0xE2ECF4,0xF5F9FC,0x1F74AD,0x1F7FB8,0x2E8A57]},
+  signals:{d:[0x0B0C10,0x0F1116,0xE8B44C,0xEE6F5F,0x9C8FE0],l:[0xEEF0F3,0xFAFBFC,0xB7791F,0xD8513F,0x6A57C8]},
+  fleet:{d:[0x0B0C10,0x0F1116,0x56C2B0,0xD08BC6,0x8C97E8],l:[0xEEF0F3,0xFAFBFC,0x23877A,0x9A4A8E,0x4E5BC4]},
+};
+const DETAIL = {
+  graphite:"Neutral surfaces, colour only for status.",
+  classic:"The original navy look with colour-coded sections.",
+  tide:"A sea tint runs through surfaces, selection and the sidebar.",
+  signals:"Each section and pull request state keeps its own colour.",
+  fleet:"Every repository gets its own colour wherever it appears.",
+};
+const hex = n => '#'+n.toString(16).padStart(6,'0');
+const rgba = (n,a) => `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;
+
+// surfaces: window / panel / text / muted / dim / line, per mode (Theme.swift + alts)
+const SURF = {
+  graphite:{d:{win:0x0F1116,panel:0x121419,raised:0x191C22,text:0xECEEF2,muted:0xA3A8B4,dim:0x80869A,line:0xE8EAF0},
+            l:{win:0xF5F6F8,panel:0xFFFFFF,raised:0xFFFFFF,text:0x14171F,muted:0x4E5563,dim:0x5D6577,line:0x14171F}},
+  classic: {d:{win:0x0C1220,panel:0x101828,raised:0x152036,text:0xE6EBF2,muted:0x8693A8,dim:0x7D899F,line:0xA0AEC4},
+            l:{win:0xF7F5F0,panel:0xFDFCFA,raised:0xFFFFFF,text:0x1A2333,muted:0x5F6B7E,dim:0x646C80,line:0x1A2333}},
+  tide:    {d:{win:0x0B141D,panel:0x0E1822,raised:0x15212D,text:0xE9EEF4,muted:0xA0ABBB,dim:0x7D899B,line:0x9CC8EC},
+            l:{win:0xEDF3F8,panel:0xFFFFFF,raised:0xFFFFFF,text:0x121A24,muted:0x4A5568,dim:0x5A6679,line:0x1F4A6E}},
+  system:  {d:{win:0x161616,panel:0x1C1C1B,raised:0x252524,text:0xECECEC,muted:0xA5A5A5,dim:0x7E7E7E,line:0xFFFFFF},
+            l:{win:0xECECEC,panel:0xFFFFFF,raised:0xFFFFFF,text:0x1D1D1F,muted:0x6E6E73,dim:0x8E8E93,line:0x000000}},
+};
+SURF.signals = SURF.graphite; SURF.fleet = SURF.graphite;
+const STATUS = {
+  d:{green:0x5DBE8A,red:0xE8746A,amber:0xE8B44C,violet:0x9C8FE0,coral:0xEE6F5F,teal:0x56C2B0,indigo:0x8C97E8,plum:0xD08BC6,sand:0xC8B08A,accent:0x5BB8EC},
+  l:{green:0x2E8A57,red:0xC2412F,amber:0xB7791F,violet:0x6A57C8,coral:0xD8513F,teal:0x23877A,indigo:0x4E5BC4,plum:0x9A4A8E,sand:0x806A47,accent:0x1F74AD},
+};
+// desktop wallpaper per colour — muted so the glass has shapes to bend, not a rainbow
+const WALL = {
+  graphite:{d:['#3b4a66','#5a6680','#2f3a52','#7a86a0','#12151c'],l:['#9fb0c6','#e9eef4','#8fa2ba','#c8d3e0','#dde3ea']},
+  classic: {d:['#2a4380','#3f3f96','#1f5e7a','#5b5fb8','#0b1226'],l:['#c4b89e','#f2ece0','#a9bcd4','#d9cdb5','#e6dfd0']},
+  tide:    {d:['#155a7c','#1f7f8f','#0f3f5e','#2f97a6','#06141e'],l:['#8cc0dc','#e2f0f7','#6fb0cf','#b8dceb','#d3e7f1']},
+  signals: {d:['#6a4a22','#6a2f36','#3e3358','#8a6428','#120f0c'],l:['#e6cfa6','#f3ddd6','#d6cde8','#efdcb8','#efe7da']},
+  fleet:   {d:['#1f5e56','#5a3462','#2e3672','#2a7468','#0e1018'],l:['#a6d4cb','#e8cde4','#c3c8ec','#cfe8e2','#e3e3ec']},
+  system:  {d:['#34405a','#4f5a74','#272d3a','#6c7690','#14161b'],l:['#aeb9c9','#eceff3','#9aa7ba','#d0d7e1','#e0e4ea']},
+};
+
+const S = Object.assign({style:'pullyard',mode:'dark',colour:'graphite',glass:'regular',zoom:'1',density:'standard'},
+  Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
+
+function apply(){
+  const dark = S.mode==='dark' || (S.mode==='auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const m = dark?'d':'l';
+  const key = S.style==='system' ? 'system' : S.colour;
+  const sf = SURF[key][m], st = {...STATUS[m]};
+  if (S.style==='system') st.accent = dark?0x0A84FF:0x007AFF;
+  else st.accent = PREVIEW[S.colour][m][2];
+  const g = S.glass;
+  const r = document.documentElement.style, set=(k,v)=>r.setProperty('--'+k,v);
+  // text
+  set('text',hex(sf.text)); set('muted',hex(sf.muted)); set('dim',hex(sf.dim));
+  set('line',rgba(sf.line,dark?.08:.09)); set('line2',rgba(sf.line,dark?.14:.16));
+  for (const k in st) set(k,hex(st[k]));
+  // glass recipe
+  const A = {off:[1,1,1], regular:[dark?.42:.40, dark?.70:.72, dark?.30:.28], clear:[dark?.18:.16, dark?.55:.58, dark?.14:.12]}[g];
+  set('win', rgba(sf.win, A[2]));
+  set('glass', g==='off' ? hex(sf.panel) : `linear-gradient(180deg,${rgba(dark?0xffffff:0xffffff,dark?.07:.35)},${rgba(0xffffff,dark?.015:.10)}),${rgba(sf.panel,A[0])}`);
+  set('content', rgba(sf.panel, g==='off'?1:A[1])); set('content-solid', hex(sf.panel));
+  set('blur', g==='clear'?'6px':'18px'); set('winblur', g==='clear'?'14px':'36px');
+  set('sat', g==='off'?'100%':'180%'); set('bri', dark?'1.05':'1.04');
+  set('rim', rgba(dark?0xffffff:0x000000, g==='off'?(dark?.07:.08):(dark?.14:.08)));
+  set('rimTop', g==='off'?'transparent':rgba(0xffffff,dark?.22:.9));
+  set('rimBot', g==='off'?'transparent':rgba(0x000000,dark?.25:.06));
+  set('edgeA', g==='off'?'transparent':rgba(0xffffff,dark?.45:.95));
+  set('edgeB', g==='off'?'transparent':rgba(dark?0xffffff:0x000000,dark?.12:.10));
+  set('sheen', g==='off'?'transparent':rgba(0xffffff,dark?(g==='clear'?.10:.07):.35));
+  set('shadow', rgba(0x000000,dark?.40:.14));
+  set('inset', rgba(dark?0x000000:sf.line, dark?.22:.045));
+  set('hover', rgba(sf.text, dark?.06:.05));
+  set('bubble', rgba(sf.text, dark?.08:.06));
+  set('navic', S.style==='system' ? hex(st.accent) : hex(sf.muted));
+  // selection: tide tints with accent, everything else neutral
+  const tide = S.style!=='system' && S.colour==='tide';
+  set('sel', tide ? rgba(st.accent,dark?.20:.15) : rgba(sf.text, dark?.11:.08));
+  set('sel2', dark ? rgba(0xffffff,.16) : '#fff');
+  // wallpaper
+  const w = WALL[key][m];
+  set('w1',w[0]); set('w2',w[1]); set('w3',w[2]); set('w4',w[3]);
+  set('wall', `linear-gradient(135deg,${w[4]},${w[1]})`); set('wallop', dark?.9:1);
+  set('z', S.zoom); set('rowh', {compact:'26px',standard:'31px',roomy:'36px'}[S.density]);
+  document.body.classList.toggle('coded', S.style==='pullyard' && ['classic','signals'].includes(S.colour));
+  document.body.classList.toggle('fleet', S.style==='pullyard' && S.colour==='fleet');
+  // controls
+  document.querySelectorAll('.sg').forEach(sg=>sg.querySelectorAll('b').forEach(b=>b.classList.toggle('on',S[sg.dataset.k]===b.dataset.v)));
+  document.getElementById('colourRow').style.display = S.style==='system'?'none':'flex';
+  document.getElementById('detail').style.display = S.style==='system'?'none':'block';
+  document.getElementById('detail').textContent = DETAIL[S.colour];
+  const sw = document.getElementById('sw'); sw.innerHTML='';
+  for (const c of Object.keys(PREVIEW)) {
+    const p = PREVIEW[c][m], el = document.createElement('div');
+    el.className='swatch'+(c===S.colour?' on':'');
+    el.innerHTML = `<div class="chipc">${p.map(x=>`<i style="background:${hex(x)}"></i>`).join('')}</div>${c[0].toUpperCase()+c.slice(1)}`;
+    el.onclick=()=>{S.colour=c;save()}; sw.appendChild(el);
+  }
+}
+function save(){ location.hash = new URLSearchParams(S).toString(); apply(); }
+document.querySelectorAll('.sg b').forEach(b=>b.onclick=()=>{S[b.parentElement.dataset.k]=b.dataset.v;save()});
+if (S.shot) document.body.classList.add('shot');
+apply();
+document.getElementById('chat').scrollTop = 200; // start mid-conversation so text sits under the glass
+</script>
+</body>
+</html>

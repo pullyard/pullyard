@@ -86,8 +86,8 @@ Title: {title}\n\
 {diff}</{diff_tag}>",
         number = pr.number,
         repo = repo.full(),
-        head = pr.head_ref_name,
-        base = pr.base_ref_name,
+        head = crate::fix_prompt::shown_name(&pr.head_ref_name),
+        base = crate::fix_prompt::shown_name(&pr.base_ref_name),
         title = pr.title,
     );
     Prompt { text, skipped }
@@ -180,7 +180,7 @@ pub fn result_text(output: &str) -> Result<String, String> {
 }
 
 pub fn arguments() -> Vec<String> {
-    ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"].iter().map(|s| s.to_string()).collect()
+    ["-p", "--output-format", "json", "--tools", "", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence"].iter().map(|s| s.to_string()).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,7 +231,7 @@ impl DraftRun {
         if self.cancelled() {
             return Err(RunError::Cancelled);
         }
-        let dir = std::env::temp_dir().to_string_lossy().to_string();
+        let dir = crate::claude::git_runner::helper_folder().map_err(RunError::Failed)?;
         let cmd = crate::claude::accounts::command(bin, config_dir).args(arguments()).cwd(&dir);
         let mut c = cmd.command();
         std::os::unix::process::CommandExt::process_group(&mut c, 0);

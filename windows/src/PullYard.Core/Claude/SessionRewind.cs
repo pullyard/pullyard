@@ -36,11 +36,11 @@ public static class SessionRewind
         if (o.Str("type") != "user" || o.Bool("isSidechain") == true || o.Bool("isMeta") == true) return null;
         if (o.Obj("message") is not { } msg) return null;
         if (msg["content"] is JsonValue v && v.TryGetValue<string>(out var s))
-            return o.Bool("isCompactSummary") == true ? null : s;
+            return o.Bool("isCompactSummary") == true ? null : SendNow.Strip(s);
         if (msg.Arr("content") is not { } blocks) return null;
         var texts = blocks.Objects()
             .Where(b => b.Str("type") == "text" && b.Str("text") is not null)
-            .Select(b => HistoryPrompt.StripPasted(b.Str("text")!).Trim())
+            .Select(b => SendNow.Strip(HistoryPrompt.StripPasted(b.Str("text")!).Trim()).Trim())
             .Where(t => t.Length > 0 && (!t.StartsWith('<') || HistoryPrompt.IsTaskNotification(t)))
             .ToList();
         return texts.Count == 0 ? null : string.Join("\n", texts);
@@ -60,7 +60,7 @@ public static class SessionRewind
         var seen = 0;
         for (var i = lines.Count - 1; i >= 0; i--)
         {
-            if (!lines[i].Contains("\"type\":\"user\"")) continue;
+            if (!lines[i].Contains("\"type\":\"user\"") && !lines[i].Contains("\"queued_command\"")) continue;
             JsonObject? o;
             try
             {
@@ -70,7 +70,7 @@ public static class SessionRewind
             {
                 continue;
             }
-            if (o is null || PromptText(o) is not { } t || t != target) continue;
+            if (o is null || PromptText(SendNow.Attached(o) ?? o) is not { } t || t != target) continue;
             if (seen == occurrenceFromEnd) return i;
             seen++;
         }

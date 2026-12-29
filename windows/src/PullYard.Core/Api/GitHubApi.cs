@@ -197,7 +197,7 @@ public sealed partial class GitHubApi
         if (variables is not null)
             foreach (var (k, v) in variables)
                 if (v is not null) vars[k] = JsonSerializer.SerializeToNode(v, v.GetType(), Json.Plain);
-        var payload = new JsonObject { ["query"] = query, ["variables"] = vars }.ToJsonString();
+        var payload = LineBreaks.Payload(new JsonObject { ["query"] = query, ["variables"] = vars });
         HttpRequestMessage Make()
         {
             var req = Request(HttpMethod.Post, graphQLUrl);
@@ -238,7 +238,7 @@ public sealed partial class GitHubApi
 
     public async Task<(byte[] Data, HttpResponseMessage Response)> RestRaw(string method, string path, object? body = null, CancellationToken ct = default)
     {
-        var json = body is null ? null : JsonSerializer.Serialize(body, body.GetType(), Json.Plain);
+        var json = body is null ? null : LineBreaks.Payload(body);
         HttpRequestMessage Make()
         {
             var req = Request(new HttpMethod(method), Url(path));

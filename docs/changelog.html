@@ -172,11 +172,67 @@ footer a:hover{color:var(--text)}
 
 <main class="wrap">
 
+<article class="release" id="v2.16.0">
+  <div class="side">
+    <a class="ver" href="#v2.16.0">2.16.0 <span class="hash">#</span></a>
+    <time class="date" datetime="2026-12-29">December 29, 2026</time>
+    <span class="badge latest">Latest</span>
+    <div class="plats"><span class="plat">macOS</span><span class="plat">Windows</span><span class="plat">Linux</span></div>
+  </div>
+  <div class="body">
+    <h2>Your Jira board, next to your pull requests</h2>
+    <p class="lede">A Jira board and backlog you can work in, agents that start from a work item in their own worktree, every pull request of the projects you choose, and a calmer graphite look on all three platforms.</p>
+    <div class="group g-new">
+      <h3><i></i>New</h3>
+      <ul>
+        <li data-os="mac windows linux"><b>Jira board.</b> See the board of any connected Jira site, drag work items between columns, rank them, and filter by people. A move that Jira refuses goes back to where it was, with the reason.</li>
+        <li data-os="mac windows linux"><b>Jira backlog.</b> Sprints and the backlog in one list. Move work items between sprints without leaving PullYard.</li>
+        <li data-os="mac windows linux"><b>Edit work items in place.</b> Change the status, assignee, reporter, priority, sprint and description. If someone changed the description while you were writing, PullYard asks before replacing it.</li>
+        <li data-os="mac windows linux"><b>Implement with agent.</b> Start an agent from a Jira work item, with the prompt already written from its description, subtasks and links.</li>
+        <li data-os="mac windows linux"><b>Subtasks and links.</b> A work item shows its parent, subtasks and linked work items, and they open in the app.</li>
+        <li data-os="mac windows linux"><b>Sessions in their own worktree.</b> A new agent session can work in a separate git worktree, so your checkout stays as it is. Before a worktree is removed, PullYard lists what would be lost.</li>
+        <li data-os="mac windows linux"><b>Send now.</b> Hand a queued message to the agent while it is still working, or turn on Auto send now for every message.</li>
+        <li data-os="mac windows linux"><b>Sign in with GitHub.</b> Sign in through your browser with a short code. No token to copy, and no GitHub CLI needed.</li>
+        <li data-os="mac windows linux"><b>All PRs.</b> Pick your projects and see every pull request in them, by project and by author.</li>
+        <li data-os="mac windows linux"><b>Your own sidebar.</b> Rename, hide and reorder rows and sections, or collapse the sidebar to icons.</li>
+        <li data-os="mac windows linux"><b>What’s New.</b> After an update, a short summary shows what changed on your platform.</li>
+        <li data-os="mac"><b>Agent pipelines.</b> Plan, Build, Test and Review agents take a task from a description to a pull request.</li>
+        <li data-os="mac"><b>Dictation.</b> Speak a message to an agent. The speech is turned into text on your Mac.</li>
+        <li data-os="mac"><b>Focus on repositories.</b> Choose the repositories that every list shows.</li>
+        <li data-os="mac"><b>Colour themes and glass.</b> Pick a colour theme, or turn on the glass design in Settings › Appearance.</li>
+        <li data-os="mac"><b>Images and videos in Jira</b> open in the app.</li>
+      </ul>
+    </div>
+    <div class="group g-improved">
+      <h3><i></i>Improved</h3>
+      <ul>
+        <li data-os="mac windows linux"><b>Graphite look.</b> Neutral dark and light surfaces, one accent colour, and text that is easier to read.</li>
+        <li data-os="mac windows linux"><b>Newest comments first.</b> Conversations now start with the latest comment. A switch above the conversation brings back the old order, and comments from bots can be collapsed.</li>
+        <li data-os="mac windows linux"><b>More notifications.</b> Hear when a pull request is approved, needs changes, is ready to merge or is merged, and when its checks fail or turn green again. Each kind has its own switch.</li>
+        <li data-os="mac"><b>Smoother and faster.</b> Lists, chats and switching between pull requests keep up with 120 Hz displays.</li>
+        <li data-os="mac">Agents keep running while the Mac is locked.</li>
+      </ul>
+    </div>
+    <div class="group g-fixed">
+      <h3><i></i>Fixed</h3>
+      <ul>
+        <li data-os="mac windows linux">Opening a pull request’s worktree again never drops commits you haven’t pushed, and git hooks from a pull request don’t run when PullYard prepares its worktree.</li>
+        <li data-os="mac windows linux">When the fork behind a pull request is gone, the agent is told to ask before pushing.</li>
+        <li data-os="mac windows linux">A sign-in page in place of an answer from Jira no longer counts as a saved change.</li>
+        <li data-os="mac windows linux">A past agent session never continues in a looser permission mode than it had, or than the one in Settings.</li>
+        <li data-os="windows"><code>pullyard://claude/new</code> links now ask before starting an agent session, show the folder and the prompt, and always start in Plan mode.</li>
+        <li data-os="mac windows">A short network failure no longer ends a browser sign-in.</li>
+        <li data-os="mac">Making the window smaller no longer cuts off its right side.</li>
+      </ul>
+    </div>
+    <p class="empty">No changes for this platform in this release.</p>
+  </div>
+</article>
+
 <article class="release" id="v2.15.0">
   <div class="side">
     <a class="ver" href="#v2.15.0">2.15.0 <span class="hash">#</span></a>
     <time class="date" datetime="2026-11-20">November 20, 2026</time>
-    <span class="badge latest">Latest</span>
     <div class="plats"><span class="plat">macOS</span><span class="plat">Windows</span><span class="plat">Linux</span></div>
   </div>
   <div class="body">

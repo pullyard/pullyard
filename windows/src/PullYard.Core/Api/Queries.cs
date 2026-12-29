@@ -15,14 +15,16 @@ fragment IssueItem on Issue { number title url issueState: state stateReason cre
 
     public static readonly string Search = @"query Search($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 40, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { __typename ...PRItem ...IssueItem } } }" + ItemFragments;
 
-    public const string BadgeFragment = "fragment BadgePR on PullRequest { number title url prState: state isDraft updatedAt reviewDecision author { login avatarUrl } repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }";
+    public const string BadgeFragment = "fragment BadgePR on PullRequest { nodeId: id number title url prState: state isDraft updatedAt baseRefName mergeable reviewDecision lastApproval: reviews(last: 1, states: [APPROVED]) { nodes { author { login } } } author { login avatarUrl } repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }";
 
     public static readonly string Badges = @"query Badges {
   rr: search(query: ""is:pr is:open review-requested:@me archived:false sort:updated-desc"", type: ISSUE, first: 10) { issueCount nodes { __typename ...BadgePR } }
-  mine: search(query: ""is:pr is:open author:@me archived:false sort:updated-desc"", type: ISSUE, first: 10) { issueCount nodes { __typename ...BadgePR } }
+  mine: search(query: ""is:pr is:open author:@me archived:false sort:updated-desc"", type: ISSUE, first: 50) { issueCount nodes { __typename ...BadgePR } }
 }" + BadgeFragment;
 
-    public const string Actor = "{ login avatarUrl }";
+    public const string Departed = "query Departed($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { id merged mergedAt url title baseRefName } } }";
+
+    public const string Actor = "{ __typename login avatarUrl }";
 
     public static readonly string CommonTimeline = $@"... on IssueComment {{ id author {Actor} body bodyHTML createdAt url }}
 ... on ClosedEvent {{ actor {Actor} createdAt }}
@@ -129,6 +131,15 @@ fragment IssueItem on Issue { number title url issueState: state stateReason cre
   totalCount pageInfo { hasNextPage endCursor }
   nodes { nameWithOwner description isPrivate isFork isArchived stargazerCount pushedAt url primaryLanguage { name color } pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
 } } }";
+
+    public const string Organizations = "query Orgs { viewer { organizations(first: 50) { nodes { login avatarUrl } } } }";
+
+    public const string OwnerRepos = @"query OwnerRepos($login: String!, $after: String) { repositoryOwner(login: $login) { repositories(first: 50, after: $after, orderBy: {field: PUSHED_AT, direction: DESC}) {
+  totalCount pageInfo { hasNextPage endCursor }
+  nodes { nameWithOwner description isPrivate isFork isArchived stargazerCount pushedAt url primaryLanguage { name color } pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } }
+} } }";
+
+    public const string PullRequestAuthors = "query PullRequestAuthors($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest { author { __typename login avatarUrl } } } } }";
 
     public static readonly string RepoInfo = @"query RepoInfo($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { nameWithOwner description url isPrivate stargazerCount forkCount defaultBranchRef { name } pullRequests(states: OPEN) { totalCount } issues(states: OPEN) { totalCount } } }";
 

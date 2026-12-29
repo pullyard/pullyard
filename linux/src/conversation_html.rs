@@ -1,17 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::api::models::*;
+use crate::conversation_bots as bots;
 use crate::util::{self, esc};
 
 #[derive(Clone, Copy)]
 pub struct Look {
     pub dark: bool,
     pub brand: bool,
+    pub newest_first: bool,
 }
 
 impl Look {
     pub fn current() -> Self {
-        Look { dark: crate::theme::is_dark(), brand: crate::theme::is_brand() }
+        Look { dark: crate::theme::is_dark(), brand: crate::theme::is_brand(), newest_first: crate::settings::read(|s| s.conversation_newest_first) }
     }
 }
 
@@ -41,11 +43,15 @@ fn body(html: Option<&str>) -> String {
     }
 }
 
-fn comment_box(author: Option<&Actor>, date: Option<Date>, html: Option<&str>, note: &str, highlight: bool, link: Option<&str>) -> String {
+fn bot_mark(key: Option<&str>) -> String {
+    key.map(|k| format!(" data-bot data-key=\"{}\"", esc(k))).unwrap_or_default()
+}
+
+fn comment_box(author: Option<&Actor>, date: Option<Date>, html: Option<&str>, note: &str, highlight: bool, bot: Option<&str>) -> String {
     let login = esc(author.map(|a| a.login.as_str()).unwrap_or("ghost"));
-    let link_html = link.map(|l| format!(" · <a href=\"{}\">link</a>", esc(l))).unwrap_or_default();
     format!(
-        "<div class=\"item\">{}<div class=\"box{}\">\n<div class=\"head\"><b>{login}</b><span>{note}</span><span>·</span>{}{link_html}</div>\n{}</div></div>",
+        "<div class=\"item\"{}>{}<div class=\"box{}\">\n<div class=\"head\"><b>{login}</b><span>{note}</span><span>·</span>{}</div>\n{}</div></div>",
+        bot_mark(bot),
         avatar(author.and_then(|a| a.avatar_url.as_deref()), 32),
         if highlight { " mine" } else { "" },
         time(date),
@@ -80,7 +86,7 @@ fn hunk(diff_hunk: Option<&str>) -> String {
     format!("<div class=\"hunk\">{rows}</div>")
 }
 
-pub fn thread(t: &ReviewThread) -> String {
+pub fn thread(t: &ReviewThread, loose: bool) -> String {
     let line = t.line.or(t.original_line);
     let mut tags = String::new();
     if t.is_outdated {
@@ -119,7 +125,8 @@ pub fn thread(t: &ReviewThread) -> String {
     }
     let title = if t.path.is_empty() { "Thread".to_string() } else { format!("{}{}", esc(&t.path), line.map(|l| format!("<span class=\"ln\">:{l}</span>")).unwrap_or_default()) };
     format!(
-        "<details class=\"thread\"{}><summary class=\"th\">{title}{tags}</summary>\n{}{comments}<div class=\"actions\">{actions}</div></details>",
+        "<details class=\"thread\"{}{}><summary class=\"th\">{title}{tags}</summary>\n{}{comments}<div class=\"actions\">{actions}</div></details>",
+        bot_mark(Some(t.id.as_str()).filter(|_| loose && bots::thread_collapses(t))),
         if t.is_resolved { "" } else { " open data-unresolved" },
         hunk(t.comments.nodes.first().and_then(|c| c.diff_hunk.as_deref()))
     )
@@ -136,31 +143,48 @@ pub fn render_pr(pr: &PullRequestDetail, look: Look) -> String {
     }
     let mut rendered: HashSet<String> = HashSet::new();
     let total = pr.timeline_items.total_count.unwrap_or(0);
-    if total > pr.timeline_items.nodes.len() as i64 {
-        out.push_str(&format!(
+    let truncated = if total > pr.timeline_items.nodes.len() as i64 {
+        format!(
             "<div class=\"event\"><span class=\"ic\">…</span><span>Showing the latest {} of {} events — <a href=\"{}\">full history</a></span></div>",
             pr.timeline_items.nodes.len(),
             total,
             esc(&pr.url)
-        ));
-    }
+        )
+    } else {
+        String::new()
+    };
+    let mut items = vec![];
+    let mut count = 0;
     for item in &pr.timeline_items.nodes {
         if item.typename == "PullRequestReview" {
             let threads = by_review.get(item.id.as_deref().unwrap_or("")).cloned().unwrap_or_default();
             for t in &threads {
                 rendered.insert(t.id.clone());
             }
-            out.push_str(&review(item, &threads, item.author.as_ref().map(|a| a.login.clone()) == author_login));
+            count += usize::from(bots::item_collapses(item, &threads));
+            items.push(review(item, &threads, item.author.as_ref().map(|a| a.login.clone()) == author_login));
         } else {
-            out.push_str(&common(item, author_login.as_deref(), &pr.base_ref_name));
+            count += usize::from(bots::item_collapses(item, &[]));
+            items.push(common(item, author_login.as_deref(), &pr.base_ref_name));
         }
     }
     let rest: Vec<&ReviewThread> = pr.review_threads.nodes.iter().filter(|t| !rendered.contains(&t.id)).collect();
+    count += rest.iter().filter(|t| bots::thread_collapses(t)).count();
+    let mut loose = String::new();
     if !rest.is_empty() {
-        out.push_str("<h3 class=\"sec\">Review threads</h3>");
-        for t in rest {
-            out.push_str(&thread(t));
-        }
+        loose.push_str("<h3 class=\"sec\">Review threads</h3>");
+        loose.extend(rest.iter().map(|t| thread(t, true)));
+    }
+    out.push_str(&bots::button(count));
+    if look.newest_first {
+        out.push_str(bots::LATEST_ANCHOR);
+        out.extend(items.into_iter().rev());
+        out.push_str(&loose);
+        out.push_str(&truncated);
+    } else {
+        out.push_str(&truncated);
+        out.extend(items);
+        out.push_str(&loose);
     }
     page(&out, look)
 }
@@ -168,8 +192,14 @@ pub fn render_pr(pr: &PullRequestDetail, look: Look) -> String {
 pub fn render_issue(issue: &IssueDetail, look: Look) -> String {
     let mut out = comment_box(issue.author.as_ref(), Some(issue.created_at), Some(&issue.body_html), "description", true, None);
     let author = issue.author.as_ref().map(|a| a.login.clone());
-    for item in &issue.timeline_items.nodes {
-        out.push_str(&common(item, author.as_deref(), ""));
+    let nodes = &issue.timeline_items.nodes;
+    out.push_str(&bots::button(nodes.iter().filter(|i| bots::item_collapses(i, &[])).count()));
+    let items = nodes.iter().map(|item| common(item, author.as_deref(), ""));
+    if look.newest_first {
+        out.push_str(bots::LATEST_ANCHOR);
+        out.extend(items.rev());
+    } else {
+        out.extend(items);
     }
     page(&out, look)
 }
@@ -192,9 +222,10 @@ fn review(item: &TimelineItem, threads: &[&ReviewThread], highlight: bool) -> St
     }
     let login = esc(item.author.as_ref().map(|a| a.login.as_str()).unwrap_or("ghost"));
     let body_html = if has_body { format!("<div class=\"md\">{}</div>", item.body_html.as_deref().unwrap_or("")) } else { String::new() };
-    let th: String = threads.iter().map(|t| thread(t)).collect();
+    let th: String = threads.iter().map(|t| thread(t, false)).collect();
     format!(
-        "<div class=\"item\">{}<div class=\"box{}\">\n<div class=\"head\"><b>{login}</b><span class=\"rv {cls}\">{icon} {text}</span><span>·</span>{}</div>\n{body_html}{th}</div></div>",
+        "<div class=\"item\"{}>{}<div class=\"box{}\">\n<div class=\"head\"><b>{login}</b><span class=\"rv {cls}\">{icon} {text}</span><span>·</span>{}</div>\n{body_html}{th}</div></div>",
+        bot_mark(item.id.as_deref().or(Some("")).filter(|_| bots::item_collapses(item, threads))),
         avatar(item.author.as_ref().and_then(|a| a.avatar_url.as_deref()), 32),
         if highlight { " mine" } else { "" },
         time(item.created_at)
@@ -209,12 +240,12 @@ fn common(item: &TimelineItem, author_login: Option<&str>, base: &str) -> String
             item.body_html.as_deref(),
             "commented",
             item.author.as_ref().map(|a| a.login.as_str()) == author_login,
-            None,
+            item.id.as_deref().or(Some("")).filter(|_| bots::is_bot(item.author.as_ref())),
         ),
         "PullRequestCommit" => {
             let Some(c) = &item.commit else { return String::new() };
             let who = c.author.as_ref().and_then(|a| a.user.as_ref().map(|u| u.login.clone()).or_else(|| a.name.clone())).unwrap_or_default();
-            let actor = Actor { login: who, avatar_url: c.author.as_ref().and_then(|a| a.avatar_url.clone()) };
+            let actor = Actor { login: who, avatar_url: c.author.as_ref().and_then(|a| a.avatar_url.clone()), ..Default::default() };
             event(
                 "●",
                 "",
@@ -300,9 +331,10 @@ pub fn page(content: &str, look: Look) -> String {
     let nonce = nonce();
     let csp = csp_meta(&nonce);
     format!(
-        "<!doctype html><html class=\"{}\"><head><meta charset=\"utf-8\">{csp}<style>{}</style>\n<script nonce=\"{nonce}\">{POST_SCRIPT}</script>\n</head><body><div class=\"tl\">{content}</div></body></html>",
+        "<!doctype html><html class=\"{}\"><head><meta charset=\"utf-8\">{csp}<style>{}</style>\n<script nonce=\"{nonce}\">{POST_SCRIPT}{}</script>\n</head><body><div class=\"tl\">{content}</div></body></html>",
         if look.dark { "dark" } else { "light" },
-        css(look)
+        css(look),
+        bots::SCRIPT
     )
 }
 
@@ -317,9 +349,9 @@ pub fn markdown_page(inner: &str, look: Look) -> String {
 
 pub fn css(look: Look) -> String {
     if look.brand {
-        format!("{}{BASE_CSS}{BRAND_OVERRIDES}", brand_vars())
+        format!("{}{BASE_CSS}{}{BRAND_OVERRIDES}", brand_vars(), bots::CSS)
     } else {
-        format!("{SYSTEM_VARS}{BASE_CSS}")
+        format!("{SYSTEM_VARS}{BASE_CSS}{}", bots::CSS)
     }
 }
 
@@ -328,18 +360,40 @@ const SYSTEM_VARS: &str = ":root{--fg:#1f2328;--muted:#59636e;--border:#d1d9e0;-
 ";
 
 fn brand_vars() -> String {
-    let (sky, sky_dark) = crate::brand::SKY;
-    let (green, green_dark) = crate::brand::GREEN;
-    let (violet, violet_dark) = crate::brand::VIOLET;
-    format!(
-        ":root{{--fg:#1a2333;--muted:#5f6b7e;--border:rgba(26,35,51,.09);--sub:#f3f1ec;--card:#ffffff;--link:{sky};--green:{green};--red:#c2412f;--purple:{violet};--add:rgba(46,138,87,.10);--del:rgba(194,65,47,.09);--mine:rgba(31,127,184,.07);--code:#f7f5f0;color-scheme:light}}\n:root.dark{{--fg:#e6ebf2;--muted:#8693a8;--border:rgba(160,174,196,.10);--sub:#111a2c;--card:#152036;--link:{sky_dark};--green:{green_dark};--red:#e8746a;--purple:{violet_dark};--add:rgba(93,190,138,.10);--del:rgba(232,116,106,.10);--mine:rgba(91,184,236,.07);--code:#0a101c;color-scheme:dark}}\n"
-    )
+    let vars = |dark: bool| {
+        let tokens = [
+            ("fg", "text"),
+            ("muted", "muted"),
+            ("border", "line"),
+            ("sub", "bar"),
+            ("card", "raised"),
+            ("link", "link"),
+            ("green", "ink_green"),
+            ("red", "ink_red"),
+            ("purple", "ink_violet"),
+            ("add", "add_bg"),
+            ("del", "del_bg"),
+            ("mine", "hunk_bg"),
+            ("code", "sunken"),
+            ("btn", "button"),
+            ("comment", "gutter"),
+            ("ok", "green_fill"),
+            ("bad", "red_fill"),
+            ("merged", "fill_violet"),
+        ];
+        let list: String = tokens.iter().map(|(var, token)| format!("--{var}:{};", crate::theme::brand_web(token, dark))).collect();
+        format!("{list}color-scheme:{}", if dark { "dark" } else { "light" })
+    };
+    format!(":root{{{}}}\n:root.dark{{{}}}\n", vars(false), vars(true))
 }
 
-const BRAND_OVERRIDES: &str = ".box,.thread,.hunk,.event .ic,.pill,button,.md pre{border:0}
+const BRAND_OVERRIDES: &str = ".thread,.hunk,.event .ic,.pill,button,.md pre{border:0}
 .head{border-bottom:0}
 .pill{background:var(--sub)}
+button{background:var(--btn)}
 button:hover{background:var(--border)}
+.event .ic.ok{background:var(--ok)}.event .ic.bad{background:var(--bad)}.event .ic.merged{background:var(--merged)}
+.md .pl-c{color:var(--comment)}
 .tc{border-bottom:1px solid var(--border)}
 ";
 
@@ -395,3 +449,57 @@ button{font:12px system-ui,sans-serif;padding:3px 10px;border-radius:7px;border:
 button:hover{border-color:var(--muted)}button.ghost{background:transparent;color:var(--muted)}
 h3.sec{margin:24px 0 8px 44px;font-size:13px;color:var(--muted)}
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(newest_first: bool) -> Look {
+        Look { dark: false, brand: true, newest_first }
+    }
+
+    fn comment(id: &str, login: &str, body: &str) -> serde_json::Value {
+        serde_json::json!({ "__typename": "IssueComment", "id": id, "author": { "login": login }, "bodyHTML": format!("<p>{body}</p>"), "createdAt": "2026-01-01T10:00:00Z" })
+    }
+
+    fn issue(items: Vec<serde_json::Value>) -> IssueDetail {
+        serde_json::from_value(serde_json::json!({
+            "id": "I", "number": 1, "title": "T", "url": "u", "issueState": "OPEN", "bodyHTML": "<p>THE BODY</p>", "createdAt": "2026-01-01T09:00:00Z", "viewerCanUpdate": false,
+            "timelineItems": { "nodes": items }
+        }))
+        .unwrap()
+    }
+
+    fn places(html: &str, words: &[&str]) -> Vec<usize> {
+        words.iter().map(|w| html.find(w).unwrap_or_else(|| panic!("{w} is missing"))).collect()
+    }
+
+    #[test]
+    fn newest_first_keeps_the_description_on_top_and_marks_the_newest() {
+        let issue = issue(vec![comment("a", "sam", "FIRST"), comment("b", "kim", "SECOND")]);
+        let html = render_issue(&issue, look(true));
+        assert!(places(&html, &["THE BODY", "<div id=\"py-latest\">", "SECOND", "FIRST"]).is_sorted());
+        assert!(!html.contains("<div class=\"botbar\">"));
+        let html = render_issue(&issue, look(false));
+        assert!(places(&html, &["THE BODY", "FIRST", "SECOND"]).is_sorted());
+        assert!(!html.contains("<div id=\"py-latest\">"));
+    }
+
+    #[test]
+    fn a_shortened_history_says_so_at_its_old_end() {
+        let r: PrDetailResponse = serde_json::from_str(crate::fixtures::PR_DETAIL).unwrap();
+        let mut pr = r.repository.unwrap().pull_request.unwrap();
+        pr.timeline_items.total_count = Some(500);
+        let html = render_pr(&pr, look(true));
+        assert!(places(&html, &["<div id=\"py-latest\">", "requested changes", "Showing the latest"]).is_sorted());
+        let html = render_pr(&pr, look(false));
+        assert!(places(&html, &["Showing the latest", "requested changes"]).is_sorted());
+    }
+
+    #[test]
+    fn comments_of_bots_are_marked_and_counted() {
+        let html = render_issue(&issue(vec![comment("a", "codecov[bot]", "x"), comment("b", "kim", "y"), comment("c", "coderabbitai", "z")]), look(true));
+        assert!(html.contains("Hide bots (2)") && html.contains("Show bots (2)"));
+        assert!(html.contains("data-bot data-key=\"a\"") && html.contains("data-bot data-key=\"c\"") && !html.contains("data-key=\"b\""));
+    }
+}

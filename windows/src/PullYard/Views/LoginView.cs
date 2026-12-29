@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Shapes;
 using PullYard.Controls;
 using PullYard.Core;
 using PullYard.Core.Auth;
+using PullYard.Core.Theming;
 using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
@@ -21,7 +22,7 @@ public sealed class LoginView : Grid
     private readonly AppViewModel app = AppViewModel.Shared;
     private readonly bool embedded;
     private readonly Action? onDone;
-    private readonly WakeLoader busyRing = Ui.Spinner(18);
+    private readonly FrameworkElement busyRing = Ui.Spinner(18);
     private readonly InfoBar errorBar = new() { Severity = InfoBarSeverity.Error, IsClosable = true, IsOpen = false };
     private readonly StackPanel providerArea = Ui.V(18);
     private readonly TextBox hostBox = new();
@@ -96,7 +97,14 @@ public sealed class LoginView : Grid
         RenderProvider();
 
         if (!embedded && !ThemeService.IsHighContrast) Children.Add(Backdrop());
-        Children.Add(new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        FrameworkElement page = stack;
+        if (embedded)
+        {
+            var host = new Grid();
+            host.Children.Add(stack);
+            page = host;
+        }
+        Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Unloaded += (_, _) => deviceCts?.Cancel();
     }
 
@@ -130,7 +138,7 @@ public sealed class LoginView : Grid
         {
             var f = features[i];
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var tile = Ui.IconTile(f.Glyph, f.Color, 28);
+            var tile = Ui.IconTile(f.Glyph, ThemeTokens.Decor(f.Color), 28);
             tile.HorizontalAlignment = HorizontalAlignment.Left;
             AutomationProperties.SetAccessibilityView(tile, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
             var card = Ui.Card(Ui.V(8, tile, Ui.Text(f.Title, 13.5, "text", FontWeights.SemiBold, wrap: true), Ui.Text(f.Detail, 12, "muted", wrap: true)), 12, "raised", 12);
@@ -189,8 +197,8 @@ public sealed class LoginView : Grid
         foreach (var b in blobs)
         {
             var brush = new RadialGradientBrush();
-            brush.GradientStops.Add(new GradientStop { Color = Palette.Get(b.Color, (byte)Math.Round(255 * strength)), Offset = 0 });
-            brush.GradientStops.Add(new GradientStop { Color = Palette.Get(b.Color, 0), Offset = 1 });
+            brush.GradientStops.Add(new GradientStop { Color = Palette.Get(ThemeTokens.Decor(b.Color), (byte)Math.Round(255 * strength)), Offset = 0 });
+            brush.GradientStops.Add(new GradientStop { Color = Palette.Get(ThemeTokens.Decor(b.Color), 0), Offset = 1 });
             var shift = new TranslateTransform();
             var blob = new Ellipse
             {
@@ -334,7 +342,7 @@ public sealed class LoginView : Grid
             RenderDevice(null);
             providerArea.Children.Add(new Expander
             {
-                Header = Ui.H(8, Ui.IconTile(OneClick ? "\uE713" : "", "indigo", 22), Ui.Text(OneClick ? L.T("Login_OwnOAuthApp", "Use your own OAuth App") : L.T("Login_DeviceTitle", "Sign in via browser (OAuth Device Flow)"), 14, "text", FontWeights.SemiBold)),
+                Header = Ui.H(8, Ui.IconTile(OneClick ? "\uE713" : "", ThemeTokens.Decor("indigo"), 22), Ui.Text(OneClick ? L.T("Login_OwnOAuthApp", "Use your own OAuth App") : L.T("Login_DeviceTitle", "Sign in via browser (OAuth Device Flow)"), 14, "text", FontWeights.SemiBold)),
                 Content = Ui.V(8, Ui.Text(provider.DeviceHelp(), 13, "muted", wrap: true), clientIdBox, devicePanel),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch
@@ -344,7 +352,7 @@ public sealed class LoginView : Grid
 
     private static Border Card(string title, string glyph, string color, params UIElement[] content)
     {
-        var panel = Ui.V(8, Ui.H(8, Ui.IconTile(glyph, color, 22), Ui.Text(title, 14, "text", FontWeights.SemiBold)));
+        var panel = Ui.V(8, Ui.H(8, Ui.IconTile(glyph, ThemeTokens.Decor(color), 22), Ui.Text(title, 14, "text", FontWeights.SemiBold)));
         foreach (var c in content) panel.Children.Add(c);
         return Ui.Card(panel, 12, "raised", 16);
     }
@@ -514,7 +522,7 @@ public sealed class LoginView : Grid
             var credential = p == GitProvider.GitLab ? token.Credential(id) : GitCredential.Of(token.AccessToken);
             await Finish(p, host, credential, null);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
         }
         catch (Exception e)

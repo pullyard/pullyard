@@ -5,6 +5,8 @@ struct MergeRequirementsList: View {
     var ownership: OwnershipSummary?
     let canPerform: (RequirementAction) -> Bool
     let perform: (RequirementAction) -> Void
+    var agentFix: (RequirementKind) -> (() -> Void)? = { _ in nil }
+    var rerun: (() -> Void)?
 
     private var ordered: [MergeRequirement] {
         let rank: (RequirementState) -> Int = {
@@ -33,14 +35,14 @@ struct MergeRequirementsList: View {
         }
         .padding(.leading, 2)
         .padding(.bottom, 2)
+        .animation(Motion.settle, value: ordered.map { "\($0.id)|\($0.state)" })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Merge requirements")
     }
 
     private func row(_ r: MergeRequirement) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon(r.state))
-                .foregroundStyle(color(r.state))
+            ReadinessGlyph(icon: icon(r.state), color: color(r.state), met: r.state == .satisfied)
                 .font(.syCaption.weight(.semibold))
                 .frame(width: 14)
                 .accessibilityHidden(true)
@@ -53,6 +55,19 @@ struct MergeRequirementsList: View {
                 }
             }
             Spacer(minLength: 8)
+            if (r.kind == .checks || r.kind == .optionalChecks), r.state == .missing || r.state == .advisory, let rerun {
+                Button("Re-run failed", action: rerun)
+                    .font(.syCaption)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.syLink)
+            }
+            if r.state == .missing || (r.kind == .optionalChecks && r.state == .advisory), let fix = agentFix(r.kind) {
+                Button(r.kind == .conflicts ? "Resolve with agent" : "Fix with agent", action: fix)
+                    .font(.syCaption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.syCoralInk)
+                    .help("Start an agent session for this")
+            }
             if let action = r.action, r.state != .satisfied, canPerform(action) {
                 Button(title(action)) { perform(action) }
                     .font(.syCaption)
@@ -101,5 +116,25 @@ struct MergeRequirementsList: View {
         case .updateBranch: return "Update branch"
         case .readyForReview: return "Ready for review"
         }
+    }
+}
+
+struct ReadinessGlyph: View {
+    let icon: String
+    let color: Color
+    let met: Bool
+    @State private var justMet = false
+
+    var body: some View {
+        Group {
+            if met, justMet {
+                DrawOnCheck(size: 11, color: color)
+            } else {
+                Image(systemName: icon)
+                    .foregroundStyle(color)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
+        .onChange(of: met) { was, now in justMet = !was && now }
     }
 }

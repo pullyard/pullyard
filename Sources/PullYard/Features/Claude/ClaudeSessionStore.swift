@@ -16,10 +16,32 @@ struct ClaudeSessionInfo: Identifiable, Hashable {
     var parentId: String? = nil
     var desktopId: String? = nil
     var archived = false
+    var profileID: String? = nil
+    /// Time of the agent's last reply. The file's mtime also moves when nothing new was said
+    /// (the CLI rewriting metadata on exit, bulk copies, migrations), so unread uses this.
+    var replied: Date? = nil
 
     var worktreeName: String? {
-        guard let r = cwd.range(of: "/.claude/worktrees/") else { return nil }
-        return String(cwd[r.upperBound...]).components(separatedBy: "/").first
+        if let r = cwd.range(of: "/.claude/worktrees/") {
+            return String(cwd[r.upperBound...]).components(separatedBy: "/").first
+        }
+        return ProjectRoot.legacyWorktree(cwd)?.name
+    }
+}
+
+enum ProjectRoot {
+    static func legacyWorktree(_ path: String) -> (root: String, name: String)? {
+        let url = URL(fileURLWithPath: path)
+        let parent = url.deletingLastPathComponent()
+        guard parent.lastPathComponent.hasSuffix("-worktrees") else { return nil }
+        let base = parent.deletingLastPathComponent().appendingPathComponent(String(parent.lastPathComponent.dropLast("-worktrees".count))).path
+        guard FileManager.default.fileExists(atPath: base + "/.git") else { return nil }
+        return (base, url.lastPathComponent)
+    }
+
+    static func of(_ path: String) -> String {
+        if let r = path.range(of: "/.claude/worktrees/") { return String(path[..<r.lowerBound]) }
+        return legacyWorktree(path)?.root ?? path
     }
 }
 
@@ -29,6 +51,8 @@ extension ClaudeSessionInfo {
         copy.parentId = parentId
         copy.desktopId = desktopId
         copy.archived = archived
+        copy.profileID = profileID
+        copy.replied = replied
         return copy
     }
 }
@@ -147,8 +171,7 @@ enum ClaudeSessionParser {
     }
 
     static func projectRoot(for cwd: String) -> String {
-        if let r = cwd.range(of: "/.claude/worktrees/") { return String(cwd[..<r.lowerBound]) }
-        return cwd
+        ProjectRoot.of(cwd)
     }
 
     static func loadAll(root: URL = root) -> [ClaudeProject] {
@@ -251,6 +274,7 @@ enum ClaudeSessionParser {
         var model: String?
         var added: Int?
         var removed: Int?
+        var replied: Date?
         let tailObjects = tail.isEmpty ? lines(head, dropFirst: false, dropLast: false) : lines(tail, dropFirst: true, dropLast: false)
         for obj in tailObjects {
             switch obj["type"] as? String {
@@ -262,6 +286,7 @@ enum ClaudeSessionParser {
             case "assistant":
                 if let m = (obj["message"] as? [String: Any])?["model"] as? String, !m.hasPrefix("<") { model = m }
                 if let b = obj["gitBranch"] as? String, !b.isEmpty, b != "HEAD" { branch = b }
+                if let t = obj["timestamp"] as? String, let d = try? Date(t, strategy: Self.timestampStyle) { replied = d }
             case "cost-state":
                 added = obj["totalLinesAdded"] as? Int ?? added
                 removed = obj["totalLinesRemoved"] as? Int ?? removed
@@ -269,12 +294,11 @@ enum ClaudeSessionParser {
                 break
             }
         }
-        let display = title?.isEmpty == false ? title! : (firstPrompt ?? lastPrompt.flatMap(cleanPrompt) ?? "Untitled")
-        return ClaudeSessionInfo(
+        var info = ClaudeSessionInfo(
             id: file.deletingPathExtension().lastPathComponent,
             file: file,
             cwd: cwd,
-            title: display,
+            title: title?.isEmpty == false ? title! : (firstPrompt ?? lastPrompt.flatMap(cleanPrompt) ?? "Untitled"),
             branch: branch,
             modified: mtime,
             prURL: prURL,
@@ -283,5 +307,9 @@ enum ClaudeSessionParser {
             linesAdded: added,
             linesRemoved: removed
         )
+        info.replied = replied
+        return info
     }
+
+    private static let timestampStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 }

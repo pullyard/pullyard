@@ -3,60 +3,60 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-            <SolidColorBrush x:Key="SyWindowBrush" Color="#FFF7F5F0" />
-            <SolidColorBrush x:Key="SySidebarBrush" Color="#FFEFECE5" />
-            <SolidColorBrush x:Key="SyListBrush" Color="#FFF3F1EC" />
-            <SolidColorBrush x:Key="SyPanelBrush" Color="#FFFDFCFA" />
+            <SolidColorBrush x:Key="SyWindowBrush" Color="#FFF5F6F8" />
+            <SolidColorBrush x:Key="SySidebarBrush" Color="#FFEEF0F3" />
+            <SolidColorBrush x:Key="SyListBrush" Color="#FFFAFBFC" />
+            <SolidColorBrush x:Key="SyPanelBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="SyRaisedBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="SySunkenBrush" Color="#FFF1EEE8" />
-            <SolidColorBrush x:Key="SyBarBrush" Color="#FFF5F3EE" />
-            <SolidColorBrush x:Key="SyLineBrush" Color="#141A2333" />
-            <SolidColorBrush x:Key="SyLineStrongBrush" Color="#261A2333" />
-            <SolidColorBrush x:Key="SyTextBrush" Color="#FF1A2333" />
-            <SolidColorBrush x:Key="SyMutedBrush" Color="#FF5F6B7E" />
-            <SolidColorBrush x:Key="SyDimBrush" Color="#FF6B7486" />
-            <SolidColorBrush x:Key="SyAccentBrush" Color="#FF2A8BC8" />
-            <SolidColorBrush x:Key="SySkyBrush" Color="#FF1A6A9E" />
-            <SolidColorBrush x:Key="SyVioletBrush" Color="#FF6B55D6" />
+            <SolidColorBrush x:Key="SySunkenBrush" Color="#FFF0F2F5" />
+            <SolidColorBrush x:Key="SyBarBrush" Color="#FFF3F4F7" />
+            <SolidColorBrush x:Key="SyLineBrush" Color="#1714171F" />
+            <SolidColorBrush x:Key="SyLineStrongBrush" Color="#2914171F" />
+            <SolidColorBrush x:Key="SyTextBrush" Color="#FF14171F" />
+            <SolidColorBrush x:Key="SyMutedBrush" Color="#FF4E5563" />
+            <SolidColorBrush x:Key="SyDimBrush" Color="#FF5B6375" />
+            <SolidColorBrush x:Key="SyAccentBrush" Color="#FF1F6FA3" />
+            <SolidColorBrush x:Key="SySkyBrush" Color="#FF1C6594" />
+            <SolidColorBrush x:Key="SyVioletBrush" Color="#FF6250B8" />
             <SolidColorBrush x:Key="SyCoralBrush" Color="#FFD8513F" />
             <SolidColorBrush x:Key="SyGreenBrush" Color="#FF2E8A57" />
             <SolidColorBrush x:Key="SyRedBrush" Color="#FFC2412F" />
             <SolidColorBrush x:Key="SyAmberBrush" Color="#FFB7791F" />
             <SolidColorBrush x:Key="SyTealBrush" Color="#FF23877A" />
             <SolidColorBrush x:Key="SyIndigoBrush" Color="#FF4E5BC4" />
-            <SolidColorBrush x:Key="SySlateBrush" Color="#FF6B7486" />
-            <SolidColorBrush x:Key="SyHoverBrush" Color="#0A1A2333" />
-            <SolidColorBrush x:Key="SySelectedBrush" Color="#1A2A8BC8" />
-            <Color x:Key="SyAccentColor">#FF2A8BC8</Color>
+            <SolidColorBrush x:Key="SySlateBrush" Color="#FF5B616D" />
+            <SolidColorBrush x:Key="SyHoverBrush" Color="#0A14171F" />
+            <SolidColorBrush x:Key="SySelectedBrush" Color="#1114171F" />
+            <Color x:Key="SyAccentColor">#FF1F6FA3</Color>
             <SolidColorBrush x:Key="SyControlBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="SyControlHoverBrush" Color="#FFFAF9F6" />
-            <SolidColorBrush x:Key="SyControlPressedBrush" Color="#FFF3F1EC" />
-            <SolidColorBrush x:Key="SyControlDisabledBrush" Color="#FFF5F3EE" />
+            <SolidColorBrush x:Key="SyControlHoverBrush" Color="#FFF8F9FB" />
+            <SolidColorBrush x:Key="SyControlPressedBrush" Color="#FFEEF0F3" />
+            <SolidColorBrush x:Key="SyControlDisabledBrush" Color="#FFF3F4F7" />
             <SolidColorBrush x:Key="SyInputBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="SyInputHoverBrush" Color="#FFFDFCFA" />
+            <SolidColorBrush x:Key="SyInputHoverBrush" Color="#FFFAFBFC" />
             <SolidColorBrush x:Key="SyInputFocusedBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="SyInputDisabledBrush" Color="#FFF5F3EE" />
-            <SolidColorBrush x:Key="SySubtleHoverBrush" Color="#0D1A2333" />
-            <SolidColorBrush x:Key="SySubtlePressedBrush" Color="#081A2333" />
-            <SolidColorBrush x:Key="SySubtleSelectedBrush" Color="#1F1A2333" />
-            <SolidColorBrush x:Key="SySubtleSelectedHoverBrush" Color="#291A2333" />
-            <SolidColorBrush x:Key="SyListSelectedHoverBrush" Color="#262A8BC8" />
+            <SolidColorBrush x:Key="SyInputDisabledBrush" Color="#FFF3F4F7" />
+            <SolidColorBrush x:Key="SySubtleHoverBrush" Color="#0A14171F" />
+            <SolidColorBrush x:Key="SySubtlePressedBrush" Color="#0714171F" />
+            <SolidColorBrush x:Key="SySubtleSelectedBrush" Color="#1114171F" />
+            <SolidColorBrush x:Key="SySubtleSelectedHoverBrush" Color="#1814171F" />
+            <SolidColorBrush x:Key="SyListSelectedHoverBrush" Color="#1814171F" />
             <SolidColorBrush x:Key="SyAccentFillBrush" Color="#FF1D70A6" />
             <SolidColorBrush x:Key="SyAccentFillHoverBrush" Color="#FF1A6699" />
             <SolidColorBrush x:Key="SyAccentFillPressedBrush" Color="#FF185E8D" />
-            <SolidColorBrush x:Key="SyAccentFillDisabledBrush" Color="#261A2333" />
+            <SolidColorBrush x:Key="SyAccentFillDisabledBrush" Color="#2614171F" />
             <SolidColorBrush x:Key="SyOnAccentBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="SyOnAccentDisabledBrush" Color="#FF939AA8" />
-            <SolidColorBrush x:Key="SyLinkBrush" Color="#FF1A6A9E" />
+            <SolidColorBrush x:Key="SyOnAccentDisabledBrush" Color="#FF9297A3" />
+            <SolidColorBrush x:Key="SyLinkBrush" Color="#FF1C6594" />
             <SolidColorBrush x:Key="SySelectionFillBrush" Color="#FF1D70A6" />
-            <SolidColorBrush x:Key="SyScrollThumbBrush" Color="#995F6B7E" />
-            <SolidColorBrush x:Key="SyDialogBrush" Color="#FFF7F5F0" />
-            <SolidColorBrush x:Key="SyDialogFooterBrush" Color="#FFEFECE5" />
+            <SolidColorBrush x:Key="SyScrollThumbBrush" Color="#994E5563" />
+            <SolidColorBrush x:Key="SyDialogBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SyDialogFooterBrush" Color="#FFF3F4F7" />
             <SolidColorBrush x:Key="SyClearBrush" Color="#00FFFFFF" />
-            <Color x:Key="SyStrokeColor">#141A2333</Color>
-            <Color x:Key="SyStrokeSecondaryColor">#331A2333</Color>
-            <Color x:Key="SyStrongStrokeColor">#995F6B7E</Color>
-            <Color x:Key="SyScrollThumbColor">#995F6B7E</Color>
+            <Color x:Key="SyStrokeColor">#1414171F</Color>
+            <Color x:Key="SyStrokeSecondaryColor">#2914171F</Color>
+            <Color x:Key="SyStrongStrokeColor">#994E5563</Color>
+            <Color x:Key="SyScrollThumbColor">#994E5563</Color>
             <LinearGradientBrush x:Key="SyControlBorderBrush" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,3">
                 <LinearGradientBrush.RelativeTransform>
                     <ScaleTransform ScaleY="-1" CenterY="0.5" />
@@ -78,10 +78,10 @@
                 <GradientStop Offset="1.0" Color="{StaticResource SyAccentColor}" />
                 <GradientStop Offset="1.0" Color="{StaticResource SyStrokeSecondaryColor}" />
             </LinearGradientBrush>
-            <Color x:Key="SyControlAltColor">#FFF1EEE8</Color>
-            <Color x:Key="SyControlAltHoverColor">#FFEAE7E0</Color>
-            <Color x:Key="SyControlAltPressedColor">#FFE3E0D9</Color>
-            <Color x:Key="SyControlAltDisabledColor">#FFF5F3EE</Color>
+            <Color x:Key="SyControlAltColor">#FFF0F2F5</Color>
+            <Color x:Key="SyControlAltHoverColor">#FFE8EAEE</Color>
+            <Color x:Key="SyControlAltPressedColor">#FFE0E3E8</Color>
+            <Color x:Key="SyControlAltDisabledColor">#FFF3F4F7</Color>
             <SolidColorBrush x:Key="SyControlAltBrush" Color="{StaticResource SyControlAltColor}" />
             <SolidColorBrush x:Key="SyControlAltHoverBrush" Color="{StaticResource SyControlAltHoverColor}" />
             <SolidColorBrush x:Key="SyControlAltPressedBrush" Color="{StaticResource SyControlAltPressedColor}" />
@@ -399,7 +399,7 @@
             <StaticResource x:Key="ScrollBarThumbFillPressed" ResourceKey="SyScrollThumbBrush" />
             <StaticResource x:Key="ScrollBarThumbBackground" ResourceKey="SyScrollThumbBrush" />
             <StaticResource x:Key="ScrollBarPanningThumbBackground" ResourceKey="SyScrollThumbBrush" />
-            <Color x:Key="SystemAccentColor">#FF2A8BC8</Color>
+            <Color x:Key="SystemAccentColor">#FF1F6FA3</Color>
             <Color x:Key="SystemAccentColorLight1">#FF4A9FD6</Color>
             <Color x:Key="SystemAccentColorLight2">#FF5BB8EC</Color>
             <Color x:Key="SystemAccentColorLight3">#FF8FD0F4</Color>
@@ -409,67 +409,67 @@
             <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF1A6A9E" />
             <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#FF134F78" />
             <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#FF1D70A6" />
-            <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#5C1A2333" />
+            <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#5C14171F" />
             <SolidColorBrush x:Key="InfoBadgeBackground" Color="#FF1D70A6" />
             <SolidColorBrush x:Key="InfoBadgeForeground" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="PersonPictureEllipseFillThemeBrush" Color="#FFE4E0D8" />
-            <SolidColorBrush x:Key="PersonPictureForegroundThemeBrush" Color="#FF5F6B7E" />
+            <SolidColorBrush x:Key="PersonPictureEllipseFillThemeBrush" Color="#FFE2E5EA" />
+            <SolidColorBrush x:Key="PersonPictureForegroundThemeBrush" Color="#FF4E5563" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-            <SolidColorBrush x:Key="SyWindowBrush" Color="#FF0C1220" />
-            <SolidColorBrush x:Key="SySidebarBrush" Color="#FF0A0F1B" />
-            <SolidColorBrush x:Key="SyListBrush" Color="#FF0E1526" />
-            <SolidColorBrush x:Key="SyPanelBrush" Color="#FF101828" />
-            <SolidColorBrush x:Key="SyRaisedBrush" Color="#FF152036" />
-            <SolidColorBrush x:Key="SySunkenBrush" Color="#FF0A101C" />
-            <SolidColorBrush x:Key="SyBarBrush" Color="#FF111A2C" />
-            <SolidColorBrush x:Key="SyLineBrush" Color="#1AA0AEC4" />
-            <SolidColorBrush x:Key="SyLineStrongBrush" Color="#2EA0AEC4" />
-            <SolidColorBrush x:Key="SyTextBrush" Color="#FFE6EBF2" />
-            <SolidColorBrush x:Key="SyMutedBrush" Color="#FF8693A8" />
-            <SolidColorBrush x:Key="SyDimBrush" Color="#FF8290A6" />
+            <SolidColorBrush x:Key="SyWindowBrush" Color="#FF0F1116" />
+            <SolidColorBrush x:Key="SySidebarBrush" Color="#FF0B0C10" />
+            <SolidColorBrush x:Key="SyListBrush" Color="#FF0F1116" />
+            <SolidColorBrush x:Key="SyPanelBrush" Color="#FF121419" />
+            <SolidColorBrush x:Key="SyRaisedBrush" Color="#FF191C22" />
+            <SolidColorBrush x:Key="SySunkenBrush" Color="#FF0B0C10" />
+            <SolidColorBrush x:Key="SyBarBrush" Color="#FF121419" />
+            <SolidColorBrush x:Key="SyLineBrush" Color="#14E8EAF0" />
+            <SolidColorBrush x:Key="SyLineStrongBrush" Color="#26E8EAF0" />
+            <SolidColorBrush x:Key="SyTextBrush" Color="#FFECEEF2" />
+            <SolidColorBrush x:Key="SyMutedBrush" Color="#FFA3A8B4" />
+            <SolidColorBrush x:Key="SyDimBrush" Color="#FF8E94A7" />
             <SolidColorBrush x:Key="SyAccentBrush" Color="#FF5BB8EC" />
             <SolidColorBrush x:Key="SySkyBrush" Color="#FF5BB8EC" />
-            <SolidColorBrush x:Key="SyVioletBrush" Color="#FF9D8CF0" />
+            <SolidColorBrush x:Key="SyVioletBrush" Color="#FF9C8FE0" />
             <SolidColorBrush x:Key="SyCoralBrush" Color="#FFEE6F5F" />
             <SolidColorBrush x:Key="SyGreenBrush" Color="#FF5DBE8A" />
             <SolidColorBrush x:Key="SyRedBrush" Color="#FFE8746A" />
             <SolidColorBrush x:Key="SyAmberBrush" Color="#FFE8B44C" />
             <SolidColorBrush x:Key="SyTealBrush" Color="#FF56C2B0" />
             <SolidColorBrush x:Key="SyIndigoBrush" Color="#FF8C97E8" />
-            <SolidColorBrush x:Key="SySlateBrush" Color="#FF939CB0" />
-            <SolidColorBrush x:Key="SyHoverBrush" Color="#0FFFFFFF" />
-            <SolidColorBrush x:Key="SySelectedBrush" Color="#265BB8EC" />
+            <SolidColorBrush x:Key="SySlateBrush" Color="#FF959AA8" />
+            <SolidColorBrush x:Key="SyHoverBrush" Color="#0BECEEF2" />
+            <SolidColorBrush x:Key="SySelectedBrush" Color="#13ECEEF2" />
             <Color x:Key="SyAccentColor">#FF5BB8EC</Color>
-            <SolidColorBrush x:Key="SyControlBrush" Color="#FF1B2740" />
-            <SolidColorBrush x:Key="SyControlHoverBrush" Color="#FF21304D" />
-            <SolidColorBrush x:Key="SyControlPressedBrush" Color="#FF172238" />
-            <SolidColorBrush x:Key="SyControlDisabledBrush" Color="#FF131C2E" />
-            <SolidColorBrush x:Key="SyInputBrush" Color="#FF0A101C" />
-            <SolidColorBrush x:Key="SyInputHoverBrush" Color="#FF0D1424" />
-            <SolidColorBrush x:Key="SyInputFocusedBrush" Color="#FF080D18" />
-            <SolidColorBrush x:Key="SyInputDisabledBrush" Color="#FF0E1526" />
-            <SolidColorBrush x:Key="SySubtleHoverBrush" Color="#17A0AEC4" />
-            <SolidColorBrush x:Key="SySubtlePressedBrush" Color="#10A0AEC4" />
-            <SolidColorBrush x:Key="SySubtleSelectedBrush" Color="#29A0AEC4" />
-            <SolidColorBrush x:Key="SySubtleSelectedHoverBrush" Color="#33A0AEC4" />
-            <SolidColorBrush x:Key="SyListSelectedHoverBrush" Color="#335BB8EC" />
+            <SolidColorBrush x:Key="SyControlBrush" Color="#FF22262E" />
+            <SolidColorBrush x:Key="SyControlHoverBrush" Color="#FF2A2F38" />
+            <SolidColorBrush x:Key="SyControlPressedBrush" Color="#FF1D2128" />
+            <SolidColorBrush x:Key="SyControlDisabledBrush" Color="#FF16191F" />
+            <SolidColorBrush x:Key="SyInputBrush" Color="#FF0B0C10" />
+            <SolidColorBrush x:Key="SyInputHoverBrush" Color="#FF101216" />
+            <SolidColorBrush x:Key="SyInputFocusedBrush" Color="#FF08090C" />
+            <SolidColorBrush x:Key="SyInputDisabledBrush" Color="#FF121419" />
+            <SolidColorBrush x:Key="SySubtleHoverBrush" Color="#0BECEEF2" />
+            <SolidColorBrush x:Key="SySubtlePressedBrush" Color="#08ECEEF2" />
+            <SolidColorBrush x:Key="SySubtleSelectedBrush" Color="#13ECEEF2" />
+            <SolidColorBrush x:Key="SySubtleSelectedHoverBrush" Color="#1AECEEF2" />
+            <SolidColorBrush x:Key="SyListSelectedHoverBrush" Color="#1AECEEF2" />
             <SolidColorBrush x:Key="SyAccentFillBrush" Color="#FF5BB8EC" />
             <SolidColorBrush x:Key="SyAccentFillHoverBrush" Color="#FF6FC2EF" />
             <SolidColorBrush x:Key="SyAccentFillPressedBrush" Color="#FF4FA6D8" />
-            <SolidColorBrush x:Key="SyAccentFillDisabledBrush" Color="#29A0AEC4" />
-            <SolidColorBrush x:Key="SyOnAccentBrush" Color="#FF0C1220" />
-            <SolidColorBrush x:Key="SyOnAccentDisabledBrush" Color="#FF5F6B80" />
+            <SolidColorBrush x:Key="SyAccentFillDisabledBrush" Color="#1FE8EAF0" />
+            <SolidColorBrush x:Key="SyOnAccentBrush" Color="#FF0F1116" />
+            <SolidColorBrush x:Key="SyOnAccentDisabledBrush" Color="#FF5F6470" />
             <SolidColorBrush x:Key="SyLinkBrush" Color="#FF5BB8EC" />
             <SolidColorBrush x:Key="SySelectionFillBrush" Color="#FF1D70A6" />
-            <SolidColorBrush x:Key="SyScrollThumbBrush" Color="#998693A8" />
-            <SolidColorBrush x:Key="SyDialogBrush" Color="#FF101828" />
-            <SolidColorBrush x:Key="SyDialogFooterBrush" Color="#FF0C1220" />
+            <SolidColorBrush x:Key="SyScrollThumbBrush" Color="#99A3A8B4" />
+            <SolidColorBrush x:Key="SyDialogBrush" Color="#FF191C22" />
+            <SolidColorBrush x:Key="SyDialogFooterBrush" Color="#FF121419" />
             <SolidColorBrush x:Key="SyClearBrush" Color="#00000000" />
-            <Color x:Key="SyStrokeColor">#1FA0AEC4</Color>
-            <Color x:Key="SyStrokeSecondaryColor">#29A0AEC4</Color>
-            <Color x:Key="SyStrongStrokeColor">#998693A8</Color>
-            <Color x:Key="SyScrollThumbColor">#998693A8</Color>
+            <Color x:Key="SyStrokeColor">#14E8EAF0</Color>
+            <Color x:Key="SyStrokeSecondaryColor">#1FE8EAF0</Color>
+            <Color x:Key="SyStrongStrokeColor">#99A3A8B4</Color>
+            <Color x:Key="SyScrollThumbColor">#99A3A8B4</Color>
             <LinearGradientBrush x:Key="SyControlBorderBrush" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,3">
                 <LinearGradientBrush.RelativeTransform>
                     <ScaleTransform ScaleY="-1" CenterY="0.5" />
@@ -491,10 +491,10 @@
                 <GradientStop Offset="1.0" Color="{StaticResource SyAccentColor}" />
                 <GradientStop Offset="1.0" Color="{StaticResource SyStrokeSecondaryColor}" />
             </LinearGradientBrush>
-            <Color x:Key="SyControlAltColor">#FF0A101C</Color>
-            <Color x:Key="SyControlAltHoverColor">#FF0F1729</Color>
-            <Color x:Key="SyControlAltPressedColor">#FF131C30</Color>
-            <Color x:Key="SyControlAltDisabledColor">#FF0E1526</Color>
+            <Color x:Key="SyControlAltColor">#FF0B0C10</Color>
+            <Color x:Key="SyControlAltHoverColor">#FF14171C</Color>
+            <Color x:Key="SyControlAltPressedColor">#FF1A1D24</Color>
+            <Color x:Key="SyControlAltDisabledColor">#FF121419</Color>
             <SolidColorBrush x:Key="SyControlAltBrush" Color="{StaticResource SyControlAltColor}" />
             <SolidColorBrush x:Key="SyControlAltHoverBrush" Color="{StaticResource SyControlAltHoverColor}" />
             <SolidColorBrush x:Key="SyControlAltPressedBrush" Color="{StaticResource SyControlAltPressedColor}" />
@@ -822,11 +822,11 @@
             <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF5BB8EC" />
             <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#FF5BB8EC" />
             <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#FF4A9FD6" />
-            <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#5CE6EBF2" />
+            <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#5CECEEF2" />
             <SolidColorBrush x:Key="InfoBadgeBackground" Color="#FF1D70A6" />
             <SolidColorBrush x:Key="InfoBadgeForeground" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="PersonPictureEllipseFillThemeBrush" Color="#FF1E2A44" />
-            <SolidColorBrush x:Key="PersonPictureForegroundThemeBrush" Color="#FF8693A8" />
+            <SolidColorBrush x:Key="PersonPictureEllipseFillThemeBrush" Color="#FF2A2E37" />
+            <SolidColorBrush x:Key="PersonPictureForegroundThemeBrush" Color="#FFA3A8B4" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="SyWindowBrush" Color="{ThemeResource SystemColorWindowColor}" />

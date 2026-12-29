@@ -149,6 +149,6 @@ mod tests {
 
     #[test]
     fn timeline_query_carries_review_commit() {
-        assert!(crate::api::queries::pull_request().contains("... on PullRequestReview { id author { login avatarUrl } state body bodyHTML createdAt url commit { oid } }"));
+        assert!(crate::api::queries::pull_request().contains("... on PullRequestReview { id author { __typename login avatarUrl } state body bodyHTML createdAt url commit { oid } }"));
     }
 }

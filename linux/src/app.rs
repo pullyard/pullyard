@@ -144,56 +144,72 @@ impl IssueFilter {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Section {
+    Overview,
     Notifications,
     Prs(PrFilter),
     MyPrsByRepo,
+    AllPrs,
     Stacks,
     Issues(IssueFilter),
     Repos,
     Projects,
     Claude,
+    Jira,
 }
 
 impl Section {
     pub fn key(&self) -> String {
         match self {
+            Section::Overview => "overview".into(),
             Section::Notifications => "notifications".into(),
             Section::Prs(f) => format!("prs/{}", f.key()),
             Section::MyPrsByRepo => "prs/byProject".into(),
+            Section::AllPrs => "prs/all".into(),
             Section::Stacks => "stacks".into(),
             Section::Issues(f) => format!("issues/{}", f.key()),
             Section::Repos => "repos".into(),
             Section::Projects => "projects".into(),
             Section::Claude => "claude".into(),
+            Section::Jira => "jira".into(),
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         let mut parts = key.split('/');
         match (parts.next(), parts.next()) {
+            (Some("overview"), _) => Some(Section::Overview),
             (Some("notifications"), _) => Some(Section::Notifications),
             (Some("prs"), Some("byProject")) => Some(Section::MyPrsByRepo),
+            (Some("prs"), Some("all")) => Some(Section::AllPrs),
             (Some("prs"), Some(f)) => Some(Section::Prs(PrFilter::from_key(f).unwrap_or(PrFilter::ReviewRequested))),
             (Some("stacks"), _) => Some(Section::Stacks),
             (Some("issues"), Some(f)) => Some(Section::Issues(IssueFilter::from_key(f).unwrap_or(IssueFilter::Assigned))),
             (Some("repos"), _) => Some(Section::Repos),
             (Some("projects"), _) => Some(Section::Projects),
             (Some("claude"), _) => Some(Section::Claude),
+            (Some("jira"), _) => Some(Section::Jira),
             _ => None,
         }
     }
 
     pub fn title(&self) -> String {
         match self {
+            Section::Overview => "Overview".into(),
             Section::Notifications => "Notifications".into(),
             Section::Prs(f) => f.title().into(),
             Section::MyPrsByRepo => "My PRs by project".into(),
+            Section::AllPrs => "All PRs".into(),
             Section::Stacks => "Stacks".into(),
             Section::Issues(f) => format!("Issues: {}", f.title()),
             Section::Repos => "Repositories".into(),
             Section::Projects => "Projects".into(),
             Section::Claude => "Agents".into(),
+            Section::Jira => "Jira board".into(),
         }
+    }
+
+    pub fn fills_window(&self) -> bool {
+        matches!(self, Section::Claude | Section::Overview | Section::Jira)
     }
 }
 
@@ -244,16 +260,18 @@ pub struct App {
     main: RefCell<Option<Rc<ui::main_view::MainView>>>,
     poll: RefCell<Option<glib::SourceId>>,
     pr_models: RefCell<Vec<(ItemRef, Rc<PrModel>)>>,
-    splash_done: Cell<bool>,
+    pub splash_done: Cell<bool>,
     held: Cell<bool>,
     smoke: Cell<bool>,
     pending_url: RefCell<Option<String>>,
-    pending_activity: RefCell<Option<(String, String)>>,
+    pending_activity: RefCell<Option<crate::activity::Target>>,
     lockable: Cell<bool>,
     pub claude: Rc<Workspace>,
 }
 
-const PHASE_ACTIONS: [&str; 17] = [
+const PHASE_ACTIONS: [&str; 19] = [
+    "pr-review-panel",
+    "section-overview",
     "refresh",
     "back",
     "command-palette",
@@ -341,8 +359,8 @@ pub fn caps_allow(caps: &ForgeCapabilities, s: Section) -> bool {
         Section::Issues(f) => caps.issue_filters.contains(&f),
         Section::Notifications => caps.has_inbox(),
         Section::Repos => caps.repositories,
-        Section::Claude => true,
-        Section::Projects | Section::Stacks => false,
+        Section::Claude | Section::Jira => true,
+        Section::Overview | Section::Projects | Section::Stacks | Section::AllPrs => false,
     }
 }
 
@@ -418,6 +436,57 @@ pub fn toast_with(msg: &str, button: &str, f: impl Fn() + 'static) {
     }
 }
 
+pub fn toast_action(msg: &str, button: &str, f: impl Fn() + 'static) {
+    if let Some(t) = try_get().and_then(|a| a.toasts.borrow().clone()) {
+        let toast = adw::Toast::new(msg);
+        toast.set_timeout(5);
+        toast.set_button_label(Some(button));
+        toast.connect_button_clicked(move |_| f());
+        t.add_toast(toast);
+    }
+}
+
+pub fn toast_undoable(msg: &str, commit: impl FnOnce() + 'static, undo: impl FnOnce() + 'static) {
+    let Some(t) = try_get().and_then(|a| a.toasts.borrow().clone()) else {
+        commit();
+        return;
+    };
+    let toast = adw::Toast::new(msg);
+    toast.set_timeout(5);
+    toast.set_button_label(Some("Undo"));
+    let undone = Rc::new(Cell::new(false));
+    let u = undone.clone();
+    let undo = RefCell::new(Some(undo));
+    toast.connect_button_clicked(move |_| {
+        u.set(true);
+        if let Some(f) = undo.borrow_mut().take() {
+            f();
+        }
+    });
+    let commit = RefCell::new(Some(commit));
+    toast.connect_dismissed(move |_| {
+        if !undone.get() {
+            if let Some(f) = commit.borrow_mut().take() {
+                f();
+            }
+        }
+    });
+    t.add_toast(toast);
+}
+
+pub fn next_review(current: Option<&ItemRef>) -> Option<Route> {
+    let a = try_get()?;
+    let s = a.state.borrow();
+    s.review_requests.iter().map(|i| i.route()).find(|r| !matches!((r, current), (Route::Pr(x), Some(c)) if x == c))
+}
+
+pub fn open_next_review(current: Option<&ItemRef>) {
+    match next_review(current) {
+        Some(r) => open(r, false),
+        None => toast("No more reviews waiting"),
+    }
+}
+
 pub fn quit() {
     if let Some(a) = try_get() {
         a.flush_drafts();
@@ -458,7 +527,7 @@ pub fn set_section(s: Section) {
     }
     {
         let mut st = a.state.borrow_mut();
-        if old != Section::Claude {
+        if !old.fills_window() {
             st.last_list_section = Some(old);
         }
         st.section = s;
@@ -486,9 +555,9 @@ pub fn open(route: Route, push: bool) {
         return;
     }
     let section = a.state.borrow().section;
-    if section == Section::Claude {
+    if section.fills_window() {
         let last = a.state.borrow().last_list_section;
-        let target = match last.filter(|s| *s != Section::Claude && section_allowed(*s)) {
+        let target = match last.filter(|s| !s.fills_window() && section_allowed(*s)) {
             Some(s) => s,
             None if section_allowed(Section::Prs(PrFilter::Mine)) => Section::Prs(PrFilter::Mine),
             None => first_section(&forge_caps()),
@@ -513,7 +582,7 @@ pub fn open(route: Route, push: bool) {
 
 pub fn visible_route() -> Option<Route> {
     let a = try_get()?;
-    if a.state.try_borrow().ok()?.section == Section::Claude {
+    if a.state.try_borrow().ok()?.section.fills_window() {
         return None;
     }
     let main = a.main.try_borrow().ok()?.clone()?;
@@ -525,8 +594,14 @@ pub fn sync_actions() {
     if let Some(action) = a.gtk_app.lookup_action("copy-short-link").and_downcast::<gio::SimpleAction>() {
         action.set_enabled(visible_route().and_then(|r| r.short_link()).is_some());
     }
+    let window = ui::jira::is_open();
+    if let Some(action) = a.gtk_app.lookup_action("back").and_downcast::<gio::SimpleAction>() {
+        if let Ok(s) = a.state.try_borrow() {
+            action.set_enabled(s.phase == Phase::LoggedIn && !window);
+        }
+    }
     if let Some(action) = a.gtk_app.lookup_action("forward").and_downcast::<gio::SimpleAction>() {
-        let can = a.state.try_borrow().is_ok_and(|s| s.phase == Phase::LoggedIn && s.section != Section::Claude) && a.main.try_borrow().ok().and_then(|m| m.clone()).is_some_and(|m| m.can_forward());
+        let can = !window && a.state.try_borrow().is_ok_and(|s| s.phase == Phase::LoggedIn && !matches!(s.section, Section::Claude | Section::Jira)) && a.main.try_borrow().ok().and_then(|m| m.clone()).is_some_and(|m| m.can_forward());
         action.set_enabled(can);
     }
 }
@@ -541,6 +616,26 @@ pub fn forward() {
     if let Some(m) = try_get().and_then(|a| a.main.borrow().clone()) {
         m.forward();
     }
+}
+
+pub fn remember_recent(route: &Route) {
+    if let Route::Pr(r) | Route::Issue(r) = route {
+        crate::queue::mark_seen(&r.title(), chrono::Utc::now());
+    }
+    let Some(stored) = crate::nav_memory::encode(route, &cache_account()) else { return };
+    if matches!(route, Route::Repo(_)) || settings::read(|s| s.recent_routes.first() == Some(&stored)) {
+        return;
+    }
+    settings::update(|s| {
+        s.recent_routes.retain(|r| r != &stored);
+        s.recent_routes.insert(0, stored);
+        s.recent_routes.truncate(12);
+    });
+}
+
+pub fn recent_routes() -> Vec<Route> {
+    let account = cache_account();
+    settings::read(|s| s.recent_routes.clone()).iter().filter_map(|r| crate::nav_memory::decode(r, &account)).collect()
 }
 
 pub fn on_refresh(f: impl Fn(&()) -> bool + 'static) {
@@ -695,6 +790,9 @@ impl App {
     fn set_phase(self: &Rc<Self>, phase: Phase) {
         let entering = phase == Phase::LoggedIn && self.state.borrow().phase != Phase::LoggedIn;
         self.state.borrow_mut().phase = phase;
+        if phase != Phase::LoggedIn {
+            ui::jira::close_open();
+        }
         if entering {
             self.restore_route();
         }
@@ -756,7 +854,7 @@ impl App {
         let Some(stored) = settings::read(|st| st.nav_route.clone()) else { return };
         let account = cache_account();
         let mut s = self.state.borrow_mut();
-        if s.api.is_none() || s.route.is_some() || s.section == Section::Claude {
+        if s.api.is_none() || s.route.is_some() || s.section.fills_window() {
             return;
         }
         s.route = crate::nav_memory::decode(&stored, &account);
@@ -772,6 +870,7 @@ impl App {
         for name in PHASE_ACTIONS {
             enable(name, logged_in);
         }
+        enable("back", logged_in && !ui::jira::is_open());
         enable("open-link", logged_in && github_links());
         if !logged_in {
             enable("forward", false);
@@ -789,14 +888,14 @@ impl App {
             if let Some(url) = url {
                 me.handle_url(&url);
             }
-            if let Some((account, url)) = activity {
-                crate::notify::open(&account, &url);
+            if let Some(target) = activity {
+                crate::notify::open(target);
             }
         });
     }
 
-    pub fn queue_activity(&self, account: &str, url: &str) {
-        *self.pending_activity.borrow_mut() = Some((account.to_string(), url.to_string()));
+    pub fn queue_activity(&self, target: crate::activity::Target) {
+        *self.pending_activity.borrow_mut() = Some(target);
     }
 
     pub fn flush_drafts(&self) {
@@ -891,6 +990,9 @@ impl App {
                 if let Some(old) = root.child_by_name("login") {
                     root.remove(&old);
                 }
+                if !self.smoke.get() {
+                    ui::welcome::maybe_show();
+                }
             }
             Phase::Checking => {}
         }
@@ -920,6 +1022,7 @@ impl App {
     fn lock(self: &Rc<Self>, account: GitAccount) {
         crate::claude::accounts::set_scope(Some(String::new()));
         self.state.borrow_mut().locked = Some(account);
+        crate::jira::close_board();
         self.set_phase(Phase::Locked);
     }
 
@@ -1332,6 +1435,7 @@ impl App {
             s.known_review_requests = None;
         }
         crate::notify::reset();
+        crate::jira::close_board();
         self.drop_pr_models();
         self.set_phase(Phase::LoggedOut);
         self.badges.emit(&());
@@ -1411,11 +1515,17 @@ impl App {
         if let Some(b) = &badges {
             self.apply_review_requests(b.rr.nodes.clone(), b.rr.issue_count);
             let mut s = self.state.borrow_mut();
-            s.my_prs = b.mine.nodes.clone();
+            s.my_prs = b.mine.nodes.iter().take(10).cloned().collect();
             s.my_pr_count = b.mine.issue_count;
         }
         if cache_account() == account {
-            crate::notify::observe(&account, badges.as_ref().map(|b| b.rr.nodes.as_slice()), badges.as_ref().map(|b| b.rr.issue_count).unwrap_or(0), badges.as_ref().map(|b| b.mine.nodes.as_slice()));
+            crate::notify::observe(
+                &account,
+                badges.as_ref().map(|b| b.rr.nodes.as_slice()),
+                badges.as_ref().map(|b| b.rr.issue_count).unwrap_or(0),
+                badges.as_ref().map(|b| b.mine.nodes.as_slice()),
+                badges.as_ref().map(|b| b.mine.issue_count).unwrap_or(0),
+            );
         }
         let a2 = api.clone();
         if let Ok(n) = crate::rt::run(async move { a2.unread_notification_count(force).await }).await {
@@ -1462,7 +1572,7 @@ impl App {
             }
         }
         if current(&self) {
-            crate::notify::observe(&cache_account(), seen_reviews.as_deref(), seen_reviews.as_ref().map(|r| r.len() as i64).unwrap_or(0), seen_mine.as_deref());
+            crate::notify::observe(&cache_account(), seen_reviews.as_deref(), seen_reviews.as_ref().map(|r| r.len() as i64).unwrap_or(0), seen_mine.as_deref(), seen_mine.as_ref().map(|r| r.len() as i64).unwrap_or(0));
         }
         let unread = if caps.has_inbox() {
             let f = forge.clone();
@@ -1603,12 +1713,14 @@ impl App {
         let query = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.to_string());
         if host == "section" {
             let section = match (parts.first().map(|s| s.as_str()), parts.get(1).map(|s| s.as_str())) {
+                (Some("overview"), _) => Some(Section::Overview),
                 (Some("notifications"), _) => Some(Section::Notifications),
                 (Some("repos"), _) => Some(Section::Repos),
                 (Some("projects"), _) => Some(Section::Projects),
                 (Some("stacks"), _) => Some(Section::Stacks),
                 (Some("claude"), _) => Some(Section::Claude),
                 (Some("prs"), Some("byProject")) => Some(Section::MyPrsByRepo),
+                (Some("prs"), Some("all")) => Some(Section::AllPrs),
                 (Some("prs"), f) => Some(Section::Prs(f.and_then(PrFilter::from_key).unwrap_or(PrFilter::ReviewRequested))),
                 (Some("issues"), f) => Some(Section::Issues(f.and_then(IssueFilter::from_key).unwrap_or(IssueFilter::Assigned))),
                 _ => None,
@@ -1679,6 +1791,7 @@ impl App {
         add("pr-review", &["<Control><Shift>r"], Box::new(|| ui::pr::shortcut(ui::pr::Shortcut::Review)));
         add("pr-approve", &["<Control><Shift>a"], Box::new(|| ui::pr::shortcut(ui::pr::Shortcut::Approve)));
         add("pr-merge", &["<Control><Shift>m"], Box::new(|| ui::pr::shortcut(ui::pr::Shortcut::Merge)));
+        add("pr-review-panel", &["<Control><Alt>i"], Box::new(|| ui::pr::shortcut(ui::pr::Shortcut::ReviewPanel)));
         add("preferences", &["<Control>comma"], Box::new(|| ui::settings::show()));
         add("check-updates", &[], Box::new(|| ui::update::show(true)));
         add("show-update", &[], Box::new(|| ui::update::show(false)));
@@ -1719,6 +1832,7 @@ impl App {
         for (i, (name, s)) in sections.into_iter().enumerate() {
             add(name, &[&format!("<Control>{}", i + 1)], Box::new(move || set_section(s)));
         }
+        add("section-overview", &["<Control><Alt>0"], Box::new(|| set_section(Section::Overview)));
         let claude_ready = || try_get().is_some_and(|a| a.state.borrow().phase == Phase::LoggedIn && section_allowed(Section::Claude));
         add(
             "agents-quick-open",
@@ -1865,7 +1979,11 @@ fn initial_section(smoke: bool) -> Section {
     if smoke || demo::is_on() || crate::tour::active() {
         return fallback;
     }
-    Section::from_key(&settings::read(|s| s.nav_section.clone())).unwrap_or(fallback)
+    let stored = settings::read(|s| s.nav_section.clone());
+    if stored.is_empty() {
+        return Section::Overview;
+    }
+    Section::from_key(&stored).unwrap_or(fallback)
 }
 
 pub fn run(smoke: bool) -> glib::ExitCode {
@@ -1944,12 +2062,14 @@ pub fn run(smoke: bool) -> glib::ExitCode {
             me.render_phase();
         });
         crate::rt::spawn_local(a.clone().restore());
+        crate::jira::start();
         glib::timeout_add_local_once(Duration::from_secs(3), crate::stack::notes::watch_inbox);
         if crate::tour::active() {
             crate::tour::run(a.clone());
             return;
         }
         crate::rt::spawn_local(crate::updater::check_on_launch());
+        crate::rt::spawn_local(ui::whats_new::check_on_launch());
         crate::updater::on_present(|_| {
             ui::update::show(false);
             true
@@ -2036,7 +2156,7 @@ mod tests {
 
     #[test]
     fn section_keys_round_trip() {
-        let mut all = vec![Section::Notifications, Section::MyPrsByRepo, Section::Stacks, Section::Repos, Section::Projects, Section::Claude];
+        let mut all = vec![Section::Notifications, Section::MyPrsByRepo, Section::AllPrs, Section::Stacks, Section::Repos, Section::Projects, Section::Claude, Section::Jira];
         all.extend(PrFilter::ALL.into_iter().map(Section::Prs));
         all.extend(IssueFilter::ALL.into_iter().map(Section::Issues));
         for s in all {

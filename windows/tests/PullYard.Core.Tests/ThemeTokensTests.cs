@@ -15,8 +15,8 @@ public class ThemeTokensTests
     [Fact]
     public void BrandAndSystemResolveDifferentSurfaces()
     {
-        Assert.Equal(0xFFFDFCFAu, ThemeTokens.Resolve("panel", false, false));
-        Assert.Equal(0xFF101828u, ThemeTokens.Resolve("panel", false, true));
+        Assert.Equal(0xFFFFFFFFu, ThemeTokens.Resolve("panel", false, false));
+        Assert.Equal(0xFF121419u, ThemeTokens.Resolve("panel", false, true));
         Assert.Equal(0xB3FFFFFFu, ThemeTokens.Resolve("panel", true, false));
         Assert.Equal(0x0DFFFFFFu, ThemeTokens.Resolve("panel", true, true));
         Assert.Equal(0x80FFFFFFu, ThemeTokens.Resolve("list", true, false));
@@ -28,10 +28,10 @@ public class ThemeTokensTests
     [Fact]
     public void LinesUseTheSpecifiedOpacity()
     {
-        Assert.Equal(0x141A2333u, ThemeTokens.Resolve("line", false, false));
-        Assert.Equal(0x1AA0AEC4u, ThemeTokens.Resolve("line", false, true));
-        Assert.Equal(0x261A2333u, ThemeTokens.Resolve("lineStrong", false, false));
-        Assert.Equal(0x2EA0AEC4u, ThemeTokens.Resolve("lineStrong", false, true));
+        Assert.Equal(0x1714171Fu, ThemeTokens.Resolve("line", false, false));
+        Assert.Equal(0x14E8EAF0u, ThemeTokens.Resolve("line", false, true));
+        Assert.Equal(0x2914171Fu, ThemeTokens.Resolve("lineStrong", false, false));
+        Assert.Equal(0x26E8EAF0u, ThemeTokens.Resolve("lineStrong", false, true));
         Assert.Equal(0x0F000000u, ThemeTokens.Resolve("line", true, false));
         Assert.Equal(0x28FFFFFFu, ThemeTokens.Resolve("lineStrong", true, true));
     }
@@ -45,7 +45,7 @@ public class ThemeTokensTests
         Assert.Equal(0xFF6B3F1Fu, ThemeTokens.Resolve("link", true, false, accent));
         Assert.Equal(0xFFF0D4BCu, ThemeTokens.Resolve("sky", true, true, accent));
         Assert.Equal(0xFF8E562Eu, ThemeTokens.Resolve("accentFill", true, true, accent));
-        Assert.Equal(0xFF2A8BC8u, ThemeTokens.Resolve("accent", false, false, accent));
+        Assert.Equal(0xFF1F6FA3u, ThemeTokens.Resolve("accent", false, false, accent));
         Assert.Equal(0xFF1D70A6u, ThemeTokens.Resolve("accentFill", false, true, accent));
     }
 
@@ -106,6 +106,100 @@ public class ThemeTokensTests
         }
     }
 
+    [Theory]
+    [InlineData("text", "window sidebar list panel raised sunken bar button")]
+    [InlineData("muted", "window sidebar list panel raised sunken bar button")]
+    [InlineData("dim", "window sidebar list panel raised")]
+    [InlineData("gutter", "panel code")]
+    [InlineData("accent", "list panel raised")]
+    [InlineData("link", "window list panel raised")]
+    [InlineData("violet", "list panel raised")]
+    [InlineData("slate", "list panel raised")]
+    [InlineData("amberInk", "list panel raised")]
+    [InlineData("greenText", "list panel raised")]
+    [InlineData("coralInk", "list panel raised")]
+    [InlineData("redInk", "list panel raised")]
+    public void GraphiteTextIsReadableOnPlainHoveredAndSelectedSurfaces(string key, string surfaces)
+    {
+        foreach (var dark in new[] { false, true })
+        foreach (var surface in surfaces.Split(' '))
+        foreach (var state in new[] { "", "hover", "selected" })
+        {
+            if (key == "gutter" && state.Length > 0) continue;
+            var background = Surface(surface, false, dark);
+            if (state.Length > 0) background = ThemeTokens.Over(ThemeTokens.Resolve(state, false, dark), background);
+            var ratio = ThemeTokens.Contrast(ThemeTokens.Resolve(key, false, dark), background);
+            Assert.True(ratio >= 4.5, $"{key} on {surface} {state} dark={dark}: {ratio:0.00}");
+        }
+    }
+
+    [Theory]
+    [InlineData("todoInk", "muted", 0.14)]
+    [InlineData("progressInk", "sky", 0.14)]
+    [InlineData("doneInk", "green", 0.14)]
+    [InlineData("greenText", "greenText", 0.12)]
+    [InlineData("amberInk", "amberInk", 0.12)]
+    [InlineData("coralInk", "coralInk", 0.12)]
+    [InlineData("redInk", "redInk", 0.12)]
+    [InlineData("violet", "violet", 0.12)]
+    [InlineData("slate", "slate", 0.12)]
+    [InlineData("link", "link", 0.12)]
+    public void GraphiteStatusChipsAreReadable(string ink, string tint, double opacity)
+    {
+        foreach (var dark in new[] { false, true })
+        foreach (var surface in new[] { "list", "panel", "raised" })
+        {
+            var background = ThemeTokens.Over(ThemeTokens.Fade(ThemeTokens.Resolve(tint, false, dark), opacity), Surface(surface, false, dark));
+            var ratio = ThemeTokens.Contrast(ThemeTokens.Resolve(ink, false, dark), background);
+            Assert.True(ratio >= 4.5, $"{ink} chip on {surface} dark={dark}: {ratio:0.00}");
+        }
+    }
+
+    [Fact]
+    public void GutterStaysReadableOnChangedLines()
+    {
+        foreach (var dark in new[] { false, true })
+        foreach (var (key, opacity) in new[] { ("green", dark ? 0.14 : 0.12), ("red", dark ? 0.14 : 0.11), ("link", 0.08) })
+        {
+            var background = ThemeTokens.Over(ThemeTokens.Fade(ThemeTokens.Resolve(key, false, dark), opacity), Surface("panel", false, dark));
+            Assert.True(ThemeTokens.Contrast(ThemeTokens.Resolve("gutter", false, dark), background) >= 4.5, $"{key} dark={dark}");
+        }
+    }
+
+    [Fact]
+    public void DecorationIsNeutralOnlyInGraphite()
+    {
+        foreach (var dark in new[] { false, true })
+        {
+            Assert.Equal(ThemeTokens.Resolve("muted", false, dark), ThemeTokens.Resolve(ThemeTokens.Decor("violet"), false, dark));
+            Assert.Equal(ThemeTokens.Resolve("violet", true, dark), ThemeTokens.Resolve(ThemeTokens.Decor("violet"), true, dark));
+            Assert.Equal(ThemeTokens.Resolve("sky", true, dark), ThemeTokens.Resolve(ThemeTokens.Decor("sky"), true, dark));
+        }
+        Assert.Equal(ThemeTokens.Decor("teal"), ThemeTokens.Decor(ThemeTokens.Decor("teal")));
+        Assert.Equal("teal", ThemeTokens.Undecorated(ThemeTokens.Decor("teal")));
+    }
+
+    [Theory]
+    [InlineData("Light", false)]
+    [InlineData("Dark", true)]
+    public void BrandXamlUsesTheSameColoursAsTheTokens(string dictionary, bool dark)
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "src", "PullYard", "Themes", "Brand.xaml"))) folder = folder.Parent;
+        Assert.NotNull(folder);
+        var document = System.Xml.Linq.XDocument.Load(Path.Combine(folder.FullName, "src", "PullYard", "Themes", "Brand.xaml"));
+        System.Xml.Linq.XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var brushes = document.Descendants().Single(e => (string?)e.Attribute(x + "Key") == dictionary).Elements()
+            .Where(e => e.Name.LocalName == "SolidColorBrush")
+            .ToDictionary(e => (string)e.Attribute(x + "Key")!, e => (string)e.Attribute("Color")!);
+        foreach (var key in new[] { "window", "sidebar", "list", "panel", "raised", "sunken", "bar", "line", "lineStrong", "text", "muted", "dim", "accent", "sky", "violet", "coral", "green", "red", "amber", "teal", "indigo", "slate", "hover", "selected", "link" })
+        {
+            var name = $"Sy{char.ToUpperInvariant(key[0])}{key[1..]}Brush";
+            Assert.True(brushes[name] == $"#{ThemeTokens.Resolve(key, false, dark):X8}", $"{dictionary} {name}: {brushes[name]}");
+        }
+        Assert.Equal($"#{ThemeTokens.Resolve("overlay", false, dark):X8}", brushes["SyDialogBrush"]);
+    }
+
     [Fact]
     public void FillKeysMapStateColours()
     {
@@ -139,8 +233,8 @@ public class ThemeTokensTests
     public void CssVarsFollowTheActiveStyle()
     {
         var brand = ThemeTokens.CssVars(false, true);
-        Assert.Contains("--fg:#e6ebf2;", brand);
-        Assert.Contains("--page:#101828;", brand);
+        Assert.Contains("--fg:#eceef2;", brand);
+        Assert.Contains("--page:#121419;", brand);
         Assert.Contains("--fill:#1d70a6;", brand);
         Assert.Contains("color-scheme:dark;", brand);
         var system = ThemeTokens.CssVars(true, false);

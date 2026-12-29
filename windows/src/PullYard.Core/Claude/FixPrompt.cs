@@ -15,6 +15,23 @@ public sealed record GeneralFeedback(string Id, string Author, string Body);
 
 public sealed record FoundFixPrompt(string Text, string Author, DateTimeOffset? Date, string? Url);
 
+public static class PushRule
+{
+    public static bool IsPlain(string name) =>
+        name.Length > 0 && name[0] != '-' && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '/' or '-');
+
+    public static string Name(string branch) => IsPlain(branch) ? branch : "(a branch with unusual characters in its name; ask me before using it in a command)";
+
+    public static string? AskFirst(PullRequestDetail pr, RepoRef repo)
+    {
+        if (pr.HeadRepository?.NameWithOwner is not { Length: > 0 } source) return "ask me before pushing: the repository this pull request comes from is not available";
+        if (string.Equals(source, repo.Full, StringComparison.OrdinalIgnoreCase)) return null;
+        return "ask me before pushing: this pull request's branch lives in " + (IsPlain(source) ? $"the fork {source}" : "a fork");
+    }
+
+    public static string Step(PullRequestDetail pr, RepoRef repo) => AskFirst(pr, repo) ?? "`git push`";
+}
+
 public static class FixPrompt
 {
     public static List<GeneralFeedback> GeneralFeedback(PullRequestDetail pr) =>
@@ -28,19 +45,34 @@ public static class FixPrompt
 
     private static string Quote(string body) => string.Join("\n", body.Replace("\r\n", "\n").Split('\n').Select(l => "> " + l));
 
-    public static string Build(PullRequestDetail pr, RepoRef repo, IReadOnlyList<ReviewThread> threads, IReadOnlyList<GeneralFeedback> general, FixOptions options)
+    public static string Tickets(IReadOnlyList<PullYard.Core.Jira.JiraIssue> issues)
+    {
+        if (issues.Count == 0) return "";
+        var sb = new StringBuilder("\n## Linked Jira tickets\n");
+        foreach (var issue in issues.Take(3))
+        {
+            sb.Append($"\n**{issue.Key}** — {issue.Summary} ({issue.Status})\n{issue.Url}\n");
+            var description = issue.Description.Trim();
+            if (description.Length == 0) continue;
+            var shortened = description.Length > 1200 ? description[..1200] + "…" : description;
+            sb.Append(Quote(shortened)).Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    public static string Build(PullRequestDetail pr, RepoRef repo, IReadOnlyList<ReviewThread> threads, IReadOnlyList<GeneralFeedback> general, FixOptions options, IReadOnlyList<PullYard.Core.Jira.JiraIssue>? tickets = null)
     {
         var sb = new StringBuilder();
         sb.Append($"Address the code review feedback on pull request #{pr.Number} \"{pr.Title}\" in {repo.Full}.\n");
         sb.Append($"PR: {pr.Url}\n");
-        sb.Append($"Branch: {pr.HeadRefName} → {pr.BaseRefName}\n\n");
+        sb.Append($"Branch: {PushRule.Name(pr.HeadRefName)} → {PushRule.Name(pr.BaseRefName)}\n\n");
         sb.Append("Steps:\n");
         sb.Append($"1. {CheckoutStep(pr.Number)}\n");
         sb.Append("2. Go through every item below. Make the change the reviewer asked for. If a comment is unclear, already handled, or you disagree with it, do not change code for it — explain why in your summary.\n");
         sb.Append("3. Keep changes minimal and in the style of the surrounding code. Run the project's analyzer/linter and the tests related to the touched code.\n");
         var step = 4;
         if (options.Commit) sb.Append($"{step++}. Commit the fixes with a clear message.\n");
-        if (options.Push) sb.Append($"{step++}. Push the branch (`git push`).\n");
+        if (options.Push) sb.Append($"{step++}. Push the branch ({PushRule.Step(pr, repo)}).\n");
         else sb.Append($"{step++}. Do not push — I will review the changes first.\n");
         if (options.ReplyAndResolve)
         {
@@ -75,6 +107,7 @@ public static class FixPrompt
             sb.Append("\n## General review feedback (changes requested)\n");
             foreach (var g in general) sb.Append($"\n**@{g.Author}**:\n{Quote(g.Body)}\n");
         }
+        if (tickets is { Count: > 0 }) sb.Append(Tickets(tickets));
         return sb.ToString();
     }
 }
@@ -130,14 +163,14 @@ public static class FixPromptExtractor
     public static string CheckoutNote(int number) =>
         $"Before starting: make sure the working tree is on the PR branch — run `gh pr checkout {number}` and `git pull`. If there are uncommitted local changes, stop and ask me first.";
 
-    public static string Wrap(FoundFixPrompt found, PullRequestDetail pr, FixOptions options)
+    public static string Wrap(FoundFixPrompt found, PullRequestDetail pr, RepoRef repo, FixOptions options)
     {
         var sb = new StringBuilder();
         sb.Append(CheckoutNote(pr.Number)).Append("\n\n");
         sb.Append(found.Text).Append('\n');
         var extra = new List<string>();
         if (options.Commit) extra.Add("Commit the fixes with a clear message.");
-        extra.Add(options.Push ? "Push the branch when done (`git push`)." : "Do not push — I will review the changes first.");
+        extra.Add(options.Push ? $"Push the branch when done ({PushRule.Step(pr, repo)})." : "Do not push — I will review the changes first.");
         if (options.ReplyAndResolve)
             extra.Add("After pushing, reply on each review thread you fixed with a short note and resolve it via `gh api graphql` (addPullRequestReviewThreadReply / resolveReviewThread). Leave unfixed threads unresolved.");
         sb.Append("\nAdditional instructions:\n").Append(string.Join("\n", extra.Select(e => "- " + e))).Append('\n');

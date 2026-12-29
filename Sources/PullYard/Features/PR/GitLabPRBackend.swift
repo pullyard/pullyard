@@ -54,9 +54,9 @@ enum GitLabReviewMapper {
         case "jira_association_missing": return blocked("Title or description must reference a Jira issue")
         case "security_policy_violations", "security_policy_pipeline_check": return blocked("Blocked by a security policy")
         case "locked_paths", "locked_lfs_files": return blocked("Changed files are locked")
-        case "title_regex": return blocked("Title doesn't match the project's required pattern")
-        case "commits_status": return blocked("Commits don't pass the project's push rules")
-        case "merge_time": return blocked("Can't be merged before the scheduled time")
+        case "title_regex": return blocked("Title doesn’t match the project’s required pattern")
+        case "commits_status": return blocked("Commits don’t pass the project’s push rules")
+        case "merge_time": return blocked("Can’t be merged before the scheduled time")
         case let other: return blocked(other.replacingOccurrences(of: "_", with: " ").capitalized)
         }
     }

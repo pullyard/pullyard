@@ -258,8 +258,8 @@ public sealed class TasksPanel : Grid
 
     private static UIElement Trailing(ToolItem t) => t.TaskState switch
     {
-        ChatTaskState.Running => Ui.H(6, t.StartedAt is { } start ? Ui.Caption(Duration(DateTime.Now - start)) : null, Ui.Spinner(12)),
-        ChatTaskState.Stopping => Ui.H(6, Ui.Caption(L.T("Tasks_Stopping", "Stopping…")), Ui.Spinner(12)),
+        ChatTaskState.Running => Ui.H(6, t.StartedAt is { } start ? Ui.Caption(Duration(DateTime.Now - start)) : null, Ui.Wake(12)),
+        ChatTaskState.Stopping => Ui.H(6, Ui.Caption(L.T("Tasks_Stopping", "Stopping…")), Ui.Wake(12)),
         ChatTaskState.Failed => Ui.Text(L.T("Tasks_Failed", "Failed"), 12, "red", FontWeights.Medium),
         ChatTaskState.Stopped => Ui.Caption(L.T("Tasks_Stopped", "Stopped")),
         _ => Ui.Caption(t.StartedAt is { } a && t.FinishedAt is { } b ? Duration(b - a) : "")
@@ -449,7 +449,7 @@ public sealed class ChangesPanel : Grid
         header.Children.Clear();
         var summary = Ui.H(8);
         if (git.Loading) summary.Children.Add(Ui.Spinner(12));
-        summary.Children.Add(Ui.Caption(git.Changes.Count == 0 ? L.T("Changes_None", "No uncommitted changes") : Fmt.Plural(git.Changes.Count, "file changed", "files changed")));
+        summary.Children.Add(Ui.Caption(git.Problem is not null ? L.T("Changes_Unchecked", "Couldn’t check for changes") : git.Changes.Count == 0 ? L.T("Changes_None", "No uncommitted changes") : Fmt.Plural(git.Changes.Count, "file changed", "files changed")));
         if (git.Changes.Count > 0) summary.Children.Add(Ui.DiffStat(git.TotalAdditions, git.TotalDeletions));
         header.Children.Add(Ui.Columns((summary, Ui.Star), (git.Changes.Count > 0 ? WrapToggle() : null, Ui.Auto), (Ui.IconButton("", L.T("Common_Refresh", "Refresh"), () => git.Refresh().Forget()), Ui.Auto)));
         if (git.Unpushed.Count > 0)
@@ -459,7 +459,7 @@ public sealed class ChangesPanel : Grid
         }
         if (git.Changes.Count == 0)
         {
-            empty.Content = Ui.Empty("", "green", L.T("Changes_Help", "Changes Claude makes will show up here automatically"));
+            empty.Content = git.Problem is { } problem ? Ui.Error(problem, () => git.Refresh().Forget()) : Ui.Empty("", "green", L.T("Changes_Help", "Changes Claude makes will show up here automatically"));
             empty.Visibility = Visibility.Visible;
             html.Visibility = Visibility.Collapsed;
             return;
@@ -1017,7 +1017,7 @@ public sealed class InspectorPRDetail : Grid
         {
             var send = Ui.V(6, Ui.Text(L.T("Inspector_SendToSession", "Send to this session"), 12, "muted", FontWeights.SemiBold));
             if (fix is not null)
-                send.Children.Add(Wide(Ui.Button(L.F("Fix_PromptBy", "Fix prompt by @{0}", fix.Author), () => app.Claude.Send(FixPromptExtractor.Wrap(fix, pr, new FixOptions()), tab), glyph: "")));
+                send.Children.Add(Wide(Ui.Button(L.F("Fix_PromptBy", "Fix prompt by @{0}", fix.Author), () => app.Claude.Send(FixPromptExtractor.Wrap(fix, pr, Ref.Repo, new FixOptions()), tab), glyph: "")));
             var comments = Ui.Button(L.F("Inspector_Unresolved", "Unresolved comments ({0})", unresolved.Count), () =>
                 app.Claude.Send(FixPrompt.Build(pr, Ref.Repo, unresolved, FixPrompt.GeneralFeedback(pr), new FixOptions()), tab), glyph: "");
             comments.IsEnabled = unresolved.Count > 0;

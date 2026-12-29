@@ -13,7 +13,31 @@ struct GeneralFeedback: Identifiable {
     let body: String
 }
 
+enum GitRefName {
+    static func isPlain(_ name: String) -> Bool {
+        !name.hasPrefix("-") && name.wholeMatch(of: #/[A-Za-z0-9._\/-]+/#) != nil
+    }
+
+    static func shown(_ name: String) -> String {
+        guard !isPlain(name) else { return name }
+        let safe = String(name.map { $0.isLetter || $0.isNumber || "._/-#+@=".contains($0) ? $0 : "?" })
+        return safe + " (unusual branch name, ask me before using it in a command)"
+    }
+
+    static func checkoutCommand(_ name: String) -> String {
+        guard !isPlain(name) else { return "git fetch origin \(name) && git checkout \(name)" }
+        return "git fetch origin \(ClaudeLauncher.shellQuote("refs/heads/" + name)) && git checkout --detach FETCH_HEAD"
+    }
+}
+
 enum FixPrompt {
+    static func pushStep(_ pr: PullRequestDetail) -> String { pushStep(headKnown: pr.headRepository != nil) }
+
+    static func pushStep(headKnown: Bool) -> String {
+        headKnown ? "Push the branch (`git push`)."
+            : "Do not push. The repository this pull request came from is not available (its fork was deleted or is private), so ask me where the commits should go."
+    }
+
     static func generalFeedback(_ pr: PullRequestDetail) -> [GeneralFeedback] {
         pr.timelineItems.nodes.compactMap { item in
             guard item.typename == "PullRequestReview", item.state == "CHANGES_REQUESTED",
@@ -26,11 +50,25 @@ enum FixPrompt {
         "Make sure the working tree is on the PR branch: run `gh pr checkout \(number)` and `git pull`. If there are uncommitted local changes, stop and ask me first."
     }
 
-    static func build(pr: PullRequestDetail, repo: RepoRef, threads: [ReviewThread], general: [GeneralFeedback], options: FixOptions) -> String {
+    static func tickets(_ issues: [JiraIssue]) -> String {
+        guard !issues.isEmpty else { return "" }
+        var out = "\n## Linked Jira tickets\n"
+        for issue in issues {
+            out += "\n**\(issue.key)** — \(issue.summary) (\(issue.status))\n\(issue.url)\n"
+            let description = issue.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !description.isEmpty {
+                let short = description.count > 1200 ? String(description.prefix(1200)) + "…" : description
+                out += short.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n") + "\n"
+            }
+        }
+        return out
+    }
+
+    static func build(pr: PullRequestDetail, repo: RepoRef, threads: [ReviewThread], general: [GeneralFeedback], options: FixOptions, tickets issues: [JiraIssue] = []) -> String {
         var out = """
         Address the code review feedback on pull request #\(pr.number) "\(pr.title)" in \(repo.full).
         PR: \(pr.url)
-        Branch: \(pr.headRefName) → \(pr.baseRefName)
+        Branch: \(GitRefName.shown(pr.headRefName)) → \(GitRefName.shown(pr.baseRefName))
 
         Steps:
         1. \(checkoutStep(pr.number))
@@ -44,7 +82,7 @@ enum FixPrompt {
             step += 1
         }
         if options.push {
-            out += "\(step). Push the branch (`git push`).\n"
+            out += "\(step). \(pushStep(pr))\n"
             step += 1
         } else {
             out += "\(step). Do not push — I will review the changes first.\n"
@@ -85,6 +123,7 @@ enum FixPrompt {
                 out += "\n**@\(g.author)**:\n" + g.body.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n") + "\n"
             }
         }
+        out += tickets(issues)
         return out
     }
 }
@@ -147,7 +186,7 @@ enum FixPromptExtractor {
         """
         var extra: [String] = []
         if options.commit { extra.append("Commit the fixes with a clear message.") }
-        extra.append(options.push ? "Push the branch when done (`git push`)." : "Do not push — I will review the changes first.")
+        extra.append(options.push ? (pr.headRepository == nil ? FixPrompt.pushStep(pr) : "Push the branch when done (`git push`).") : "Do not push — I will review the changes first.")
         if options.replyAndResolve {
             extra.append("After pushing, reply on each review thread you fixed with a short note and resolve it via `gh api graphql` (addPullRequestReviewThreadReply / resolveReviewThread). Leave unfixed threads unresolved.")
         }

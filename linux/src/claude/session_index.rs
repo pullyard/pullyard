@@ -74,7 +74,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 fn clean(raw: &str) -> Option<String> {
-    let s = raw.trim();
+    let s = super::send_now::strip(raw.trim()).trim();
     if s.is_empty() || s.starts_with("<command-name>") || s.starts_with("<local-command") || s.starts_with("<task-notification>") || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") || s.starts_with("<system-reminder>") {
         return None;
     }
@@ -122,16 +122,19 @@ pub fn extract_bytes(data: &[u8]) -> String {
         if line.is_empty() || line.len() >= 400_000 {
             continue;
         }
-        let is_user = contains(line, user);
+        let is_user = contains(line, user) || contains(line, b"\"queued_command\"");
         if !is_user && !contains(line, assistant) {
             continue;
         }
         if is_user && contains(line, tool_result) {
             continue;
         }
-        let Ok(o) = serde_json::from_slice::<Value>(line) else {
+        let Ok(mut o) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
+        if let Some(sent_now) = super::send_now::attached(&o) {
+            o = sent_now;
+        }
         if is_user {
             if let Some(t) = prompt_text(&o) {
                 parts.push(t);

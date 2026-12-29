@@ -1,9 +1,13 @@
 pub mod accounts;
+pub mod agent_activity;
 pub mod chat;
 pub mod desktop;
 pub mod endpoint;
 pub mod git;
 pub mod git_remote;
+pub mod git_filters;
+pub mod git_runner;
+pub mod host_fs;
 pub mod launcher;
 pub mod memory;
 pub mod notifier;
@@ -14,12 +18,22 @@ pub mod relogin;
 pub mod rewind;
 pub mod session_cost;
 pub mod session_index;
+pub mod session_worktree;
+pub mod send_now;
 pub mod sessions;
 pub mod ship;
+pub mod titler;
 pub mod tool_groups;
 pub mod usage_ledger;
 pub mod workspace;
 pub mod worktree;
+pub mod worktree_paths;
+pub mod worktree_removal;
+pub mod worktree_safety;
+#[cfg(test)]
+pub mod worktree_sandbox;
+#[cfg(test)]
+mod worktree_removal_tests;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ModelOption {

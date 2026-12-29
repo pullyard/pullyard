@@ -153,6 +153,6 @@ public class ActivityNotifierTests : IDisposable
         Assert.False(NotifyKind.AgentFinished.Enabled(settings));
         NotifyKind.CiFailed.SetEnabled(settings, false);
         Assert.False(NotifyKind.CiFailed.Enabled(settings));
-        Assert.Equal(5, NotifyKinds.All.Select(k => k.Key()).Distinct().Count());
+        Assert.Equal(7, NotifyKinds.All.Select(k => k.Key()).Distinct().Count());
     }
 }

@@ -42,7 +42,7 @@ rm -f "$LEGACY"
 echo "Legacy DMG for Shipyard updater: $LEGACY"
 
 if [ "${2:-}" = "--publish" ]; then
-    NOTES="Universal build (Apple Silicon + Intel), macOS 14+.
+    NOTES="Universal build (Apple Silicon + Intel), macOS 14.5+.
 
 Install: open the DMG and drag **PullYard** to Applications. From now on, updates install right from **PullYard → Check for Updates…**
 
@@ -50,6 +50,10 @@ The app is not notarized. On first launch macOS will block it — open **System 
 \`\`\`
 xattr -dr com.apple.quarantine /Applications/PullYard.app
 \`\`\`"
-    gh release create "v$VERSION" "$DMG" "$LATEST" ${SIG_ASSET[@]+"${SIG_ASSET[@]}"} "$LEGACY" --title "PullYard $VERSION" --notes "$NOTES" --target "$(git rev-parse HEAD)"
-    echo "Next: once the Windows and Linux workflows attach their builds to v$VERSION, run scripts/sign_release.sh $VERSION"
+    gh release create "v$VERSION" "$DMG" "$LATEST" ${SIG_ASSET[@]+"${SIG_ASSET[@]}"} "$LEGACY" --title "PullYard $VERSION" --notes "$NOTES" --target "$(git rev-parse HEAD)" --prerelease --latest=false
+    echo "v$VERSION is published as a pre-release, so no app offers it yet. Next:"
+    echo "  1. Wait for the Windows and Linux workflows to attach their builds."
+    echo "  2. scripts/sign_release.sh $VERSION"
+    echo "  3. scripts/promote_release.sh $VERSION --check"
+    echo "  4. scripts/promote_release.sh $VERSION"
 fi

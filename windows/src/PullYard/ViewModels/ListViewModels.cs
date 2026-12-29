@@ -38,10 +38,22 @@ public sealed partial class SearchListViewModel : ObservableObject
 
     public static void ClearCache() => Cache.Clear();
 
+    private static readonly Dictionary<string, List<SearchItem>> Previews = new();
+
+    public static void Preview(string baseQuery, List<SearchItem> items) => Previews[baseQuery] = items;
+
+    public static void EndPreviews() => Previews.Clear();
+
     public static IEnumerable<SearchItem> CachedItems => Cache.Values.SelectMany(s => s.Items).ToList();
 
     public async Task Load(GitHubApi? api, string query, bool silent = false, bool persist = true)
     {
+        if (Previews.FirstOrDefault(p => query.StartsWith(p.Key + " is:", StringComparison.Ordinal)).Value is { } fixedItems)
+        {
+            generation++;
+            Apply(new Snapshot(fixedItems, fixedItems.Count, null, false, DateTimeOffset.Now), RowAppearMode.Silent);
+            return;
+        }
         if (api is null) return;
         var account = persist ? Account : null;
         var key = CacheKey(Account, query);
@@ -326,7 +338,7 @@ public sealed partial class IssueDetailViewModel : ObservableObject
                 return;
             }
             Issue = node;
-            var h = PullYard.Core.Html.ConversationHtml.Render(node);
+            var h = PullYard.Core.Html.ConversationHtml.Render(node, PullYard.Views.ConversationOrder.NewestFirst);
             if (h != Html) Html = h;
             LastUpdated = DateTimeOffset.Now;
             Error = null;
@@ -361,6 +373,13 @@ public sealed partial class IssueDetailViewModel : ObservableObject
         {
             Busy = false;
         }
+    }
+
+    public void Reorder()
+    {
+        if (Issue is not { } issue) return;
+        var ordered = PullYard.Core.Html.ConversationHtml.Render(issue, PullYard.Views.ConversationOrder.NewestFirst);
+        if (ordered != Html) Html = ordered;
     }
 
     public async Task<bool> Comment(string body)

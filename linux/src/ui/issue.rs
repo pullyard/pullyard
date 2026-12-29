@@ -30,7 +30,6 @@ struct IssuePage {
     title: adw::WindowTitle,
     actions: gtk::Box,
     status: Rc<RefreshStatus>,
-    busy_spinner: Loader,
     page: gtk::glib::WeakRef<adw::Bin>,
 }
 
@@ -72,8 +71,7 @@ impl IssuePage {
     }
 
     fn render_status(&self) {
-        self.status.update(self.updated.get(), self.loading.get(), self.refresh_error.borrow().clone());
-        self.busy_spinner.set_visible(self.busy.get());
+        self.status.update(self.updated.get(), self.loading.get() || self.busy.get(), self.refresh_error.borrow().clone());
     }
 
     fn render(self: &Rc<Self>) {
@@ -125,8 +123,8 @@ impl IssuePage {
         meta.append(&state_badge(issue.visual_state(), false));
         meta.append(&avatar(issue.author.as_ref().and_then(|a| a.avatar_url.as_deref()), 18, None));
         meta.append(&label_with(issue.author.as_ref().map(|a| a.login.as_str()).unwrap_or("ghost"), &["sy-bold", "sy-text"]));
-        meta.append(&chip(&self.r.repo.full(), "teal", Some("sy-repo-symbolic"), false));
-        meta.append(&chip(&util::plural(issue.comments.total_count, "comment", "comments"), "sky", Some("sy-comment-symbolic"), false));
+        meta.append(&decor(chip(&self.r.repo.full(), "teal", Some("sy-repo-symbolic"), false)));
+        meta.append(&decor(chip(&util::plural(issue.comments.total_count, "comment", "comments"), "sky", Some("sy-comment-symbolic"), false)));
         meta.append(&spacer());
         let created = label_with(&util::rel(Some(issue.created_at)), &["sy-muted"]);
         created.set_tooltip_text(Some(&util::full_date(issue.created_at)));
@@ -218,7 +216,7 @@ impl IssuePage {
                 Ok(()) => {
                     if mutation.is_empty() {
                         me.composer.set_text("");
-                        me.html.scroll_to_bottom_after_load();
+                        me.html.scroll_to_newest_after_load();
                     }
                     me.load();
                 }
@@ -249,6 +247,7 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
     let main = vbox(0);
     main.append(&header);
     main.append(&line());
+    main.append(&super::conversation_order::switch());
     main.append(&html.view);
     main.append(&row);
     let body = gtk::Stack::new();
@@ -259,8 +258,6 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
     hb.set_title_widget(Some(&title));
     tv.add_css_class("sy-panel-pane");
     let actions = hbox(4);
-    let busy_spinner = spinner(14);
-    busy_spinner.set_visible(false);
     let holder: Rc<RefCell<Option<std::rc::Weak<IssuePage>>>> = Rc::new(RefCell::new(None));
     let h = holder.clone();
     let status = RefreshStatus::new(true, move || {
@@ -268,10 +265,8 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
             me.load();
         }
     });
-    hb.pack_end(&status.header_button());
+    hb.pack_end(&status.detail_pill());
     hb.pack_end(&actions);
-    hb.pack_end(&status.widget);
-    hb.pack_end(&busy_spinner);
     let bin = adw::Bin::new();
     bin.set_child(Some(&tv));
     let me = Rc::new(IssuePage {
@@ -290,7 +285,6 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
         title,
         actions,
         status,
-        busy_spinner,
         page: bin.downgrade(),
     });
     *holder.borrow_mut() = Some(Rc::downgrade(&me));
@@ -344,6 +338,17 @@ pub fn page_child(r: &ItemRef) -> gtk::Widget {
             app::on_live_visible(&tv, f);
         }
     }
+    let w = Rc::downgrade(&me);
+    super::conversation_order::on_change(move |_| match w.upgrade() {
+        Some(me) => {
+            if let Some(issue) = me.issue.borrow().as_ref() {
+                me.html.scroll_to_top_after_load();
+                me.html.set_html(&conversation_html::render_issue(issue, Look::current()));
+            }
+            true
+        }
+        None => false,
+    });
     me.load();
     keep_alive(&tv, me);
     bin.upcast()

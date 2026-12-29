@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using PullYard.Core.Api;
 using PullYard.Core.Html;
+using PullYard.Core.Util;
 using PullYard.Services;
 using PullYard.ViewModels;
 
@@ -17,6 +18,9 @@ public sealed class HtmlView : Grid
     private readonly List<string> queue = new();
     private JsonObject? lastRender;
     private string page;
+    private bool conversation;
+
+    private static event Action? BotsChanged;
 
     public event Action<string>? LinkClicked;
     public event Action<string, string>? ActionInvoked;
@@ -34,6 +38,7 @@ public sealed class HtmlView : Grid
         {
             ThemeService.Changed -= OnTheme;
             TextZoom.Changed -= ApplyZoom;
+            BotsChanged -= ApplyBots;
         };
         Loaded += (_, _) =>
         {
@@ -42,6 +47,9 @@ public sealed class HtmlView : Grid
             TextZoom.Changed -= ApplyZoom;
             TextZoom.Changed += ApplyZoom;
             ApplyZoom();
+            BotsChanged -= ApplyBots;
+            BotsChanged += ApplyBots;
+            ApplyBots();
             if (appliedVars != ConversationHtml.Vars) OnTheme();
         };
     }
@@ -131,6 +139,9 @@ public sealed class HtmlView : Grid
                 else if (id == "out") TextZoom.ZoomOut();
                 else TextZoom.Reset();
                 break;
+            case "hideBots":
+                HideBots = id == "1";
+                break;
             case "link":
                 LinkClicked?.Invoke(id);
                 break;
@@ -180,6 +191,7 @@ public sealed class HtmlView : Grid
 
     public void Render(string html, string kind = "conversation", string? scroll = null, string bodyClass = "")
     {
+        conversation = false;
         var msg = new JsonObject
         {
             ["op"] = "render",
@@ -200,7 +212,32 @@ public sealed class HtmlView : Grid
         Send(new JsonObject { ["op"] = op, [key] = value });
     }
 
-    public void ScrollToBottom() => Send(new JsonObject { ["op"] = "scrollBottom" });
+    public static bool HideBots
+    {
+        get => Settings.Shared.GetBool(Keys.ConversationHideBots, false);
+        set
+        {
+            Settings.Shared.Set(Keys.ConversationHideBots, value);
+            BotsChanged?.Invoke();
+        }
+    }
+
+    private static string BotsClass => HideBots ? "hide-bots" : "";
+
+    public void RenderConversation(string html, bool top)
+    {
+        Render(html, "conversation", top ? "top" : null, BotsClass);
+        conversation = true;
+    }
+
+    private void ApplyBots()
+    {
+        if (!conversation || lastRender is null || lastRender["bodyClass"]?.GetValue<string>() == BotsClass) return;
+        lastRender["bodyClass"] = BotsClass;
+        Send(new JsonObject { ["op"] = "hideBots", ["on"] = HideBots });
+    }
+
+    public void ScrollToLatest() => Send(new JsonObject { ["op"] = "scrollLatest" });
 
     public static void OpenLink(string url, bool push = true)
     {

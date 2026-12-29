@@ -27,7 +27,7 @@
   "url": "https://pullyard.app/privacy.html",
   "name": "PullYard privacy",
   "inLanguage": "en",
-  "dateModified": "2026-11-10",
+  "dateModified": "2026-12-29",
   "isPartOf": {
     "@id": "https://pullyard.app/#website"
   },
@@ -237,8 +237,11 @@ pre code{background:none;padding:0;font-size:14px}
         <ul>
           <li><b>Your git host.</b> Requests go from your computer straight to the API of the service you signed in to: <code>api.github.com</code>, your GitHub Enterprise Server, GitLab, Bitbucket Cloud, or your Gitea or Forgejo server.</li>
           <li><b>Jira, if you connect it.</b> Issue details are read from your Atlassian site with your own sign-in.</li>
+          <li><b>Atlassian sign-in through its MCP server, if you use it (macOS).</b> You sign in on Atlassian's own page in your browser. PullYard and the agents you run then reach Jira and Confluence through <code>mcp.atlassian.com</code>, within the access you approved. The sign-in tokens are kept in the macOS Keychain.</li>
           <li><b>Update checks.</b> The app asks GitHub for the latest PullYard release and downloads updates from the GitHub release page.</li>
           <li><b>Claude Code, if you use it.</b> The agent workspace and Fix with agent run the Claude Code CLI that you installed, under your own account. What the CLI sends to Anthropic is covered by Anthropic's terms and privacy policy.</li>
+          <li><b>Claude usage limits (macOS).</b> While an agent chat is open, the app asks <code>api.anthropic.com</code> every few minutes how much of your plan's limits you have used. It reads the login Claude Code saved on your computer and sends that access token only to Anthropic, with no prompts or code. Profiles that use a custom endpoint are skipped.</li>
+          <li><b>Speech model download (macOS, optional).</b> If you choose to download the Whisper model for dictation, the app fetches about 632 MB from Hugging Face (<code>huggingface.co</code>). Whisper then turns speech into text on your Mac, and the audio is not sent anywhere. You can remove the model in Settings.</li>
         </ul>
         <h3>What stays on your computer</h3>
         <ul>
@@ -271,7 +274,7 @@ pre code{background:none;padding:0;font-size:14px}
       <div class="prose">
         <p>Questions about privacy go to <a href="https://github.com/pullyard/pullyard/issues">GitHub issues</a>. The app is open source, so every claim on this page can be checked against the <a href="https://github.com/pullyard/pullyard">source code</a>.</p>
         <p>If this page changes, the change is recorded in the site's public git history.</p>
-        <p class="updated">Last updated: November 10, 2026.</p>
+        <p class="updated">Last updated: December 29, 2026.</p>
       </div>
     </div>
   </section>

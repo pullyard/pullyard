@@ -7,6 +7,8 @@ struct RepoCodeView: View {
     @State private var showQuickOpen = false
     @State private var markdownSource = false
     @State private var wrap = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var glass: Bool { GlassChrome.isActive(reduceTransparency: reduceTransparency) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -18,6 +20,14 @@ struct RepoCodeView: View {
             if defaultBranch != nil { await model.start(defaultBranch: defaultBranch) }
         }
         .sheet(isPresented: $showQuickOpen) { QuickOpenSheet(model: model) }
+        .panelToolbar {
+            ToolbarItem {
+                RefreshPill(updated: model.lastUpdated, refreshing: model.refreshing || model.loadingDir, error: model.refreshError) {
+                    Task { await model.refresh() }
+                }
+            }
+        }
+        .onChange(of: model.loadingDir) { _, loading in if !loading, model.lastUpdated == nil { model.lastUpdated = Date() } }
         .focusedSceneValue(\.blame, model.selectedFile != nil && model.file != nil ? blameBinding : nil)
         .onChange(of: model.blameOn && model.showsMarkdown, initial: true) { _, needsSource in
             if needsSource { markdownSource = true }
@@ -59,30 +69,33 @@ struct RepoCodeView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             Rectangle().fill(Color.syLine).frame(height: 1)
-            List(selection: Binding(get: { model.selectedFile }, set: { _ in })) {
+            // Under glass the selected file gets the app-wide selection pill instead of the system highlight.
+            List(selection: glass ? .constant(nil) : Binding(get: { model.selectedFile }, set: { _ in })) {
                 if !model.dir.isEmpty {
                     Button {
                         Task { await model.openDir((model.dir as NSString).deletingLastPathComponent) }
                     } label: {
                         Label("..", systemImage: "arrow.turn.left.up").font(.syBody).foregroundStyle(Color.syMuted)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                 }
                 if let e = model.dirError { Text(e).font(.syCaption).foregroundStyle(Color.syRed) }
                 ForEach(model.entries) { entry in
                     EntryRow(entry: entry)
                         .tag(entry.path)
+                        .listRowBackground(glass && model.selectedFile == entry.path ? GlassSelection().padding(.horizontal, 8) : nil)
                         .contentShape(Rectangle())
                         .onTapGesture { Task { await model.select(entry) } }
                         .contextMenu {
-                            Button("Copy path") { copyToPasteboard(entry.path) }
-                            Button("Open in browser") {
+                            Button("Copy Path") { copyToPasteboard(entry.path) }
+                            Button("Open in Browser") {
                                 openInBrowser("https://github.com/\(model.repo.full)/\(entry.isDir ? "tree" : "blob")/\(model.ref)/\(entry.path)")
                             }
                         }
                 }
             }
             .listStyle(.inset)
+            .scrollContentBackground(glass ? .hidden : .automatic)
             .overlay { if model.loadingDir && model.entries.isEmpty { PullYardLoader(size: 44) } }
         }
     }
@@ -97,7 +110,7 @@ struct RepoCodeView: View {
                         model.file = nil
                         Task { await model.openDir(c.path) }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PYPress())
                     .foregroundStyle(i == model.crumbs.count - 1 ? Color.syText : Color.syAccent)
                     .fontWeight(i == 0 ? .semibold : .regular)
                 }
@@ -112,7 +125,7 @@ struct RepoCodeView: View {
             VStack(spacing: 0) {
                 fileHeader(path)
                 if let e = model.fileError {
-                    ErrorStateView(message: e) { Task { await model.openFile(path) } }
+                    ErrorStateView(title: "Couldn’t open \((path as NSString).lastPathComponent)", message: e) { Task { await model.openFile(path) } }
                 } else if let file = model.file {
                     fileBody(file, path: path)
                 } else {
@@ -122,7 +135,7 @@ struct RepoCodeView: View {
         } else if let readme = model.readme {
             HTMLView(html: page(readme), onLink: openLink)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .card(radius: 10, fill: .syPanel)
+                .workCardFill(radius: 10, plain: .syPanel)
                 .padding(10)
         } else if model.loadingDir {
             LoadingView()
@@ -147,24 +160,29 @@ struct RepoCodeView: View {
             }
             Spacer()
             if case .markdown = model.file {
-                Picker("", selection: $markdownSource) {
-                    Text("Preview").tag(false)
-                    Text("Source").tag(true)
+                if glass {
+                    GlassSegmented(selection: $markdownSource, options: [(value: false, title: "Preview"), (value: true, title: "Source")], height: 26)
+                        .fixedSize()
+                } else {
+                    Picker("", selection: $markdownSource) {
+                        Text("Preview").tag(false)
+                        Text("Source").tag(true)
+                    }
+                    .pickerStyle(.segmented).tint(Color.sySlateFill)
+                    .labelsHidden()
+                    .frame(width: 160)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 160)
             }
             if case .text = model.file {
                 Toggle("Wrap", isOn: $wrap).toggleStyle(.checkbox).controlSize(.small)
             }
             blameControls
             Menu {
-                Button("Copy path") { copyToPasteboard(path) }
-                if case .text(let s, _) = model.file { Button("Copy contents") { copyToPasteboard(s) } }
-                if case .markdown(_, let s) = model.file { Button("Copy contents") { copyToPasteboard(s) } }
-                Button("Copy link") { copyToPasteboard(model.webURL) }
-                Button("Open in browser") { openInBrowser(model.webURL) }
+                Button("Copy Path") { copyToPasteboard(path) }
+                if case .text(let s, _) = model.file { Button("Copy Contents") { copyToPasteboard(s) } }
+                if case .markdown(_, let s) = model.file { Button("Copy Contents") { copyToPasteboard(s) } }
+                Button("Copy Link") { copyToPasteboard(model.webURL) }
+                Button("Open in Browser") { openInBrowser(model.webURL) }
             } label: {
                 Image(systemName: "ellipsis.circle").foregroundStyle(Color.syMuted)
             }
@@ -187,7 +205,7 @@ struct RepoCodeView: View {
         if model.file != nil {
             if model.blameOn {
                 if model.blameLoading {
-                    ProgressView().controlSize(.mini)
+                    PYLoader(size: 12)
                 } else if let e = model.blameError {
                     Label(e, systemImage: "exclamationmark.triangle.fill")
                         .font(.syCaption)
@@ -227,7 +245,7 @@ struct RepoCodeView: View {
                 }
                 CodeTextView(text: s, ext: ext, wrap: wrap, blame: visibleBlame, onOpenCommit: openCommit)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .card(radius: 10, fill: .sySunken)
+                    .workCardFill(radius: 10, plain: .sySunken)
             }
             .padding([.horizontal, .bottom], 10)
         case .markdown(let html, let source):
@@ -235,16 +253,16 @@ struct RepoCodeView: View {
                 if markdownSource {
                     CodeTextView(text: source, ext: ext, wrap: true, blame: visibleBlame, onOpenCommit: openCommit)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .card(radius: 10, fill: .sySunken)
+                        .workCardFill(radius: 10, plain: .sySunken)
                 } else {
                     HTMLView(html: page(html), onLink: openLink)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .card(radius: 10, fill: .syPanel)
+                        .workCardFill(radius: 10, plain: .syPanel)
                 }
             }
             .padding([.horizontal, .bottom], 10)
         case .image(let img):
-            ScrollView([.horizontal, .vertical]) {
+            PYScrollView([.horizontal, .vertical]) {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -252,7 +270,7 @@ struct RepoCodeView: View {
                     .padding(20)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            .card(radius: 10, fill: .sySunken)
+            .workCardFill(radius: 10, plain: .sySunken)
             .padding([.horizontal, .bottom], 10)
         case .binary(let size):
             VStack(spacing: 8) {
@@ -360,13 +378,15 @@ struct QuickOpenSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Open") { open(selection ?? results.first) }.keyboardShortcut(.defaultAction)
+                    .glassOnly { $0.buttonStyle(GlassPrimaryButtonStyle()) }
             }
+            .glassSheetPills()
             .padding(10)
-            .background(Theme.isBrand ? Color.syBar : Color.clear)
+            .glassSwitch { $0 } plain: { $0.background(Theme.isBrand ? Color.syBar : Color.clear) }
             .overlay(alignment: .top) { Rectangle().fill(Color.syLine).frame(height: 1) }
         }
         .frame(width: 620)
-        .surface(.panel)
+        .glassSheetBackground()
         .task { await model.loadAllPaths() }
     }
 

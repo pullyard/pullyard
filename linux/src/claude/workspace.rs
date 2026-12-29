@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,7 @@ use gtk::prelude::*;
 use vte4::prelude::*;
 
 use super::accounts;
-use super::chat::ChatSession;
+use super::chat::{ChatImage, ChatItem, ChatSession};
 use super::git::WorkingCopy;
 use super::sessions::{self, Project, SessionInfo};
 use super::{notifier, prefs, ClaudeMode, Indicator, ModelOption, TabKind, TabState};
@@ -135,8 +136,12 @@ impl Tab {
         self.chat.as_ref().map(|c| c.pending_count() > 0).unwrap_or(false)
     }
 
+    pub fn profile(&self) -> Option<crate::settings::ClaudeProfile> {
+        accounts::by_config_dir(self.config_dir.as_deref())
+    }
+
     pub fn project_name(&self) -> String {
-        util::last_component(&self.folder)
+        util::last_component(&sessions::project_root(&self.folder))
     }
 
     pub fn indicator(&self) -> Indicator {
@@ -157,6 +162,17 @@ impl Tab {
     }
 }
 
+fn history_roots() -> Vec<(String, std::path::PathBuf)> {
+    let mut dirs = std::collections::HashSet::new();
+    accounts::visible()
+        .into_iter()
+        .filter_map(|p| {
+            let dir = accounts::config_dir(Some(&p));
+            dirs.insert(dir.clone()).then(|| (p.id.clone(), std::path::PathBuf::from(dir).join("projects")))
+        })
+        .collect()
+}
+
 pub fn new_session_args(session_id: &str, name: Option<String>, prompt: Option<String>) -> Vec<String> {
     let mut args = vec!["--session-id".to_string(), session_id.to_string()];
     if let Some(n) = name.filter(|n| !n.is_empty()) {
@@ -173,9 +189,9 @@ pub fn apply_terminal_colors(t: &vte4::Terminal) {
     let brand = crate::theme::is_brand();
     let (bg, fg, cursor) = match (brand, dark) {
         (true, _) => (
-            crate::theme::token_hex("panel").unwrap_or(if dark { "#101828" } else { "#FDFCFA" }),
-            crate::theme::token_hex("text").unwrap_or(if dark { "#E6EBF2" } else { "#1A2333" }),
-            crate::theme::token_hex("accent").unwrap_or(crate::brand::pick(crate::brand::SKY, dark)),
+            crate::theme::brand_hex("panel", dark),
+            crate::theme::brand_hex("text", dark),
+            crate::theme::brand_hex("accent", dark),
         ),
         (false, true) => ("#1e1e1f", "#e6e6e6", "#3584e4"),
         (false, false) => ("#fcfcfc", "#1f1f1f", "#1c71d8"),
@@ -206,6 +222,7 @@ pub struct Workspace {
     pub tabs: RefCell<Vec<Rc<Tab>>>,
     pub selected: Cell<Option<u64>>,
     pub projects: RefCell<Vec<Project>>,
+    missing: RefCell<HashSet<String>>,
     pub loading_projects: Cell<bool>,
     pub projects_updated: Cell<Option<chrono::DateTime<chrono::Utc>>>,
     pub show_inspector: Cell<bool>,
@@ -224,6 +241,7 @@ impl Workspace {
             tabs: RefCell::new(vec![]),
             selected: Cell::new(None),
             projects: RefCell::new(vec![]),
+            missing: RefCell::default(),
             loading_projects: Cell::new(false),
             projects_updated: Cell::new(None),
             show_inspector: Cell::new(true),
@@ -488,6 +506,45 @@ impl Workspace {
         }
     }
 
+    pub fn close_tabs(&self, config_dir: Option<&str>) {
+        let doomed: Vec<Rc<Tab>> = self.tabs.borrow().iter().filter(|t| t.config_dir.as_deref() == config_dir).cloned().collect();
+        if doomed.is_empty() {
+            return;
+        }
+        for t in &doomed {
+            if let Some(c) = &t.chat {
+                c.stop();
+            }
+            t.kill_terminal();
+            notifier::withdraw(t.id);
+        }
+        self.tabs.borrow_mut().retain(|t| t.config_dir.as_deref() != config_dir);
+        if let Some(sel) = self.selected.get() {
+            if !self.tabs.borrow().iter().any(|t| t.id == sel) {
+                let first = self.tabs.borrow().first().map(|t| t.id);
+                self.set_selected(first);
+            }
+        }
+        self.emit(WsEvent::Tabs);
+        self.emit(WsEvent::Selection);
+    }
+
+    pub fn account_filter(&self) -> Option<String> {
+        settings::read(|s| s.agents_account_filter.clone()).filter(|id| accounts::is_visible(id))
+    }
+
+    pub fn set_account_filter(&self, id: Option<String>) {
+        settings::update(|s| s.agents_account_filter = id);
+        self.emit(WsEvent::Projects);
+    }
+
+    pub fn visible_sessions(&self, sessions: &[SessionInfo]) -> Vec<SessionInfo> {
+        match self.account_filter().filter(|_| accounts::has_several()) {
+            Some(f) => sessions.iter().filter(|s| s.profile_id.as_deref().unwrap_or(accounts::DEFAULT_ID) == f).cloned().collect(),
+            None => sessions.to_vec(),
+        }
+    }
+
     pub fn close_all_for_profile_switch(&self) {
         for t in self.tabs.borrow().iter() {
             if let Some(c) = &t.chat {
@@ -504,6 +561,9 @@ impl Workspace {
 
     pub fn sleep_all(&self) {
         for t in self.tabs.borrow().iter() {
+            if let Some(c) = &t.chat {
+                c.cancel_start();
+            }
             if t.running() && t.state() != TabState::Working && t.state() != TabState::Waiting {
                 t.sleep_now();
             }
@@ -522,11 +582,16 @@ impl Workspace {
     pub async fn reload_projects(self: &Rc<Self>) {
         self.loading_projects.set(true);
         self.emit(WsEvent::Loading);
-        let root = std::path::PathBuf::from(accounts::config_dir(None)).join("projects");
-        let profile = accounts::active_id();
-        let loaded = crate::rt::blocking(move || sessions::load_all(root)).await;
+        let roots = history_roots();
+        let scope = roots.clone();
+        let (loaded, missing) = crate::rt::blocking(move || {
+            let loaded = sessions::load_accounts(roots);
+            let missing = sessions::missing_folders(&loaded, |f| Path::new(f).is_dir());
+            (loaded, missing)
+        })
+        .await;
         self.loading_projects.set(false);
-        if profile != accounts::active_id() {
+        if scope != history_roots() {
             return;
         }
         let next = match demo::folder() {
@@ -534,7 +599,8 @@ impl Workspace {
             None => loaded,
         };
         self.projects_updated.set(Some(chrono::Utc::now()));
-        if *self.projects.borrow() == next {
+        let same_folders = self.missing.replace(missing.clone()) == missing;
+        if same_folders && *self.projects.borrow() == next {
             self.emit(WsEvent::Loading);
             return;
         }
@@ -576,14 +642,40 @@ impl Workspace {
         self.projects.borrow().iter().flat_map(|p| p.sessions.iter()).find(|s| s.id == id).cloned()
     }
 
+    pub fn has_folder(&self, s: &SessionInfo) -> bool {
+        !self.missing.borrow().contains(&s.cwd)
+    }
+
+    pub async fn mode_of_past(&self, s: &SessionInfo) -> Option<String> {
+        let (folder, file) = (s.cwd.clone(), s.file.clone());
+        let found = crate::rt::blocking(move || Path::new(&folder).is_dir().then(|| sessions::last_mode(&file))).await;
+        match found {
+            Some(last) => {
+                self.missing.borrow_mut().remove(&s.cwd);
+                Some(sessions::mode_to_send_into(last.as_deref(), self.mode().key()))
+            }
+            None => {
+                self.missing.borrow_mut().insert(s.cwd.clone());
+                None
+            }
+        }
+    }
+
     pub fn tab_for_session(&self, id: &str) -> Option<Rc<Tab>> {
         self.tabs.borrow().iter().find(|t| *t.session_id.borrow() == id).cloned()
     }
 
-    fn make_tab(self: &Rc<Self>, folder: &str, kind: TabKind, title: &str, session_id: &str) -> Rc<Tab> {
+    fn make_tab(self: &Rc<Self>, folder: &str, kind: TabKind, title: &str, session_id: &str, config_dir: Option<String>) -> Rc<Tab> {
+        let tab = self.add_tab(folder, kind, title, session_id, config_dir);
+        self.set_selected(Some(tab.id));
+        self.emit(WsEvent::Tabs);
+        self.emit(WsEvent::Selection);
+        tab
+    }
+
+    pub fn add_tab(self: &Rc<Self>, folder: &str, kind: TabKind, title: &str, session_id: &str, config_dir: Option<String>) -> Rc<Tab> {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
-        let config_dir = accounts::active_override();
         let tab = Rc::new(Tab {
             id,
             folder: folder.to_string(),
@@ -616,10 +708,7 @@ impl Workspace {
             });
         }
         self.tabs.borrow_mut().push(tab.clone());
-        self.set_selected(Some(id));
         self.start_monitoring();
-        self.emit(WsEvent::Tabs);
-        self.emit(WsEvent::Selection);
         let w = Rc::downgrade(self);
         glib::timeout_add_local_once(Duration::from_secs(4), move || {
             if let Some(me) = w.upgrade() {
@@ -630,21 +719,35 @@ impl Workspace {
     }
 
     pub fn new_session(self: &Rc<Self>, folder: &str, prompt: Option<String>, name: Option<String>, mode: Option<ClaudeMode>, kind: Option<TabKind>) -> Rc<Tab> {
+        self.new_session_as(folder, prompt, name, mode, kind, None)
+    }
+
+    pub fn new_session_as(self: &Rc<Self>, folder: &str, prompt: Option<String>, name: Option<String>, mode: Option<ClaudeMode>, kind: Option<TabKind>, profile_id: Option<&str>) -> Rc<Tab> {
         let kind = kind.unwrap_or_else(|| self.preferred_kind());
         let title = name.clone().or_else(|| prompt.as_ref().map(|p| p.chars().take(48).collect())).unwrap_or_else(|| "New session".into());
+        let config_dir = accounts::tab_config_dir(profile_id);
         if kind == TabKind::Chat {
-            let tab = self.make_tab(folder, TabKind::Chat, &title, "");
-            self.start_chat(&tab, None, false, prompt, mode);
+            let tab = self.make_tab(folder, TabKind::Chat, &title, "", config_dir);
+            if let Some(c) = tab.chat.as_ref().filter(|_| mode.is_some()) {
+                c.keep_mode();
+            }
+            self.start_chat(&tab, prompt, mode.unwrap_or_else(|| self.mode()).key());
             return tab;
         }
         let session_id = uuid::Uuid::new_v4().to_string().to_lowercase();
         let args = new_session_args(&session_id, name, prompt);
-        let tab = self.make_tab(folder, TabKind::Terminal, &title, &session_id);
+        let tab = self.make_tab(folder, TabKind::Terminal, &title, &session_id, config_dir);
         self.launch_terminal(&tab, args, mode);
         tab
     }
 
     pub fn resume(self: &Rc<Self>, s: &SessionInfo, fork: bool, kind: Option<TabKind>) -> Rc<Tab> {
+        self.resume_in(s, fork, kind, None)
+    }
+
+    pub fn resume_in(self: &Rc<Self>, s: &SessionInfo, fork: bool, kind: Option<TabKind>, mode: Option<String>) -> Rc<Tab> {
+        let open = self.tab_for_session(&s.id).filter(|_| fork).and_then(|t| t.chat.clone());
+        let shown = open.and_then(|c| c.known_mode());
         if !fork {
             if let Some(open) = self.tab_for_session(&s.id) {
                 self.select(open.id);
@@ -652,12 +755,15 @@ impl Workspace {
             }
         }
         let kind = kind.unwrap_or_else(|| self.preferred_kind());
-        let tab = self.make_tab(&s.cwd, kind, &s.title, if fork { "" } else { &s.id });
+        let tab = self.make_tab(&s.cwd, kind, &s.title, if fork { "" } else { &s.id }, accounts::tab_config_dir(s.profile_id.as_deref()));
         if kind == TabKind::Chat {
             if let Some(c) = &tab.chat {
                 c.load_history(&s.file, 600);
+                if shown.is_some() {
+                    c.keep_mode();
+                }
             }
-            self.start_chat(&tab, Some(s.id.clone()), fork, None, None);
+            self.resume_chat(&tab, &s.id, fork, Some(&s.file), shown.or(mode));
         } else {
             let mut args = vec!["--resume".to_string(), s.id.clone()];
             if fork {
@@ -681,7 +787,7 @@ impl Workspace {
             c.stop();
         }
         let title = tab.title.borrow().clone();
-        let t = self.make_tab(&tab.folder, TabKind::Terminal, &title, &sid);
+        let t = self.make_tab(&tab.folder, TabKind::Terminal, &title, &sid, tab.config_dir.clone());
         self.launch_terminal(&t, vec!["--resume".into(), sid], None);
         self.tabs.borrow_mut().retain(|x| x.id != tab.id);
         self.set_selected(Some(t.id));
@@ -696,11 +802,12 @@ impl Workspace {
         }
         tab.kill_terminal();
         let title = tab.title.borrow().clone();
-        let c = self.make_tab(&tab.folder, TabKind::Chat, &title, &sid);
-        if let (Some(file), Some(chat)) = (self.session_file(&sid), &c.chat) {
-            chat.load_history(&file, 600);
+        let c = self.make_tab(&tab.folder, TabKind::Chat, &title, &sid, tab.config_dir.clone());
+        let file = self.session_file(&sid);
+        if let (Some(file), Some(chat)) = (&file, &c.chat) {
+            chat.load_history(file, 600);
         }
-        self.start_chat(&c, Some(sid), false, None, None);
+        self.resume_chat(&c, &sid, false, file.as_deref(), None);
         self.tabs.borrow_mut().retain(|x| x.id != tab.id);
         self.set_selected(Some(c.id));
         self.emit(WsEvent::Tabs);
@@ -719,7 +826,12 @@ impl Workspace {
                 }
             } else {
                 let sid = tab.session_id.borrow().clone();
-                self.start_chat(tab, if sid.is_empty() { None } else { Some(sid) }, false, None, None);
+                let picked = tab.chat.as_ref().and_then(|c| c.chosen_mode());
+                if sid.is_empty() {
+                    self.start_chat(tab, None, picked.as_deref().unwrap_or(self.mode().key()));
+                } else {
+                    self.resume_chat(tab, &sid, false, self.session_file(&sid).as_deref(), picked);
+                }
             }
         } else {
             tab.terminal_sleeping.set(false);
@@ -747,18 +859,29 @@ impl Workspace {
     pub fn continue_edited(self: &Rc<Self>, tab: &Rc<Tab>, info: Option<SessionInfo>, prompt: String) -> Rc<Tab> {
         let title = tab.title.borrow().clone();
         let index = self.tabs.borrow().iter().position(|t| t.id == tab.id);
+        let shown = tab.chat.as_ref().and_then(|c| c.known_mode());
         let new = match info {
             Some(mut info) => {
                 info.title = title.clone();
-                let new = self.resume(&info, false, Some(TabKind::Chat));
+                let new = self.resume_in(&info, false, Some(TabKind::Chat), shown.clone());
                 if let Some(c) = &new.chat {
+                    if shown.is_some() {
+                        c.keep_mode();
+                    }
                     c.items.borrow_mut().retain(|i| i.id() != "nresumed");
                     c.changed.emit(&super::chat::Event::Reset);
                     c.send(&prompt, vec![]);
                 }
                 new
             }
-            None => self.new_session(&tab.folder, Some(prompt), Some(title.clone()), None, Some(TabKind::Chat)),
+            None => {
+                let new = self.make_tab(&tab.folder, TabKind::Chat, &title, "", accounts::tab_config_dir(tab.profile().map(|p| p.id).as_deref()));
+                if let Some(c) = new.chat.as_ref().filter(|_| shown.is_some()) {
+                    c.keep_mode();
+                }
+                self.start_chat(&new, Some(prompt), shown.as_deref().unwrap_or(self.mode().key()));
+                new
+            }
         };
         *new.title.borrow_mut() = title;
         if let Some(c) = &tab.chat {
@@ -780,6 +903,60 @@ impl Workspace {
         self.emit(WsEvent::Tabs);
         self.emit(WsEvent::Selection);
         new
+    }
+
+    pub fn move_to_folder(self: &Rc<Self>, from: &Rc<Tab>, folder: &str, title: &str, message: (String, Vec<ChatImage>), draft: (String, Vec<ChatImage>)) -> Rc<Tab> {
+        let selected = self.selected.get() == Some(from.id);
+        let new = self.add_tab(folder, TabKind::Chat, title, "", from.config_dir.clone());
+        if let (Some(old), Some(chat)) = (&from.chat, &new.chat) {
+            let model = Some(old.model_value.borrow().clone()).filter(|m| !m.is_empty() && m != "default");
+            let effort = old.effort.borrow().clone();
+            let mode = old.permission_mode.borrow().clone();
+            if old.chosen_mode().is_some() {
+                chat.keep_mode();
+            }
+            self.start_chat_with(&new, None, false, None, &mode, model.unwrap_or_default(), effort);
+            if !draft.0.is_empty() || !draft.1.is_empty() {
+                *chat.draft.borrow_mut() = Some(draft.0);
+                *chat.draft_images.borrow_mut() = draft.1;
+            }
+            chat.send(&message.0, message.1);
+            old.stop();
+        }
+        notifier::withdraw(from.id);
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            let place = tabs.iter().position(|t| t.id == from.id);
+            tabs.retain(|t| t.id != from.id && t.id != new.id);
+            let place = place.unwrap_or(tabs.len()).min(tabs.len());
+            tabs.insert(place, new.clone());
+        }
+        if selected {
+            self.set_selected(Some(new.id));
+        }
+        self.emit(WsEvent::Tabs);
+        self.emit(WsEvent::Selection);
+        new
+    }
+
+    pub fn open_work(&self) -> Vec<(String, Vec<serde_json::Value>)> {
+        let inputs = |chat: &ChatSession| {
+            let items = chat.items.borrow();
+            items
+                .iter()
+                .rev()
+                .take(super::agent_activity::WINDOW)
+                .filter_map(|i| match i {
+                    ChatItem::Tool(t) => Some(serde_json::Value::Object(t.input.borrow().clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        self.tabs.borrow().iter().map(|t| (t.folder.clone(), t.chat.as_deref().map(inputs).unwrap_or_default())).collect()
+    }
+
+    pub fn release_git(&self, folder: &str) {
+        self.gits.borrow_mut().retain(|path, _| !super::host_fs::holds(folder, path));
     }
 
     pub fn apply_model_to_current(&self) {
@@ -814,7 +991,20 @@ impl Workspace {
         t.grab_focus();
     }
 
-    fn start_chat(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, mode: Option<ClaudeMode>) {
+    fn start_chat(self: &Rc<Self>, tab: &Rc<Tab>, prompt: Option<String>, mode: &str) {
+        self.start_chat_with(tab, None, false, prompt, mode, self.model_value(), self.effort());
+    }
+
+    fn resume_chat(self: &Rc<Self>, tab: &Rc<Tab>, session: &str, fork: bool, file: Option<&Path>, mode: Option<String>) {
+        if let (Some(chat), Some(file), None) = (&tab.chat, file, &mode) {
+            chat.find_mode(file);
+        }
+        let mode = mode.unwrap_or_else(|| self.mode().key().to_string());
+        self.start_chat_with(tab, Some(session.to_string()), fork, None, &mode, self.model_value(), self.effort());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_chat_with(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, mode: &str, model: String, effort: String) {
         let Some(chat) = tab.chat.clone() else { return };
         let wt = Rc::downgrade(tab);
         let ws = Rc::downgrade(self);
@@ -852,15 +1042,12 @@ impl Workspace {
                 notifier::post(t.id, NotifyKind::AgentInput, &title, &notifier::needs_input_body(&t.pending_tool()));
             }
         }));
-        let m = mode.unwrap_or_else(|| self.mode());
-        let model = self.model_value();
-        let effort = self.effort();
         chat.start(
             resume,
             fork,
             if model.is_empty() { None } else { Some(model) },
             if effort.is_empty() { None } else { Some(effort) },
-            if m == ClaudeMode::Standard { None } else { Some(m.key().to_string()) },
+            Some(mode.to_string()),
             prompt,
         );
     }

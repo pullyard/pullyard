@@ -1,10 +1,40 @@
 import AppKit
 import SwiftUI
+import WebKit
+
+enum EdgeRevealRule {
+    static let strip: CGFloat = 6
+    static let dwell: TimeInterval = 0.05
+    static let scrollerLinger: TimeInterval = 1.5
+
+    static func reveals(shown: Bool, pressedButtons: Int, inStrip: Bool, onScroller: Bool) -> Bool {
+        !shown && pressedButtons == 0 && inStrip && !onScroller
+    }
+
+    static func stripRect(edge: HorizontalEdge, in bounds: CGRect) -> CGRect {
+        CGRect(x: edge == .leading ? bounds.minX : bounds.maxX - strip, y: bounds.minY, width: strip, height: bounds.height)
+    }
+
+    @MainActor static func isOnScroller(_ hit: NSView?, windowPoint: NSPoint, style: NSScroller.Style, sinceScroll: TimeInterval) -> Bool {
+        guard style == .legacy || sinceScroll < scrollerLinger else { return false }
+        var view = hit
+        while let current = view {
+            if let scroller = current as? NSScroller { return scroller.isEnabled && scroller.knobProportion < 1 }
+            if current is WKWebView {
+                let point = current.convert(windowPoint, from: nil)
+                return point.x >= current.bounds.maxX - NSScroller.scrollerWidth(for: .regular, scrollerStyle: style)
+            }
+            view = current.superview
+        }
+        return false
+    }
+}
 
 struct EdgeReveal<Panel: View>: ViewModifier {
     let edge: HorizontalEdge
     let enabled: Bool
     let width: CGFloat
+    var outset: CGFloat = 0
     @ViewBuilder let panel: () -> Panel
     @State private var shown = false
 
@@ -29,6 +59,7 @@ struct EdgeReveal<Panel: View>: ViewModifier {
                             .opacity(shown ? 1 : 0)
                             .allowsHitTesting(shown)
                     }
+                    .padding(EdgeInsets(top: 0, leading: edge == .leading ? -outset : 0, bottom: -outset, trailing: edge == .trailing ? -outset : 0))
                     .animation(Motion.reduced ? nil : .easeOut(duration: 0.18), value: shown)
                 }
             }
@@ -80,8 +111,6 @@ private final class EdgeProbeView: NSView {
     private var menuDepth = 0
     private var observers: [NSObjectProtocol] = []
 
-    private var stripWidth: CGFloat { edge == .leading ? 6 : 3 }
-    private var dwellDelay: TimeInterval { edge == .leading ? 0.05 : 0.25 }
     private static let hideGrace: TimeInterval = 0.3
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -130,10 +159,13 @@ private final class EdgeProbeView: NSView {
         }
     }
 
-    private var stripRect: NSRect {
-        edge == .leading
-            ? NSRect(x: 0, y: 0, width: stripWidth, height: bounds.height)
-            : NSRect(x: bounds.width - stripWidth, y: 0, width: stripWidth, height: bounds.height)
+    private var stripRect: NSRect { EdgeRevealRule.stripRect(edge: edge, in: bounds) }
+
+    private var onScroller: Bool {
+        guard let window, let content = window.contentView else { return false }
+        let point = window.mouseLocationOutsideOfEventStream
+        let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        return EdgeRevealRule.isOnScroller(hit, windowPoint: point, style: NSScroller.preferredScrollerStyle, sinceScroll: Date().timeIntervalSince(ScrollActivity.last))
     }
 
     private var panelRect: NSRect {
@@ -162,12 +194,12 @@ private final class EdgeProbeView: NSView {
         guard !shown else { return }
         dwell?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self, !self.shown, NSEvent.pressedMouseButtons == 0,
-                  let p = self.mouseLocation, self.stripRect.insetBy(dx: -2, dy: 0).contains(p) else { return }
+            guard let self, let p = self.mouseLocation,
+                  EdgeRevealRule.reveals(shown: self.shown, pressedButtons: NSEvent.pressedMouseButtons, inStrip: self.stripRect.insetBy(dx: -2, dy: 0).contains(p), onScroller: self.onScroller) else { return }
             self.request(true)
         }
         dwell = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + dwellDelay, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + EdgeRevealRule.dwell, execute: item)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -245,7 +277,7 @@ private final class PanelHostView<Content: View>: NSView {
 }
 
 extension View {
-    func edgeReveal<Panel: View>(_ edge: HorizontalEdge, enabled: Bool, width: CGFloat, @ViewBuilder panel: @escaping () -> Panel) -> some View {
-        modifier(EdgeReveal(edge: edge, enabled: enabled, width: width, panel: panel))
+    func edgeReveal<Panel: View>(_ edge: HorizontalEdge, enabled: Bool, width: CGFloat, outset: CGFloat = 0, @ViewBuilder panel: @escaping () -> Panel) -> some View {
+        modifier(EdgeReveal(edge: edge, enabled: enabled, width: width, outset: outset, panel: panel))
     }
 }

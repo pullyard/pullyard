@@ -3,6 +3,7 @@ pub mod endpoints;
 pub mod interdiff;
 pub mod merge_readiness;
 pub mod models;
+pub mod pull_lists;
 pub mod queries;
 pub mod review_load;
 pub mod risk;

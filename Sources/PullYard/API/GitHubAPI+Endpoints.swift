@@ -78,7 +78,7 @@ extension GitHubAPI {
         var after: String?
         for _ in 0..<pages {
             let r: R = try await graphQL(Q.repoStack, ["o": repo.owner, "n": repo.name, "after": after])
-            guard let page = r.repository?.pullRequests else { throw APIError(message: "Can't read pull requests of \(repo.full)") }
+            guard let page = r.repository?.pullRequests else { throw APIError(message: "Can’t read pull requests of \(repo.full)") }
             out += page.nodes.map { pr in
                 let c = pr.commits.nodes.first?.commit
                 return StackNode(number: pr.number, title: pr.title, state: pr.state, isDraft: pr.isDraft,
@@ -94,6 +94,39 @@ extension GitHubAPI {
 
     func badges() async throws -> BadgeResponse {
         try await graphQL(Q.badges)
+    }
+
+    func pullRequestStates(ids: [String]) async throws -> [PRStateNode] {
+        struct R: Decodable { let nodes: [PRStateNode?] }
+        guard !ids.isEmpty else { return [] }
+        let r: R = try await graphQL(Q.mergedNodes, ["ids": ids])
+        return r.nodes.compactMap { $0 }
+    }
+
+    func pullRequestStates(urls: [String]) async throws -> [String: VisualState] {
+        struct Node: Decodable { let state: String?; let isDraft: Bool? }
+        guard !urls.isEmpty else { return [:] }
+        let decls = urls.indices.map { "$u\($0): URI!" }.joined(separator: ", ")
+        let fields = urls.indices.map { "r\($0): resource(url: $u\($0)) { ... on PullRequest { state isDraft } }" }.joined(separator: " ")
+        var vars: [String: Any?] = [:]
+        for (i, url) in urls.enumerated() { vars["u\(i)"] = url }
+        let r: [String: Node?] = try await graphQL("query PRStates(\(decls)) { \(fields) }", vars)
+        var out: [String: VisualState] = [:]
+        for (i, url) in urls.enumerated() {
+            guard let node = r["r\(i)"] ?? nil, let state = node.state else { continue }
+            out[url] = .pr(state: state, draft: node.isDraft ?? false)
+        }
+        return out
+    }
+
+    func focusCounts(_ scope: String) async throws -> (reviews: Int, mine: Int) {
+        struct Count: Decodable { let issueCount: Int }
+        struct R: Decodable { let rr: Count; let mine: Count }
+        let r: R = try await graphQL(Q.focusCounts, [
+            "rr": "is:pr is:open review-requested:@me archived:false \(scope)",
+            "mine": "is:pr is:open author:@me archived:false \(scope)"
+        ])
+        return (r.rr.issueCount, r.mine.issueCount)
     }
 
     func pullRequest(_ ref: ItemRef) async throws -> PRDetailResponse {
@@ -189,6 +222,18 @@ extension GitHubAPI {
         return r.viewer.repositories
     }
 
+    /// Organizations you belong to.
+    func organizations() async throws -> [GitHubOwner] {
+        let r: OrganizationsResponse = try await graphQL(Q.organizations)
+        return r.viewer.organizations.nodes
+    }
+
+    /// Repositories of a user or organization, newest push first.
+    func ownerRepos(_ login: String, after: String?) async throws -> RepoConnection? {
+        let r: OwnerReposResponse = try await graphQL(Q.ownerRepos, ["login": login, "after": after])
+        return r.repositoryOwner?.repositories
+    }
+
     func repoInfo(_ repo: RepoRef) async throws -> RepoInfoResponse.R? {
         let r: RepoInfoResponse = try await graphQL(Q.repoInfo, ["owner": repo.owner, "name": repo.name])
         return r.repository
@@ -275,6 +320,10 @@ extension GitHubAPI {
     func deleteBranch(repo: String, branch: String) async throws {
         let encoded = branch.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }.joined(separator: "/")
         try await send("DELETE", "/repos/\(repo)/git/refs/heads/\(encoded)")
+    }
+
+    func restoreBranch(repo: String, branch: String, sha: String) async throws {
+        try await send("POST", "/repos/\(repo)/git/refs", body: ["ref": "refs/heads/\(branch)", "sha": sha])
     }
 
     func rerunFailedJobs(repo: RepoRef, runId: Int) async throws {

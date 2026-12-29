@@ -516,15 +516,21 @@ public sealed class StackNotesPanel : Grid
         };
         var box = new TextBox
         {
-            Text = note.Text,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = note.Text,
             Height = 64,
             Background = Palette.Brush("amber", 0.10),
             PlaceholderText = L.T("Notes_Placeholder", "Write a note")
         };
         ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
-        box.TextChanged += (_, _) => Update(id, d => d with { Text = box.Text });
+        var written = box.Text;
+        box.TextChanged += (_, _) =>
+        {
+            if (box.Text == written) return;
+            written = box.Text;
+            Update(id, d => d with { Text = written.ReplaceLineEndings("\n") });
+        };
         FrameworkElement? row = null;
         var delete = Ui.IconButton("", L.T("Notes_Delete", "Delete note"), () =>
         {

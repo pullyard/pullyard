@@ -259,7 +259,7 @@ fn notification(t: Todo, host: &str) -> ForgeNotification {
         reason: reason(&t.action_name),
         url,
         updated_at: t.created_at,
-        author: t.author.map(|a| Actor { login: a.username, avatar_url: a.avatar_url }),
+        author: t.author.map(|a| Actor { login: a.username, avatar_url: a.avatar_url, ..Default::default() }),
         unread: t.state == "pending",
     }
 }
