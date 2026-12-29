@@ -749,13 +749,19 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         if (submit) tab.Terminal?.Write("\r");
     }
 
-    public ClaudeTab? SendTo(SessionChoice choice, string text)
+    public async Task<ClaudeTab?> SendTo(SessionChoice choice, string text, Func<bool>? wanted = null)
     {
         var tab = choice.Tab is { } open && Tabs.Contains(open) ? open : null;
         if (choice.Past is { } past)
         {
             tab = TabForSession(past.Id);
-            if (tab is null && Directory.Exists(past.Cwd)) tab = Resume(past, kind: ClaudeTabKind.Chat, mode: SessionDestinations.LastMode(past.File));
+            if (tab is null)
+            {
+                var account = ConfigDirFor(past.ProfileId);
+                var (exists, mode) = await Task.Run(() => Directory.Exists(past.Cwd) ? (true, SessionDestinations.LastMode(past.File)) : (false, null));
+                if (wanted?.Invoke() == false || ConfigDirFor(past.ProfileId) != account) return null;
+                tab = TabForSession(past.Id) ?? (exists ? Resume(past, kind: ClaudeTabKind.Chat, mode: mode) : null);
+            }
         }
         if (tab?.Chat is null) return null;
         SelectedTab = tab;

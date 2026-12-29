@@ -206,6 +206,7 @@ public static class ClaudeLauncher
 
     public static void Launch(string prompt, string folder, ClaudeTarget target, ClaudePermissionMode mode, string sessionName, string? resumeId, string? configDir, Action<string> copy)
     {
+        prompt = LineBreaks.Normalize(prompt);
         if (target == ClaudeTarget.Copy)
         {
             copy(prompt);
@@ -275,6 +276,7 @@ public static class ClaudeLauncher
 
     public static string FitCommandLine(string prompt, string? directory = null)
     {
+        prompt = LineBreaks.Normalize(prompt);
         if (Proc.QuoteArg(prompt).Length <= MaxCommandLinePrompt) return prompt;
         var dir = directory ?? Path.Combine(Path.GetTempPath(), "PullYard", "prompts");
         System.IO.Directory.CreateDirectory(dir);

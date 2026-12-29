@@ -767,6 +767,7 @@
   <data name="JiraImplement_Project" xml:space="preserve"><value>Project</value></data>
   <data name="JiraImplement_Prompt" xml:space="preserve"><value>Prompt</value></data>
   <data name="JiraImplement_Recent" xml:space="preserve"><value>Recent projects</value></data>
+  <data name="JiraImplement_SignedOut" xml:space="preserve"><value>You signed out before the session started. The new worktree stays in {0}.</value></data>
   <data name="JiraImplement_Start" xml:space="preserve"><value>Start session</value></data>
   <data name="JiraImplement_StartTip" xml:space="preserve"><value>Start session (Ctrl+Enter)</value></data>
   <data name="JiraImplement_Template" xml:space="preserve"><value>Template</value></data>

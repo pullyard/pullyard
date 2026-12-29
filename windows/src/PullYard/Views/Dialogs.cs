@@ -462,7 +462,7 @@ public static class Dialogs
         title.TextChanged += (_, _) => Validate();
         body.TextChanged += (_, _) => Validate();
         Validate();
-        d.PrimaryButtonClick += async (_, args) => await RunWhileOpen(d, () => model.Edit(title.Text, body.Text == opened ? pr.Body : body.Text.ReplaceLineEndings("\n")), args);
+        d.PrimaryButtonClick += async (_, args) => await RunWhileOpen(d, () => model.Edit(title.Text, body.Text == opened ? pr.Body : body.Text), args);
         await ShowAsync(d);
     }
 
@@ -1446,9 +1446,26 @@ public static class Dialogs
             d.Hide();
         }
 
-        void SendToExisting(string prompt)
+        async Task SendToExisting(string prompt)
         {
-            if (destination.Send(prompt) is not { } tab) return;
+            launching = true;
+            Validate();
+            ClaudeTab? sent;
+            try
+            {
+                sent = await destination.Send(prompt);
+            }
+            catch (Exception e)
+            {
+                error.Text = e.Message;
+                return;
+            }
+            finally
+            {
+                launching = false;
+                Validate();
+            }
+            if (sent is not { } tab) return;
             if (ci) model.CiFix = new CiFixLaunch(ClaudeTarget.App, tab, pr.HeadRefOid, DateTimeOffset.Now);
             RecordReviewFix(ClaudeTarget.App);
             var owner = tab.Profile?.Id ?? ClaudeProfiles.DefaultId;
@@ -1464,7 +1481,7 @@ public static class Dialogs
             error.Text = "";
             if (destination.Existing)
             {
-                SendToExisting(prompt);
+                await SendToExisting(prompt);
                 return;
             }
             var t = Target();

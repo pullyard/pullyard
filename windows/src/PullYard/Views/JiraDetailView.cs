@@ -332,7 +332,7 @@ public sealed class JiraDetailDialog : Grid, IJiraFieldHost
         public JiraImplementView? Form { get; set; }
 
         public bool Locked => Moving || Saving is not null || JiraMove.IsRunning(Issue);
-        public bool HasDraft => Editor?.Changed == true;
+        public bool HasDraft => Editor?.Changed == true || Form?.Changed == true;
         public bool Loaded => Detail?.State == JiraDetailState.Loaded;
         public bool NoAccess => Detail?.State == JiraDetailState.NoAccess;
         public bool Failed => Detail?.State == JiraDetailState.Failed;
@@ -538,25 +538,31 @@ public sealed class JiraDetailDialog : Grid, IJiraFieldHost
         else Close();
     }
 
-    private void AskDiscard(Action leave)
+    private void AskDiscard(Action leave, Entry? starting = null)
     {
         var from = shown;
-        var whole = !trail.CanGoBack || leave == Close;
+        var whole = starting is not null || !trail.CanGoBack || leave == Close;
         Page? page = null;
         void Stay()
         {
             ClosePage(page!);
             discard = null;
-            from.Editor?.FocusText();
+            if (from.Editor is { } editor) editor.FocusText();
+            else if (starting is null && from.Form?.Changed == true && !BlocksImplement(from)) OpenImplement(from);
         }
         var title = Ui.Text(L.T("Jira_DiscardChanges", "Discard your changes?"), 17, "text", FontWeights.SemiBold, wrap: true);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         var keepEditing = Ui.Button(L.T("Jira_KeepEditing", "Keep Editing"), Stay, accent: true);
         var drop = Ui.Button(L.T("Jira_Discard", "Discard"), () =>
         {
-            foreach (var entry in entries.Values.Distinct().Where(e => whole || ReferenceEquals(e, from))) entry.Editor = null;
+            foreach (var entry in entries.Values.Distinct().Where(e => whole || ReferenceEquals(e, from)))
+            {
+                entry.Editor = null;
+                if (!ReferenceEquals(entry, starting)) entry.Form = null;
+            }
             ClosePage(page!);
             discard = null;
+            if (starting is not null) Refresh(from, RenderFields);
             leave();
         });
         page = discard = new Page(Ui.V(16, title, Ui.H(8, drop, keepEditing)), Stay, () => keepEditing.Focus(FocusState.Programmatic), title.Text);
@@ -920,9 +926,16 @@ public sealed class JiraDetailDialog : Grid, IJiraFieldHost
         if (target is not { IsEnabled: true } || !target.Focus(FocusState.Programmatic)) FocusAnchor();
     }
 
+    private bool BlocksImplement(Entry entry) => entries.Values.Any(e => e.Editor?.Changed == true || (!ReferenceEquals(e, entry) && e.HasDraft));
+
     private void OpenImplement(Entry entry)
     {
         if (closing || !entry.Loaded || pages.Count > 0) return;
+        if (BlocksImplement(entry))
+        {
+            AskDiscard(() => OpenImplement(entry), entry);
+            return;
+        }
         Page? page = null;
         void Return() => ClosePage(page!);
         entry.Form ??= new JiraImplementView(entry.Issue);

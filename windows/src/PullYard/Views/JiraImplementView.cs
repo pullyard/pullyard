@@ -67,6 +67,8 @@ public sealed class JiraImplementView : Grid
 
     public bool Starting { get; private set; }
 
+    public bool Changed => Written != filled;
+
     public JiraImplementView(JiraIssue issue)
     {
         this.issue = issue;
@@ -376,7 +378,7 @@ public sealed class JiraImplementView : Grid
         Show(null);
         if (existing)
         {
-            SendTo(Target!);
+            await SendTo(Target!);
             return;
         }
         if (!JiraImplement.IsFolder(folder))
@@ -392,11 +394,16 @@ public sealed class JiraImplementView : Grid
         var name = JiraImplement.SessionName(issue);
         var profile = (accounts.SelectedItem as ComboBoxItem)?.Tag as string;
         var work = chosen;
+        SessionWorktree? created = null;
         Starting = true;
         Sync();
         try
         {
-            if (separate) work = (await Task.Run(() => SessionWorktrees.Create(chosen, name))).WorkFolder;
+            if (separate)
+            {
+                created = await Task.Run(() => SessionWorktrees.Create(chosen, name));
+                work = created.WorkFolder;
+            }
         }
         catch (Exception e)
         {
@@ -406,34 +413,55 @@ public sealed class JiraImplementView : Grid
             start.Focus(FocusState.Programmatic);
             return;
         }
-        if (AppViewModel.Shared.Phase != Phase.LoggedIn) return;
+        if (AppViewModel.Shared.Phase != Phase.LoggedIn)
+        {
+            Starting = false;
+            Sync();
+            if (created is null) return;
+            var left = L.F("JiraImplement_SignedOut", "You signed out before the session started. The new worktree stays in {0}.", created.Path);
+            Show(left);
+            ShellView.Toast(left, true);
+            return;
+        }
         settings.Set(JiraImplement.FolderKey(issue), chosen);
         if (profile is not null) settings.Set(JiraImplement.ProfileKey, profile);
         if (offered) settings.Set(JiraImplement.WorktreeKey, separate);
         JiraImplement.SaveMode(settings, with);
         workspace.NewSession(work, JiraImplement.Final(text, separate), name, with, ClaudeTabKind.Chat, profile);
+        if (created?.Warning is { } warning) ShellView.Toast(WorktreeDialogs.HookText(warning), true);
         Done(profile ?? ClaudeProfiles.Shared.ActiveId);
     }
 
-    private void SendTo(JiraDestination to)
+    private async Task SendTo(JiraDestination to)
     {
-        var tab = to.Tab is { } open && workspace.Tabs.Contains(open) ? open : null;
-        if (to.Session is { } past && JiraImplement.IsFolder(past.Cwd)) tab = workspace.Resume(past, kind: ClaudeTabKind.Chat, mode: SessionDestinations.LastMode(past.File));
-        if (tab?.Chat is null)
+        Starting = true;
+        Sync();
+        ClaudeTab? tab;
+        try
         {
+            tab = await workspace.SendTo(new SessionChoice(to.Tab, to.Session), Written, () => AppViewModel.Shared.Phase == Phase.LoggedIn);
+        }
+        catch (Exception e)
+        {
+            Starting = false;
+            Sync();
+            Show(e.Message);
+            return;
+        }
+        if (tab is null)
+        {
+            Starting = false;
             Show(L.T("JiraImplement_CannotSend", "That session can’t receive prompts. Pick a chat session."));
             FillSessions();
             Sync();
             return;
         }
-        Starting = true;
-        workspace.SelectedTab = tab;
-        workspace.Send(Written, tab);
         Done(to.Session is { } session ? ClaudeWorkspace.OwnerId(session) : tab.Profile?.Id ?? ClaudeProfiles.DefaultId);
     }
 
     private void Done(string profile)
     {
+        filled = Written;
         if (workspace.AccountFilter is { } filter && filter != profile) workspace.AccountFilter = profile;
         AppViewModel.Shared.Section = Section.Claude;
         OnStarted();

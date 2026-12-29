@@ -101,7 +101,7 @@ public sealed class SessionMatchTests : WorktreeSandbox
     }
 
     [Fact]
-    public void SendingQueuesInABusySessionAndLeavesItsAccountAndModeAlone()
+    public async Task SendingQueuesInABusySessionAndLeavesItsAccountAndModeAlone()
     {
         var workspace = new ClaudeWorkspace();
         var tab = new ClaudeTab("/code/repo", ClaudeTabKind.Chat, "t", "s1", copy, "/accounts/work");
@@ -115,7 +115,7 @@ public sealed class SessionMatchTests : WorktreeSandbox
         chat.PermissionMode = "plan";
         chat.ModelValue = "opus";
         workspace.Tabs.Add(tab);
-        Assert.Same(tab, workspace.SendTo(new SessionChoice(tab, null), "fix it"));
+        Assert.Same(tab, await workspace.SendTo(new SessionChoice(tab, null), "fix it"));
         Assert.Empty(sent);
         Assert.Single(chat.QueuedIds);
         Assert.Same(tab, workspace.SelectedTab);
@@ -123,23 +123,45 @@ public sealed class SessionMatchTests : WorktreeSandbox
         Assert.Single(workspace.Tabs);
         chat.CancelQueued(chat.QueuedIds[0]);
         chat.Busy = false;
-        workspace.SendTo(new SessionChoice(null, Session("s1", "/code/repo", 1)), "again");
+        await workspace.SendTo(new SessionChoice(null, Session("s1", "/code/repo", 1)), "again");
         Assert.Equal("user", Assert.Single(sent).Str("type"));
         Assert.Single(workspace.Tabs);
     }
 
     [Fact]
-    public void SessionsThatCannotReceiveAreRefused()
+    public async Task SessionsThatCannotReceiveAreRefused()
     {
         var workspace = new ClaudeWorkspace();
         var terminal = Tab("/code/repo", ClaudeTabKind.Terminal, "s1");
         workspace.Tabs.Add(terminal);
-        Assert.Null(workspace.SendTo(new SessionChoice(terminal, null), "x"));
-        Assert.Null(workspace.SendTo(new SessionChoice(null, Session("s1", "/code/repo", 1)), "x"));
-        Assert.Null(workspace.SendTo(new SessionChoice(Tab("/code/repo"), null), "x"));
-        Assert.Null(workspace.SendTo(new SessionChoice(null, Session("s2", Path.Combine(Root, "gone"), 1)), "x"));
+        Assert.Null(await workspace.SendTo(new SessionChoice(terminal, null), "x"));
+        Assert.Null(await workspace.SendTo(new SessionChoice(null, Session("s1", "/code/repo", 1)), "x"));
+        Assert.Null(await workspace.SendTo(new SessionChoice(Tab("/code/repo"), null), "x"));
+        Assert.Null(await workspace.SendTo(new SessionChoice(null, Session("s2", Path.Combine(Root, "gone"), 1)), "x"));
         Assert.Single(workspace.Tabs);
         Assert.Null(workspace.SelectedTab);
+    }
+
+    [Fact]
+    public async Task APastSessionIsNotOpenedAfterTheChoiceChangedOrTwice()
+    {
+        Directory.CreateDirectory(Root);
+        var past = new SessionChoice(null, Session("s1", Root, 1));
+        var workspace = new ClaudeWorkspace();
+        Assert.Null(await workspace.SendTo(past, "x", () => false));
+        Assert.Empty(workspace.Tabs);
+        var open = Tab(Root, id: "s1");
+        var sent = 0;
+        open.Chat!.Ledger = null;
+        open.Chat.Transport = o => { sent += o.Str("type") == "user" ? 1 : 0; return true; };
+        open.Chat.Running = true;
+        Assert.Same(open, await workspace.SendTo(past, "x", () =>
+        {
+            workspace.Tabs.Add(open);
+            return true;
+        }));
+        Assert.Equal(1, sent);
+        Assert.Single(workspace.Tabs);
     }
 
     [Fact]

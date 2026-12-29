@@ -355,12 +355,12 @@ public sealed partial class ChatSession : ObservableObject
         settleTimer = null;
     }
 
-    private void Settle()
+    private void Settle(TimeSpan delay)
     {
         StopSettling();
         settling = true;
         var turn = settleTurn;
-        settleTimer = Schedule(SendNow.SettleDelay, () => Ui(() =>
+        settleTimer = Schedule(delay, () => Ui(() =>
         {
             if (settling && turn == settleTurn) FinishTurn();
         }));
@@ -479,7 +479,7 @@ public sealed partial class ChatSession : ObservableObject
     public void Send(string text, IReadOnlyList<ChatImage>? images = null)
     {
         images ??= Array.Empty<ChatImage>();
-        var trimmed = text.Trim();
+        var trimmed = LineBreaks.Normalize(text).Trim();
         if (trimmed.Length == 0 && images.Count == 0) return;
         LastActivity = DateTimeOffset.Now;
         var id = Guid.NewGuid().ToString();
@@ -677,6 +677,7 @@ public sealed partial class ChatSession : ObservableObject
         switch (o.Str("subtype"))
         {
             case "init":
+                if (settling && o.Str("parent_tool_use_id") is null) Settle(SendNow.NewTurnDelay);
                 if (o.Str("session_id") is { } sid && sid != SessionId)
                 {
                     SessionId = sid;
@@ -935,7 +936,7 @@ public sealed partial class ChatSession : ObservableObject
         }
         Control("get_context_usage", new JsonObject());
         TrimItems();
-        if (waits && !BudgetPaused) Settle();
+        if (waits && !BudgetPaused) Settle(SendNow.SettleDelay);
         else FinishTurn();
     }
 

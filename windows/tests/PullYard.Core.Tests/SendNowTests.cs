@@ -17,6 +17,7 @@ public sealed class SendNowTests
 
     private readonly List<JsonObject> sent = new();
     private readonly List<Pending> timers = new();
+    private readonly List<double> delays = new();
     private bool delivers = true;
     private bool auto;
     private int finished;
@@ -34,7 +35,8 @@ public sealed class SendNowTests
         };
         chat.Schedule = (delay, fire) =>
         {
-            Assert.Equal(TimeSpan.FromSeconds(1.5), delay);
+            Assert.Equal(delays.Count == 0 ? 1.5 : delay.TotalSeconds, delay.TotalSeconds);
+            delays.Add(delay.TotalSeconds);
             timers.Add(new Pending(fire));
             return timers[^1];
         };
@@ -110,6 +112,45 @@ public sealed class SendNowTests
         Assert.True(chat.Busy);
         Assert.Equal(0, finished);
         chat.Consume(Result);
+        Assert.False(chat.Busy);
+        Assert.Equal(1, finished);
+    }
+
+    [Fact]
+    public void ANewTurnThatStartsSlowlyKeepsTheSessionBusy()
+    {
+        const string init = """{"type":"system","subtype":"init","session_id":"s"}""";
+        var chat = Busy("a", "b");
+        chat.SendQueuedNow(chat.QueuedIds[0]);
+        chat.Consume(Result);
+        chat.Consume(init);
+        Assert.Equal(new[] { 1.5, 20 }, delays);
+        Assert.True(timers[0].Cancelled);
+        timers[0].Fire();
+        Assert.True(chat.Busy);
+        Assert.Equal((0, 2), (finished, sent.Count));
+        chat.Consume(Stream);
+        Assert.True(timers[1].Cancelled);
+        timers[1].Fire();
+        Assert.True(chat.Busy);
+        Assert.Equal((0, 2), (finished, sent.Count));
+        chat.Consume(Result);
+        Assert.Equal("b", Text(2));
+        chat.Consume(Result);
+        Assert.False(chat.Busy);
+        Assert.Equal((1, 2), (finished, timers.Count));
+    }
+
+    [Fact]
+    public void ANewTurnThatNeverAnswersStillFinishes()
+    {
+        var chat = Busy("a");
+        chat.Consume("""{"type":"system","subtype":"init","session_id":"s"}""");
+        Assert.Empty(timers);
+        chat.SendQueuedNow(chat.QueuedIds[0]);
+        chat.Consume(Result);
+        chat.Consume("""{"type":"system","subtype":"init","session_id":"s"}""");
+        timers[1].Fire();
         Assert.False(chat.Busy);
         Assert.Equal(1, finished);
     }

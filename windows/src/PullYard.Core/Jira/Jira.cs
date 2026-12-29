@@ -370,7 +370,7 @@ public sealed partial class JiraClient
         req.Headers.Accept.ParseAdd("application/json");
         req.Headers.TryAddWithoutValidation("X-Atlassian-Token", "no-check");
         req.Headers.UserAgent.ParseAdd(AppInfo.UserAgent);
-        if (body is not null) req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        if (body is not null) req.Content = new StringContent(LineBreaks.Payload(body), Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
         var data = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         var status = (int)response.StatusCode;

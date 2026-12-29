@@ -7,6 +7,7 @@ public static class SendNow
 {
     public const string Note = "[The user sent this while you were working. It is high priority: read it now and apply it from your very next step. Keep going with the task unless it tells you to stop or change course.]";
     public static readonly TimeSpan SettleDelay = TimeSpan.FromSeconds(1.5);
+    public static readonly TimeSpan NewTurnDelay = TimeSpan.FromSeconds(20);
     private const int CutNoteLength = 40;
 
     public static string Wrap(string text) => text.Length == 0 ? Note : Note + "\n\n" + text;

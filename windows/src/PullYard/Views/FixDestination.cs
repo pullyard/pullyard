@@ -38,6 +38,10 @@ public sealed class FixDestination : StackPanel
     private bool lost;
     private bool filling;
     private bool detached;
+    private bool loaded;
+    private bool loading;
+    private bool again;
+    private bool sending;
 
     internal static FixDestination? Last { get; private set; }
 
@@ -90,13 +94,29 @@ public sealed class FixDestination : StackPanel
     public void Use(string? folder)
     {
         match = new SessionMatch(folder, repo.Name);
+        past = new();
+        loaded = false;
+        if (!picked && Choice?.Past is not null) Choice = null;
         Refresh();
     }
 
-    public ClaudeTab? Send(string text)
+    public async Task<ClaudeTab?> Send(string text)
     {
+        if (sending) return null;
         Refresh();
-        if (Choice is { } to && workspace.SendTo(to, text) is { } tab) return tab;
+        if (Choice is { } to)
+        {
+            sending = true;
+            try
+            {
+                if (await workspace.SendTo(to, text, () => !detached && AppViewModel.Shared.Phase == Phase.LoggedIn && Choice?.Key == to.Key) is { } tab) return tab;
+            }
+            finally
+            {
+                sending = false;
+            }
+            if (detached) return null;
+        }
         Choice = null;
         picked = true;
         lost = true;
@@ -137,7 +157,7 @@ public sealed class FixDestination : StackPanel
     {
         if (detached || !existing) return;
         open = SessionDestinations.Open(workspace.Tabs, match);
-        past = SessionDestinations.Past(workspace.Tabs, workspace.Projects, match);
+        past = past.Where(c => workspace.TabForSession(c.Past!.Id) is null).ToList();
         foreach (var tab in watched.Where(t => !workspace.Tabs.Contains(t)).ToList())
         {
             tab.PropertyChanged -= OnTab;
@@ -145,13 +165,54 @@ public sealed class FixDestination : StackPanel
         }
         foreach (var tab in workspace.Tabs)
             if (watched.Add(tab)) tab.PropertyChanged += OnTab;
-        if (picked)
+        Settle();
+        LoadPast().Forget();
+    }
+
+    private async Task LoadPast()
+    {
+        again = true;
+        if (loading) return;
+        loading = true;
+        try
+        {
+            while (again && !detached && existing)
+            {
+                again = false;
+                var wanted = match;
+                var tabs = workspace.Tabs.ToList();
+                var projects = workspace.Projects;
+                List<SessionChoice> found;
+                try
+                {
+                    found = await Task.Run(() => SessionDestinations.Past(tabs, projects, wanted));
+                }
+                catch (Exception e)
+                {
+                    ErrorLog.Write(e, "past sessions check failed");
+                    found = new();
+                }
+                if (detached || !ReferenceEquals(wanted, match)) continue;
+                past = found.Where(c => workspace.TabForSession(c.Past!.Id) is null).ToList();
+                loaded = true;
+                Settle();
+            }
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void Settle()
+    {
+        if (picked && (loaded || Choice?.Past is null))
         {
             var kept = SessionDestinations.Keep(Choice, open, past);
             lost |= Choice is not null && kept is null;
             Choice = kept;
         }
-        else
+        else if (!picked && loaded)
         {
             Choice = SessionDestinations.Preselect(Choice, open, past, match);
         }
@@ -161,7 +222,7 @@ public sealed class FixDestination : StackPanel
 
     private void Fill()
     {
-        var next = string.Join('\n', open.Concat(past).Select(c => $"{c.Key}\t{c.Title}\t{c.Folder}").Prepend($"{workspace.LoadingProjects}\t{open.Count}"));
+        var next = string.Join('\n', open.Concat(past).Select(c => $"{c.Key}\t{c.Title}\t{c.Folder}").Prepend($"{workspace.LoadingProjects || !loaded}\t{open.Count}"));
         if (next == shown)
         {
             filling = true;
@@ -180,7 +241,7 @@ public sealed class FixDestination : StackPanel
         rows.Children.Clear();
         if (open.Count + past.Count == 0)
         {
-            rows.Children.Add(workspace.LoadingProjects
+            rows.Children.Add(workspace.LoadingProjects || !loaded
                 ? Ui.H(8, Ui.Spinner(14), Ui.Text(L.T("Fix_LoadingSessions", "Loading sessions…"), 13, "muted"))
                 : Ui.Text(L.T("Fix_NoSessions", "No open agent sessions and no past sessions for this repository"), 13, "dim", wrap: true));
         }

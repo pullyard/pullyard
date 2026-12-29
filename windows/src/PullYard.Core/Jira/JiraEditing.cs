@@ -123,7 +123,7 @@ public static class JiraEditRules
 
     public static bool SameText(string a, string b) => Lines(a) == Lines(b);
 
-    public static string Lines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
+    public static string Lines(string text) => LineBreaks.Normalize(text);
 }
 
 public sealed partial class JiraClient
