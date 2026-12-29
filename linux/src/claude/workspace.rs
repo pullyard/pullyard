@@ -561,6 +561,9 @@ impl Workspace {
 
     pub fn sleep_all(&self) {
         for t in self.tabs.borrow().iter() {
+            if let Some(c) = &t.chat {
+                c.cancel_start();
+            }
             if t.running() && t.state() != TabState::Working && t.state() != TabState::Waiting {
                 t.sleep_now();
             }
@@ -643,13 +646,13 @@ impl Workspace {
         !self.missing.borrow().contains(&s.cwd)
     }
 
-    pub async fn mode_of_past(&self, s: &SessionInfo) -> Option<ClaudeMode> {
+    pub async fn mode_of_past(&self, s: &SessionInfo) -> Option<String> {
         let (folder, file) = (s.cwd.clone(), s.file.clone());
         let found = crate::rt::blocking(move || Path::new(&folder).is_dir().then(|| sessions::last_mode(&file))).await;
         match found {
             Some(last) => {
                 self.missing.borrow_mut().remove(&s.cwd);
-                Some(sessions::mode_to_resume(last, self.mode()))
+                Some(sessions::mode_to_send_into(last.as_deref(), self.mode().key()))
             }
             None => {
                 self.missing.borrow_mut().insert(s.cwd.clone());
@@ -725,7 +728,10 @@ impl Workspace {
         let config_dir = accounts::tab_config_dir(profile_id);
         if kind == TabKind::Chat {
             let tab = self.make_tab(folder, TabKind::Chat, &title, "", config_dir);
-            self.start_chat(&tab, None, false, prompt, mode);
+            if let Some(c) = tab.chat.as_ref().filter(|_| mode.is_some()) {
+                c.keep_mode();
+            }
+            self.start_chat(&tab, prompt, mode.unwrap_or_else(|| self.mode()).key());
             return tab;
         }
         let session_id = uuid::Uuid::new_v4().to_string().to_lowercase();
@@ -739,7 +745,9 @@ impl Workspace {
         self.resume_in(s, fork, kind, None)
     }
 
-    pub fn resume_in(self: &Rc<Self>, s: &SessionInfo, fork: bool, kind: Option<TabKind>, mode: Option<ClaudeMode>) -> Rc<Tab> {
+    pub fn resume_in(self: &Rc<Self>, s: &SessionInfo, fork: bool, kind: Option<TabKind>, mode: Option<String>) -> Rc<Tab> {
+        let open = self.tab_for_session(&s.id).filter(|_| fork).and_then(|t| t.chat.clone());
+        let shown = open.and_then(|c| c.known_mode());
         if !fork {
             if let Some(open) = self.tab_for_session(&s.id) {
                 self.select(open.id);
@@ -751,14 +759,17 @@ impl Workspace {
         if kind == TabKind::Chat {
             if let Some(c) = &tab.chat {
                 c.load_history(&s.file, 600);
+                if shown.is_some() {
+                    c.keep_mode();
+                }
             }
-            self.start_chat(&tab, Some(s.id.clone()), fork, None, mode);
+            self.resume_chat(&tab, &s.id, fork, Some(&s.file), shown.or(mode));
         } else {
             let mut args = vec!["--resume".to_string(), s.id.clone()];
             if fork {
                 args.push("--fork-session".into());
             }
-            self.launch_terminal(&tab, args, mode);
+            self.launch_terminal(&tab, args, None);
         }
         tab
     }
@@ -792,10 +803,11 @@ impl Workspace {
         tab.kill_terminal();
         let title = tab.title.borrow().clone();
         let c = self.make_tab(&tab.folder, TabKind::Chat, &title, &sid, tab.config_dir.clone());
-        if let (Some(file), Some(chat)) = (self.session_file(&sid), &c.chat) {
-            chat.load_history(&file, 600);
+        let file = self.session_file(&sid);
+        if let (Some(file), Some(chat)) = (&file, &c.chat) {
+            chat.load_history(file, 600);
         }
-        self.start_chat(&c, Some(sid), false, None, None);
+        self.resume_chat(&c, &sid, false, file.as_deref(), None);
         self.tabs.borrow_mut().retain(|x| x.id != tab.id);
         self.set_selected(Some(c.id));
         self.emit(WsEvent::Tabs);
@@ -814,7 +826,12 @@ impl Workspace {
                 }
             } else {
                 let sid = tab.session_id.borrow().clone();
-                self.start_chat(tab, if sid.is_empty() { None } else { Some(sid) }, false, None, None);
+                let picked = tab.chat.as_ref().and_then(|c| c.chosen_mode());
+                if sid.is_empty() {
+                    self.start_chat(tab, None, picked.as_deref().unwrap_or(self.mode().key()));
+                } else {
+                    self.resume_chat(tab, &sid, false, self.session_file(&sid).as_deref(), picked);
+                }
             }
         } else {
             tab.terminal_sleeping.set(false);
@@ -842,18 +859,29 @@ impl Workspace {
     pub fn continue_edited(self: &Rc<Self>, tab: &Rc<Tab>, info: Option<SessionInfo>, prompt: String) -> Rc<Tab> {
         let title = tab.title.borrow().clone();
         let index = self.tabs.borrow().iter().position(|t| t.id == tab.id);
+        let shown = tab.chat.as_ref().and_then(|c| c.known_mode());
         let new = match info {
             Some(mut info) => {
                 info.title = title.clone();
-                let new = self.resume(&info, false, Some(TabKind::Chat));
+                let new = self.resume_in(&info, false, Some(TabKind::Chat), shown.clone());
                 if let Some(c) = &new.chat {
+                    if shown.is_some() {
+                        c.keep_mode();
+                    }
                     c.items.borrow_mut().retain(|i| i.id() != "nresumed");
                     c.changed.emit(&super::chat::Event::Reset);
                     c.send(&prompt, vec![]);
                 }
                 new
             }
-            None => self.new_session_as(&tab.folder, Some(prompt), Some(title.clone()), None, Some(TabKind::Chat), tab.profile().map(|p| p.id).as_deref()),
+            None => {
+                let new = self.make_tab(&tab.folder, TabKind::Chat, &title, "", accounts::tab_config_dir(tab.profile().map(|p| p.id).as_deref()));
+                if let Some(c) = new.chat.as_ref().filter(|_| shown.is_some()) {
+                    c.keep_mode();
+                }
+                self.start_chat(&new, Some(prompt), shown.as_deref().unwrap_or(self.mode().key()));
+                new
+            }
         };
         *new.title.borrow_mut() = title;
         if let Some(c) = &tab.chat {
@@ -883,8 +911,11 @@ impl Workspace {
         if let (Some(old), Some(chat)) = (&from.chat, &new.chat) {
             let model = Some(old.model_value.borrow().clone()).filter(|m| !m.is_empty() && m != "default");
             let effort = old.effort.borrow().clone();
-            let mode = ClaudeMode::from_key(&old.permission_mode.borrow()).unwrap_or(ClaudeMode::Standard);
-            self.start_chat_with(&new, None, false, None, mode, model.unwrap_or_default(), effort);
+            let mode = old.permission_mode.borrow().clone();
+            if old.chosen_mode().is_some() {
+                chat.keep_mode();
+            }
+            self.start_chat_with(&new, None, false, None, &mode, model.unwrap_or_default(), effort);
             if !draft.0.is_empty() || !draft.1.is_empty() {
                 *chat.draft.borrow_mut() = Some(draft.0);
                 *chat.draft_images.borrow_mut() = draft.1;
@@ -960,12 +991,20 @@ impl Workspace {
         t.grab_focus();
     }
 
-    fn start_chat(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, mode: Option<ClaudeMode>) {
-        self.start_chat_with(tab, resume, fork, prompt, mode.unwrap_or_else(|| self.mode()), self.model_value(), self.effort());
+    fn start_chat(self: &Rc<Self>, tab: &Rc<Tab>, prompt: Option<String>, mode: &str) {
+        self.start_chat_with(tab, None, false, prompt, mode, self.model_value(), self.effort());
+    }
+
+    fn resume_chat(self: &Rc<Self>, tab: &Rc<Tab>, session: &str, fork: bool, file: Option<&Path>, mode: Option<String>) {
+        if let (Some(chat), Some(file), None) = (&tab.chat, file, &mode) {
+            chat.find_mode(file);
+        }
+        let mode = mode.unwrap_or_else(|| self.mode().key().to_string());
+        self.start_chat_with(tab, Some(session.to_string()), fork, None, &mode, self.model_value(), self.effort());
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn start_chat_with(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, m: ClaudeMode, model: String, effort: String) {
+    fn start_chat_with(self: &Rc<Self>, tab: &Rc<Tab>, resume: Option<String>, fork: bool, prompt: Option<String>, mode: &str, model: String, effort: String) {
         let Some(chat) = tab.chat.clone() else { return };
         let wt = Rc::downgrade(tab);
         let ws = Rc::downgrade(self);
@@ -1008,7 +1047,7 @@ impl Workspace {
             fork,
             if model.is_empty() { None } else { Some(model) },
             if effort.is_empty() { None } else { Some(effort) },
-            if m == ClaudeMode::Standard { None } else { Some(m.key().to_string()) },
+            Some(mode.to_string()),
             prompt,
         );
     }

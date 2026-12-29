@@ -66,15 +66,18 @@ pub fn missing_folders(projects: &[Project], exists: impl Fn(&str) -> bool) -> H
     folders.into_iter().filter(|f| !exists(f)).map(str::to_string).collect()
 }
 
-pub fn last_mode(file: &Path) -> Option<ClaudeMode> {
+const MODES: [&str; 6] = ["plan", "dontAsk", "default", "acceptEdits", "auto", "bypassPermissions"];
+
+pub fn last_mode(file: &Path) -> Option<String> {
     let mut lines = BufReader::new(std::fs::File::open(file).ok()?);
     let mut line = vec![];
     let mut mode = None;
     while lines.read_until(b'\n', &mut line).ok()? > 0 {
         if String::from_utf8_lossy(&line).contains("\"permissionMode\"") {
-            let entry = serde_json::from_slice::<Value>(&line).ok();
-            if let Some(key) = entry.as_ref().and_then(|e| e.get("permissionMode")).and_then(Value::as_str) {
-                mode = Some(ClaudeMode::from_key(key).unwrap_or(ClaudeMode::Standard));
+            let entry = serde_json::from_slice::<Value>(&line).unwrap_or(Value::Null);
+            let aside = entry.get("isSidechain").and_then(Value::as_bool) == Some(true);
+            if let Some(key) = entry.get("permissionMode").and_then(Value::as_str).filter(|_| !aside) {
+                mode = Some(if key == "manual" { "default" } else { key }.to_string());
             }
         }
         line.clear();
@@ -82,8 +85,16 @@ pub fn last_mode(file: &Path) -> Option<ClaudeMode> {
     mode
 }
 
-pub fn mode_to_resume(last: Option<ClaudeMode>, preferred: ClaudeMode) -> ClaudeMode {
-    last.unwrap_or(if preferred == ClaudeMode::Plan { ClaudeMode::Plan } else { ClaudeMode::Standard })
+pub fn stricter_mode(own: &str, preferred: &str) -> String {
+    let place = |mode: &str| MODES.iter().position(|m| *m == mode);
+    match (place(own), place(preferred)) {
+        (Some(a), Some(b)) if a < b => own.to_string(),
+        _ => preferred.to_string(),
+    }
+}
+
+pub fn mode_to_send_into(last: Option<&str>, preferred: &str) -> String {
+    stricter_mode(last.filter(|m| MODES.contains(m)).unwrap_or(ClaudeMode::Standard.key()), preferred)
 }
 
 pub fn load_accounts(roots: Vec<(String, PathBuf)>) -> Vec<Project> {
@@ -419,22 +430,37 @@ mod tests {
         assert_eq!(last_mode(&file), None);
         for (text, mode) in [
             ("{\"type\":\"user\"}\n", None),
-            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"plan\"}\n{\"message\":{\"permissionMode\":\"auto\"}}\n{\"permissionMode\":\n", Some(ClaudeMode::Plan)),
-            ("{\"permissionMode\":\"plan\"}\n{\"permissionMode\":\"acceptEdits\"}", Some(ClaudeMode::AcceptEdits)),
-            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"bypassPermissions\"}\n", Some(ClaudeMode::Standard)),
+            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"plan\"}\n{\"message\":{\"permissionMode\":\"auto\"}}\n{\"permissionMode\":\n", Some("plan")),
+            ("{\"permissionMode\":\"plan\"}\n{\"permissionMode\":\"acceptEdits\"}", Some("acceptEdits")),
+            ("{\"permissionMode\":\"plan\"}\n{\"isSidechain\":true,\"permissionMode\":\"auto\"}\n", Some("plan")),
+            ("{\"permissionMode\":\"auto\"}\n{\"permissionMode\":\"manual\"}\n", Some("default")),
+            ("{\"permissionMode\":\"bypassPermissions\"}\n", Some("bypassPermissions")),
         ] {
             std::fs::write(&file, text).unwrap();
-            assert_eq!(last_mode(&file), mode, "{text}");
+            assert_eq!(last_mode(&file).as_deref(), mode, "{text}");
         }
         let _ = std::fs::remove_file(file);
     }
 
     #[test]
-    fn an_unknown_mode_is_never_looser_than_ask() {
-        assert_eq!(mode_to_resume(Some(ClaudeMode::Plan), ClaudeMode::Auto), ClaudeMode::Plan);
-        assert_eq!(mode_to_resume(Some(ClaudeMode::Auto), ClaudeMode::Plan), ClaudeMode::Auto);
-        for (preferred, mode) in [(ClaudeMode::Auto, ClaudeMode::Standard), (ClaudeMode::AcceptEdits, ClaudeMode::Standard), (ClaudeMode::Standard, ClaudeMode::Standard), (ClaudeMode::Plan, ClaudeMode::Plan)] {
-            assert_eq!(mode_to_resume(None, preferred), mode);
+    fn the_stricter_mode_wins() {
+        for (i, own) in MODES.iter().enumerate() {
+            for (j, preferred) in MODES.iter().enumerate() {
+                assert_eq!(stricter_mode(own, preferred), MODES[i.min(j)]);
+            }
+        }
+        assert_eq!(stricter_mode("new", "auto"), "auto");
+    }
+
+    #[test]
+    fn text_for_a_session_with_an_unknown_mode_is_never_sent_looser_than_ask() {
+        assert_eq!(mode_to_send_into(Some("plan"), "auto"), "plan");
+        assert_eq!(mode_to_send_into(Some("auto"), "plan"), "plan");
+        assert_eq!(mode_to_send_into(Some("auto"), "auto"), "auto");
+        for last in [None, Some("new")] {
+            for (preferred, mode) in [("auto", "default"), ("acceptEdits", "default"), ("default", "default"), ("plan", "plan")] {
+                assert_eq!(mode_to_send_into(last, preferred), mode);
+            }
         }
     }
 

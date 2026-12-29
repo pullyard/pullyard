@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
-use super::{accounts, payload, send_now, session_cost, ship, usage_ledger};
+use super::{accounts, payload, send_now, session_cost, sessions, ship, usage_ledger, ClaudeMode};
 use crate::host;
 use crate::signal::Signal;
 
@@ -341,6 +341,31 @@ fn pump(raw: mpsc::Receiver<Raw>, window: Duration, mut emit: impl FnMut(Incomin
     }
 }
 
+struct Launch {
+    resume: Option<String>,
+    fork: bool,
+    model: Option<String>,
+    effort: Option<String>,
+    prompt: Option<String>,
+}
+
+fn preferred_mode() -> String {
+    ClaudeMode::from_key(&crate::settings::read(|s| s.claude_mode.clone())).unwrap_or(ClaudeMode::Standard).key().to_string()
+}
+
+fn launch_args(resume: Option<&str>, fork: bool, model: Option<&str>, effort: Option<&str>, mode: Option<&str>) -> Vec<String> {
+    let mut args = vec!["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
+    for (name, value) in [("--model", model), ("--effort", effort), ("--permission-mode", mode), ("--resume", resume)] {
+        if let Some(value) = value {
+            args.extend([name, value]);
+        }
+    }
+    if fork && resume.is_some() {
+        args.push("--fork-session");
+    }
+    args.into_iter().map(str::to_string).collect()
+}
+
 pub struct ChatSession {
     pub folder: String,
     pub config_dir: Option<String>,
@@ -392,6 +417,12 @@ pub struct ChatSession {
     request_counter: Cell<u64>,
     intentional_stop: Cell<bool>,
     generation: Cell<u64>,
+    mode_chosen: Cell<bool>,
+    finding_mode: Cell<bool>,
+    waiting: RefCell<Option<Launch>>,
+    preferred_mode: Cell<fn() -> String>,
+    #[cfg(test)]
+    launched: RefCell<Option<Box<dyn Fn(Vec<String>)>>>,
     pub on_session_id: RefCell<Option<Rc<dyn Fn(String)>>>,
     pub on_turn_finished: RefCell<Option<Rc<dyn Fn()>>>,
     pub on_attention: RefCell<Option<Rc<dyn Fn()>>>,
@@ -541,6 +572,12 @@ impl ChatSession {
             request_counter: Cell::new(0),
             intentional_stop: Cell::new(false),
             generation: Cell::new(0),
+            mode_chosen: Cell::new(false),
+            finding_mode: Cell::new(false),
+            waiting: RefCell::new(None),
+            preferred_mode: Cell::new(preferred_mode),
+            #[cfg(test)]
+            launched: RefCell::new(None),
             on_session_id: RefCell::new(None),
             on_turn_finished: RefCell::new(None),
             on_attention: RefCell::new(None),
@@ -576,7 +613,14 @@ impl ChatSession {
         self.kill();
     }
 
+    pub fn cancel_start(&self) {
+        if self.waiting.take().is_some() {
+            self.sleeping.set(self.session_id.borrow().is_some());
+        }
+    }
+
     pub fn stop(&self) {
+        self.cancel_start();
         self.intentional_stop.set(true);
         self.kill();
     }
@@ -605,19 +649,92 @@ impl ChatSession {
         }
         let model = self.model_value.borrow().clone();
         let effort = self.effort.borrow().clone();
-        let mode = self.permission_mode.borrow().clone();
+        let shown = self.permission_mode.borrow().clone();
+        let mode = if self.mode_chosen.get() { shown } else { sessions::stricter_mode(&shown, &(self.preferred_mode.get())()) };
         self.start(
             Some(sid),
             false,
             if model == "default" || model.is_empty() { None } else { Some(model) },
             if effort.is_empty() { None } else { Some(effort) },
-            if mode == "default" { None } else { Some(mode) },
+            Some(mode),
             None,
         );
     }
 
+    pub fn known_mode(&self) -> Option<String> {
+        (self.mode_chosen.get() || !self.finding_mode.get()).then(|| self.permission_mode.borrow().clone())
+    }
+
+    pub fn chosen_mode(&self) -> Option<String> {
+        self.mode_chosen.get().then(|| self.permission_mode.borrow().clone())
+    }
+
+    pub fn keep_mode(&self) {
+        self.mode_chosen.set(true);
+    }
+
+    pub fn find_mode(self: &Rc<Self>, file: &std::path::Path) {
+        if !self.expect_mode() {
+            return;
+        }
+        let (weak, file) = (Rc::downgrade(self), file.to_path_buf());
+        crate::rt::spawn_local(async move {
+            let own = crate::rt::blocking(move || sessions::last_mode(&file)).await;
+            if let Some(me) = weak.upgrade() {
+                me.found_mode(own);
+            }
+        });
+    }
+
+    fn expect_mode(&self) -> bool {
+        if self.running.get() || self.finding_mode.replace(true) {
+            return false;
+        }
+        if !self.mode_chosen.get() {
+            *self.permission_mode.borrow_mut() = (self.preferred_mode.get())();
+        }
+        true
+    }
+
+    fn found_mode(self: &Rc<Self>, own: Option<String>) {
+        self.finding_mode.set(false);
+        if !self.mode_chosen.get() {
+            let preferred = (self.preferred_mode.get())();
+            *self.permission_mode.borrow_mut() = own.map_or(preferred.clone(), |own| sessions::stricter_mode(&own, &preferred));
+        }
+        let mode = self.permission_mode.borrow().clone();
+        if let Some(next) = self.waiting.take() {
+            self.start(next.resume, next.fork, next.model, next.effort, Some(mode), next.prompt);
+        }
+        self.emit(Event::State);
+    }
+
     pub fn start(self: &Rc<Self>, resume: Option<String>, fork: bool, model: Option<String>, effort: Option<String>, mode: Option<String>, initial_prompt: Option<String>) {
         if self.running.get() {
+            return;
+        }
+        let (model, effort) = (model.filter(|m| !m.is_empty()), effort.filter(|e| !e.is_empty()));
+        if self.finding_mode.get() {
+            if self.waiting.borrow().is_none() {
+                if let Some(sid) = resume.clone().filter(|_| !fork) {
+                    *self.session_id.borrow_mut() = Some(sid);
+                }
+                if let Some(m) = &model {
+                    *self.model_value.borrow_mut() = m.clone();
+                }
+                if let Some(e) = &effort {
+                    *self.effort.borrow_mut() = e.clone();
+                }
+                self.sleeping.set(false);
+                *self.waiting.borrow_mut() = Some(Launch { resume, fork, model, effort, prompt: initial_prompt });
+            }
+            return;
+        }
+        let mode = mode.filter(|m| !m.is_empty() && (resume.is_some() || m != ClaudeMode::Standard.key()));
+        #[cfg(test)]
+        if let Some(launched) = self.launched.borrow().as_ref() {
+            launched(launch_args(resume.as_deref(), fork, model.as_deref(), effort.as_deref(), mode.as_deref()));
+            self.running.set(true);
             return;
         }
         let Some(bin) = host::claude_binary() else {
@@ -627,29 +744,18 @@ impl ChatSession {
         };
         self.stop_settling();
         self.cost_base.set(self.total_cost.get());
-        let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        if let Some(m) = model.filter(|m| !m.is_empty()) {
-            args.extend(["--model".into(), m.clone()]);
+        let mut args = launch_args(resume.as_deref(), fork, model.as_deref(), effort.as_deref(), mode.as_deref());
+        if let Some(m) = model {
             *self.model_value.borrow_mut() = m;
         }
-        if let Some(e) = effort.filter(|e| !e.is_empty()) {
-            args.extend(["--effort".into(), e.clone()]);
+        if let Some(e) = effort {
             *self.effort.borrow_mut() = e;
         }
-        if let Some(m) = mode.filter(|m| !m.is_empty() && m != "default") {
-            args.extend(["--permission-mode".into(), m.clone()]);
+        if let Some(m) = mode {
             *self.permission_mode.borrow_mut() = m;
         }
-        if let Some(r) = resume {
-            args.extend(["--resume".into(), r.clone()]);
-            if fork {
-                args.push("--fork-session".into());
-            } else {
-                *self.session_id.borrow_mut() = Some(r);
-            }
+        if let Some(r) = resume.filter(|_| !fork) {
+            *self.session_id.borrow_mut() = Some(r);
         }
         args.extend(crate::stack::mcp::chat_args());
         let cmd = accounts::command(&bin, self.config_dir.as_deref()).args(args).cwd(&self.folder);
@@ -1093,6 +1199,7 @@ impl ChatSession {
     }
 
     pub fn set_permission_mode(&self, mode: &str) {
+        self.mode_chosen.set(true);
         let previous = self.permission_mode.replace(mode.to_string());
         let mut m = Map::new();
         m.insert("mode".into(), Value::String(mode.into()));
@@ -1939,6 +2046,101 @@ mod tests {
             })
             .collect();
         assert_eq!(notices, vec!["Couldn't change permission mode".to_string(), "Couldn't change effort: Not supported".to_string()]);
+    }
+
+    fn past(preferred: fn() -> String) -> (Rc<ChatSession>, Rc<RefCell<Vec<Vec<String>>>>) {
+        let chat = ChatSession::new("/tmp", None);
+        chat.preferred_mode.set(preferred);
+        *chat.transport.borrow_mut() = Some(Box::new(|_| false));
+        let started: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
+        let log = started.clone();
+        *chat.launched.borrow_mut() = Some(Box::new(move |args| log.borrow_mut().push(args)));
+        (chat, started)
+    }
+
+    fn resume(chat: &Rc<ChatSession>) {
+        chat.start(Some("s-1".into()), false, Some("opus".into()), None, Some("auto".into()), None);
+    }
+
+    fn mode_of(args: &[String]) -> Option<&str> {
+        args.iter().position(|a| a == "--permission-mode").map(|i| args[i + 1].as_str())
+    }
+
+    #[test]
+    fn a_past_session_waits_for_its_mode_and_starts_once() {
+        let (chat, started) = past(|| "auto".into());
+        assert!(chat.expect_mode() && !chat.expect_mode());
+        resume(&chat);
+        chat.wake();
+        resume(&chat);
+        assert!(started.borrow().is_empty() && chat.known_mode().is_none());
+        chat.found_mode(Some("plan".into()));
+        chat.wake();
+        assert_eq!(started.borrow().len(), 1);
+        assert_eq!(started.borrow()[0][11..], ["--model", "opus", "--permission-mode", "plan", "--resume", "s-1"]);
+        assert_eq!(chat.known_mode().as_deref(), Some("plan"));
+    }
+
+    #[test]
+    fn a_past_session_is_never_looser_than_the_settings() {
+        for (preferred, own, mode) in [
+            ((|| "plan".to_string()) as fn() -> String, Some("auto"), "plan"),
+            (|| "default".to_string(), Some("bypassPermissions"), "default"),
+            (|| "auto".to_string(), Some("default"), "default"),
+            (|| "auto".to_string(), None, "auto"),
+        ] {
+            let (chat, started) = past(preferred);
+            chat.expect_mode();
+            resume(&chat);
+            chat.found_mode(own.map(str::to_string));
+            assert_eq!(mode_of(&started.borrow()[0]), Some(mode));
+        }
+    }
+
+    #[test]
+    fn a_stopped_chat_does_not_start_when_its_mode_is_found() {
+        let (chat, started) = past(|| "auto".into());
+        chat.expect_mode();
+        resume(&chat);
+        chat.stop();
+        chat.found_mode(Some("plan".into()));
+        assert!(started.borrow().is_empty() && chat.sleeping.get());
+        chat.wake();
+        assert_eq!(started.borrow().len(), 1);
+        assert_eq!(started.borrow()[0][11..], ["--model", "opus", "--permission-mode", "plan", "--resume", "s-1"]);
+    }
+
+    #[test]
+    fn a_mode_picked_by_hand_wins() {
+        let (chat, started) = past(|| "default".into());
+        chat.expect_mode();
+        resume(&chat);
+        chat.set_permission_mode("auto");
+        chat.found_mode(Some("plan".into()));
+        assert_eq!(mode_of(&started.borrow()[0]), Some("auto"));
+        chat.running.set(false);
+        chat.wake();
+        assert_eq!(mode_of(&started.borrow()[1]), Some("auto"));
+    }
+
+    #[test]
+    fn a_wake_follows_stricter_settings() {
+        let (chat, started) = past(|| "default".into());
+        *chat.session_id.borrow_mut() = Some("s-1".into());
+        *chat.permission_mode.borrow_mut() = "auto".into();
+        chat.wake();
+        assert_eq!(mode_of(&started.borrow()[0]), Some("default"));
+    }
+
+    #[test]
+    fn only_a_resumed_chat_names_the_ask_mode() {
+        let (chat, started) = past(|| "auto".into());
+        let ask = || Some("default".to_string());
+        chat.start(None, false, None, None, ask(), None);
+        chat.running.set(false);
+        chat.start(Some("s-1".into()), true, None, None, ask(), None);
+        assert_eq!(mode_of(&started.borrow()[0]), None);
+        assert_eq!(started.borrow()[1][11..], ["--permission-mode", "default", "--resume", "s-1", "--fork-session"]);
     }
 
     #[test]
