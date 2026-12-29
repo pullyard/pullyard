@@ -184,6 +184,7 @@ public static class SmokeTour
             await Step("settings support", 3000);
             DiagnosticsWindow.Show();
             await Step("diagnostics", 4000);
+            await SidebarChanges();
             Finish(App.ExitCode);
         }
         catch (Exception e)
@@ -368,6 +369,41 @@ public static class SmokeTour
         await Step("all prs closed", 600);
     }
 
+    private static string Details(Exception e) => string.Join("; ", e.Data.Keys.Cast<object>().Select(k => $"{k}={e.Data[k]}")) + " " + e;
+
+    private static async Task SidebarChanges()
+    {
+        var layout = SidebarLayout.Shared;
+        var failures = 0;
+        layout.BeginPreview();
+        await Step("sidebar changes", 500);
+        for (var i = 0; i < 24; i++)
+        {
+            try
+            {
+                layout.SetHidden(Section.Prs(PRFilter.Mentioned).SidebarId(), i % 2 == 0);
+                await Task.Delay(i % 3 * 200);
+                layout.Rail = !layout.Rail;
+            }
+            catch (Exception e)
+            {
+                if (failures++ == 0) Log($"sidebar changes {i}: {Details(e)}");
+            }
+            await Task.Delay(300);
+        }
+        Log($"sidebar changes: {failures} of 24 failed");
+        try
+        {
+            layout.EndPreview();
+        }
+        catch (Exception e)
+        {
+            Log("sidebar changes end: " + Details(e));
+        }
+        await Step("sidebar changes done", 500);
+        if (failures > 0) Fail($"sidebar changes: {failures} of 24");
+    }
+
     private static async Task SidebarScreens(XamlRoot root)
     {
         var layout = SidebarLayout.Shared;
@@ -400,7 +436,7 @@ public static class SmokeTour
                 }
                 catch (Exception e)
                 {
-                    Fail($"sidebar rail {i}: " + e);
+                    Fail($"sidebar rail {i}: {Details(e)}");
                 }
                 await Step("sidebar rail again", i % 3 * 250 + 50);
                 if (i % 3 > 0 && ShellView.Current?.IsPaneOpen == layout.Rail) Fail($"sidebar rail {i}: the pane does not follow the button");

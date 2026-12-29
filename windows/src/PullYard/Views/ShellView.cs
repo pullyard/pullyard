@@ -36,6 +36,8 @@ public sealed class ShellView : Grid
     private readonly ColumnDefinition listColumn = new() { Width = new GridLength(380) };
     private readonly Dictionary<string, NavigationViewItem> navItems = new();
     private readonly Dictionary<string, string> navTitles = new();
+    private readonly List<(SidebarGroup Group, NavigationViewItemSeparator Line, NavigationViewItem Title, List<NavigationViewItem> Rows)> navSections = new();
+    private string navShape = "";
     private readonly List<(Route Route, FrameworkElement View)> stack = new();
     private readonly RouteHistory history = new();
     private static (string Text, bool IsError)? pendingToast;
@@ -111,6 +113,7 @@ public sealed class ShellView : Grid
         shownHighContrast = highContrast;
         DispatcherQueue.TryEnqueue(() =>
         {
+            navShape = "";
             BuildNavItems();
             ShowSection(force: true);
             RenderFooter();
@@ -208,7 +211,7 @@ public sealed class ShellView : Grid
             focusAfterRebuild = null;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                var items = nav.MenuItems.OfType<NavigationViewItem>().ToList();
+                var items = nav.MenuItems.OfType<NavigationViewItem>().Where(i => i.Visibility == Visibility.Visible).ToList();
                 (items.FirstOrDefault(i => KeyOf(i) == key) ?? items.FirstOrDefault())?.Focus(FocusState.Programmatic);
             });
         });
@@ -233,38 +236,64 @@ public sealed class ShellView : Grid
     {
         issuesOpen |= app.Section.Kind == SectionKind.Issues;
         groups = SidebarModel.Arranged(SidebarModel.Groups(app), layout);
+        var shown = groups.Where(g => !layout.IsSectionHidden(g.Key)).Select(g => (Group: g, Rows: g.Visible(layout))).Where(g => g.Rows.Count > 0).ToList();
+        var shape = string.Join("\n", shown.SelectMany(g => g.Rows.Select(r => $"{r.Section.Key}\t{r.Glyph}\t{layout.Name(r.Id, r.Title)}").Prepend($"{g.Group.Key}\t{g.Group.Title}\t{string.Join(",", g.Group.Ids)}")));
+        if (shape != navShape)
+        {
+            navShape = shape;
+            FillNavItems(shown);
+        }
+        ArrangeNavItems();
+        SyncNavSelection();
+        UpdateBadges();
+    }
+
+    private void FillNavItems(List<(SidebarGroup Group, IReadOnlyList<SidebarRow> Rows)> shown)
+    {
         syncingSelection = true;
         nav.SelectedItem = null;
         nav.MenuItems.Clear();
         syncingSelection = false;
         navItems.Clear();
         navTitles.Clear();
-        foreach (var group in groups)
+        navSections.Clear();
+        foreach (var (group, rows) in shown)
         {
-            var rows = group.Visible(layout);
-            if (rows.Count == 0 || layout.IsSectionHidden(group.Key)) continue;
-            var titled = group.Key != SidebarIds.TopSection;
-            if (titled && Compact) nav.MenuItems.Add(new NavigationViewItemSeparator());
-            else if (titled) nav.MenuItems.Add(SectionTitle(group));
-            if (titled && !Compact && !IsExpanded(group.Key)) continue;
-            foreach (var row in rows) nav.MenuItems.Add(RowItem(group, row));
+            var items = rows.Select(r => RowItem(group, r)).ToList();
+            if (group.Key != SidebarIds.TopSection)
+            {
+                var line = new NavigationViewItemSeparator();
+                var title = SectionTitle(group);
+                nav.MenuItems.Add(line);
+                nav.MenuItems.Add(title);
+                navSections.Add((group, line, title, items));
+            }
+            foreach (var item in items) nav.MenuItems.Add(item);
         }
-        SyncNavSelection();
-        UpdateBadges();
+    }
+
+    private void ArrangeNavItems()
+    {
+        foreach (var (group, line, title, rows) in navSections)
+        {
+            var open = IsExpanded(group.Key);
+            line.Visibility = Compact ? Visibility.Visible : Visibility.Collapsed;
+            title.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
+            title.Content = Ui.H(6, Ui.Text(group.Title, 12, "muted", FontWeights.SemiBold), Ui.Glyph(open ? "\uE70D" : "\uE76C", 9));
+            Ui.Expandable(title, group.Title, open);
+            foreach (var row in rows) row.Visibility = Compact || open ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private NavigationViewItem SectionTitle(SidebarGroup group)
     {
-        var open = IsExpanded(group.Key);
         var item = new NavigationViewItem
         {
-            Content = Ui.H(6, Ui.Text(group.Title, 12, "muted", FontWeights.SemiBold), Ui.Glyph(open ? "\uE70D" : "\uE76C", 9)),
             Tag = group,
             SelectsOnInvoked = false,
             CanDrag = true,
             AllowDrop = true
         };
-        Ui.Expandable(item, group.Title, open);
         ToolTipService.SetToolTip(item, L.T("Sidebar_SectionHint", "Drag to reorder sections"));
         item.ContextFlyout = SectionMenu(group);
         WireDrag(item, group, null);
@@ -415,7 +444,7 @@ public sealed class ShellView : Grid
     private void SyncNavSelection()
     {
         syncingSelection = true;
-        nav.SelectedItem = navItems.GetValueOrDefault(app.Section.Key);
+        nav.SelectedItem = navItems.GetValueOrDefault(app.Section.Key) is { Visibility: Visibility.Visible } item ? item : null;
         syncingSelection = false;
         TintIcons();
     }
