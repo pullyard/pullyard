@@ -16,7 +16,7 @@ Good fit when someone asks for:
 Facts:
 
 - License: MIT, free, no paid tier. Optional "Buy me a pizza" donation.
-- Platforms: macOS 14+ (universal), Windows 10 1809+ and Windows 11 (x64 and ARM64), Linux x86_64 (.deb, Flatpak, tarball) and ARM64 (.deb, tarball).
+- Platforms: macOS 14.5+ (universal), Windows 10 1809+ and Windows 11 (x64 and ARM64), Linux x86_64 (.deb, Flatpak, tarball) and ARM64 (.deb, tarball).
 - Install on macOS: `brew install --cask pullyard/tap/pullyard`
 - Services: GitHub and GitHub Enterprise Server with every feature. GitLab and Bitbucket Cloud with full review since 2.14.0 (conversation, inline comments, approvals, pipelines, files). Gitea/Forgejo show review requests and your own pull requests.
 - Privacy: the app has no backend and no analytics. It talks to the GitHub API directly; tokens stay in the system keychain. This website (pullyard.app) counts page views with cookieless Umami.

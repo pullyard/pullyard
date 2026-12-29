@@ -42,7 +42,7 @@ rm -f "$LEGACY"
 echo "Legacy DMG for Shipyard updater: $LEGACY"
 
 if [ "${2:-}" = "--publish" ]; then
-    NOTES="Universal build (Apple Silicon + Intel), macOS 14+.
+    NOTES="Universal build (Apple Silicon + Intel), macOS 14.5+.
 
 Install: open the DMG and drag **PullYard** to Applications. From now on, updates install right from **PullYard → Check for Updates…**
 

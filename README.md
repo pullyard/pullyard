@@ -76,7 +76,7 @@ It's a review tool first. You read the diff, leave inline comments, approve or r
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| macOS | [`PullYard.dmg`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg) (universal: Apple Silicon and Intel) | macOS 14 Sonoma or later |
+| macOS | [`PullYard.dmg`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg) (universal: Apple Silicon and Intel) | macOS 14.5 Sonoma or later |
 | Windows x64 | [`PullYard-windows-x64-setup.exe`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard-windows-x64-setup.exe) or [portable `.zip`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard-windows-x64-portable.zip) | Windows 10 1809 or later, or Windows 11; WebView2 Runtime |
 | Windows ARM64 | [`PullYard-windows-arm64-setup.exe`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard-windows-arm64-setup.exe) or [portable `.zip`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard-windows-arm64-portable.zip) | Windows 10 1809 or later, or Windows 11; WebView2 Runtime |
 | Linux x86_64 | [`pullyard_<version>_amd64.deb`](https://github.com/pullyard/pullyard/releases/latest), [`PullYard-linux-x86_64.flatpak`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard-linux-x86_64.flatpak) or [`PullYard-linux-x86_64.tar.gz`](https://github.com/pullyard/pullyard/releases/latest/download/PullYard-linux-x86_64.tar.gz) | GTK 4.14 and libadwaita (Ubuntu 24.04 or later), or any distribution with Flatpak |
@@ -126,9 +126,10 @@ The tarball install updates itself the same way the Windows installer does. The 
 
 Pick one on the welcome screen:
 
+- **Sign in with GitHub**: opens your browser, where you enter the code shown in the app.
 - **GitHub CLI**: uses the token from `gh auth login`.
 - **Personal access token**: classic token with `repo`, `read:org`, `notifications`, `workflow`, and `read:project` / `project` for Projects.
-- **Device Flow**: enter the Client ID of your own [GitHub OAuth App](https://github.com/settings/developers) with Device Flow enabled.
+- **Your own OAuth App**: enter the Client ID of your own [GitHub OAuth App](https://github.com/settings/developers) with Device Flow enabled.
 
 The token is stored in the macOS Keychain, Windows Credential Manager or the Secret Service keyring on Linux.
 

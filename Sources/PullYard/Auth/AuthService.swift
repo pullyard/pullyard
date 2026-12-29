@@ -119,16 +119,34 @@ enum DeviceFlow {
         return DeviceCode(deviceCode: dc, userCode: uc, verificationUri: uri, expiresIn: obj["expires_in"] as? Int ?? 900, interval: obj["interval"] as? Int ?? 5)
     }
 
-    static func poll(clientID: String, code: DeviceCode, endpoint: Endpoint = github()) async throws -> DeviceToken {
+    private static let maxPollFailures = 5
+
+    static func poll(
+        clientID: String,
+        code: DeviceCode,
+        endpoint: Endpoint = github(),
+        send: (String, [String: String], String) async throws -> [String: Any] = { try await post($0, $1, service: $2) },
+        wait: (Int) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) }
+    ) async throws -> DeviceToken {
         var interval = max(code.interval, 5)
+        var failures = 0
         let deadline = Date().addingTimeInterval(TimeInterval(code.expiresIn))
         while Date() < deadline {
-            try await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000)
-            let obj = try await post(endpoint.tokenURL, [
-                "client_id": clientID,
-                "device_code": code.deviceCode,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
-            ], service: endpoint.service)
+            try await wait(interval)
+            let obj: [String: Any]
+            do {
+                obj = try await send(endpoint.tokenURL, [
+                    "client_id": clientID,
+                    "device_code": code.deviceCode,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
+                ], endpoint.service)
+                failures = 0
+            } catch {
+                try Task.checkCancellation()
+                failures += 1
+                if failures >= maxPollFailures { throw error }
+                continue
+            }
             if let token = obj["access_token"] as? String {
                 return DeviceToken(accessToken: token, refreshToken: obj["refresh_token"] as? String, expiresIn: obj["expires_in"] as? Int)
             }

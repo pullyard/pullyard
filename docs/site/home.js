@@ -23,7 +23,7 @@
   }
 
   var downloads = {
-    mac: { href: "https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg", label: "Download for macOS", icon: "#i-apple", note: "macOS 14+, Apple Silicon and Intel." },
+    mac: { href: "https://github.com/pullyard/pullyard/releases/latest/download/PullYard.dmg", label: "Download for macOS", icon: "#i-apple", note: "macOS 14.5+, Apple Silicon and Intel." },
     windows: { href: "https://github.com/pullyard/pullyard/releases/latest/download/PullYard-windows-x64-setup.exe", label: "Download for Windows", icon: "#i-windows", note: "Windows 10 and 11, x64. ARM64 and portable builds too." },
     linux: { href: "https://github.com/pullyard/pullyard/releases/latest/download/PullYard-linux-x86_64.flatpak", label: "Download for Linux", icon: "#i-linux", note: "Flatpak for any distribution, plus .deb and tarball." }
   };
