@@ -16,12 +16,13 @@ enum SessionTitler {
         guard let bin = ClaudeLauncher.claudeBinary else { return nil }
         let request = String(prompt.prefix(2000))
         return await Task.detached(priority: .userInitiated) { () -> String? in
+            guard let folder = try? HelperFolder.prepare() else { return nil }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
             p.arguments = ["-p", "--model", "haiku", "--output-format", "text",
                            "--no-session-persistence", "--tools", "", "--strict-mcp-config",
-                           "--disable-slash-commands", "--system-prompt", instructions]
-            p.currentDirectoryURL = FileManager.default.temporaryDirectory
+                           "--disable-slash-commands"] + HelperFolder.settings + ["--system-prompt", instructions]
+            p.currentDirectoryURL = folder
             var env = ProcessInfo.processInfo.environment
             for key in env.keys where key == "PULLYARD_TOKEN" || key == "CLAUDECODE" || key.hasPrefix("CLAUDE_CODE_") { env.removeValue(forKey: key) }
             ClaudeProfiles.apply(configDir, to: &env)
@@ -71,11 +72,14 @@ enum SessionWorktree {
     }
 
     /// True when `folder` is inside a git work tree that is not itself a worktree.
-    static func canCreate(in folder: String) async -> Bool {
+    static func canCreate(in folder: String) async throws -> Bool {
         guard !isWorktree(folder) else { return false }
-        return await Task.detached(priority: .utility) {
-            let r = Git.run(["rev-parse", "--is-inside-work-tree"], in: folder, timeout: 10)
-            return r.ok && r.out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+        return try await Task.detached(priority: .utility) {
+            do {
+                return try PRWorktrees.git(["rev-parse", "--is-inside-work-tree"], in: folder, timeout: 10) == "true"
+            } catch let error as GitError where error.message.contains("not a git repository (or any") {
+                return false
+            }
         }.value
     }
 

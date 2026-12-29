@@ -272,6 +272,8 @@ final class ChatSession {
     var draftRequest: String?
     /// The project is a git checkout this new session could branch off into its own worktree.
     var worktreeAvailable = false
+    var worktreeChecking = false
+    var worktreeCheckError: String?
     /// The user wants the first message to start the session in a fresh worktree.
     var useWorktree = UserDefaults.standard.object(forKey: "agents.useWorktree") as? Bool ?? true {
         didSet { UserDefaults.standard.set(useWorktree, forKey: "agents.useWorktree") }
@@ -605,11 +607,18 @@ final class ChatSession {
         return true
     }
 
+    func returnToComposer(_ text: String, images: [ChatImage], reason: String) {
+        preparingWorktree = false
+        lastError = reason
+        draftRequest = text
+        draftImages = images + draftImages
+    }
+
     func send(_ text: String, images: [ChatImage] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !locked, !trimmed.isEmpty || !images.isEmpty else { return }
         if items.isEmpty, !firstPromptSeen {
-            if worktreeAvailable, useWorktree, let move = onWorktreeSend {
+            if worktreeAvailable || worktreeCheckError != nil, useWorktree, let move = onWorktreeSend {
                 move(trimmed, images)
                 return
             }

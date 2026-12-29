@@ -802,10 +802,14 @@ final class ClaudeWorkspace {
         guard let chat = tab.chat, !chat.preparingWorktree else { return }
         chat.preparingWorktree = true
         chat.lastError = nil
-        tab.titled = true
         let folder = tab.folder
         let configDir = tab.configDir
+        let unchecked = chat.worktreeCheckError != nil
         Task { [weak self, weak tab] in
+            if unchecked {
+                guard let self, let chat = tab?.chat, await self.recheckWorktree(chat, folder: folder, text: text, images: images) else { return }
+            }
+            tab?.titled = true
             let generated = await SessionTitler.title(for: text, configDir: configDir)
             let title = generated ?? SessionTitler.fallback(text)
             let created = await SessionWorktree.create(from: folder, title: title)
@@ -813,11 +817,9 @@ final class ClaudeWorkspace {
             chat.preparingWorktree = false
             switch created {
             case .failure(let error):
-                chat.lastError = "Couldn’t create a worktree: " + error.localizedDescription
                 chat.useWorktree = false
                 UserDefaults.standard.set(true, forKey: "agents.useWorktree")
-                chat.draftRequest = text
-                chat.draftImages = images + chat.draftImages
+                chat.returnToComposer(text, images: images, reason: "Couldn’t create a worktree: " + error.localizedDescription)
             case .success(let path):
                 let moved = self.makeTab(folder: path, kind: .chat, title: title, sessionId: "", configDir: configDir, environmentID: tab.environmentID)
                 moved.titled = true
@@ -831,6 +833,26 @@ final class ClaudeWorkspace {
                 Task { await self.reloadProjects() }
             }
         }
+    }
+
+    private func recheckWorktree(_ chat: ChatSession, folder: String, text: String, images: [ChatImage]) async -> Bool {
+        do {
+            chat.worktreeAvailable = try await SessionWorktree.canCreate(in: folder)
+            chat.worktreeCheckError = nil
+        } catch {
+            chat.worktreeCheckError = error.localizedDescription
+            chat.returnToComposer(text, images: images, reason: Self.worktreeUnchecked(error))
+            return false
+        }
+        if !chat.worktreeAvailable {
+            chat.preparingWorktree = false
+            chat.send(text, images: images)
+        }
+        return chat.worktreeAvailable
+    }
+
+    static func worktreeUnchecked(_ error: Error) -> String {
+        "Couldn’t check whether a worktree can be created here, so nothing was started: \(error.localizedDescription) Try again, or turn Worktree off."
     }
 
     func markUnread(_ tab: ClaudeTab) {
@@ -1010,9 +1032,10 @@ final class ClaudeWorkspace {
         }
         if tab.pipeline == nil, tab.sessionId.isEmpty, !SessionWorktree.isWorktree(tab.folder) {
             let folder = tab.folder
+            chat.worktreeChecking = true
             Task { [weak chat] in
-                let ok = await SessionWorktree.canCreate(in: folder)
-                chat?.worktreeAvailable = ok
+                do { chat?.worktreeAvailable = try await SessionWorktree.canCreate(in: folder) } catch { chat?.worktreeCheckError = error.localizedDescription }
+                chat?.worktreeChecking = false
             }
         }
         chat.onTurnFinished = { [weak self, weak tab] in

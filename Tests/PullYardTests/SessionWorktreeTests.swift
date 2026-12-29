@@ -130,14 +130,45 @@ final class SessionWorktreeTests: XCTestCase {
     }
 
     func testOffersWorktreeOnlyForPlainCheckouts() async throws {
-        let ok = await SessionWorktree.canCreate(in: repo)
+        let ok = try await SessionWorktree.canCreate(in: repo)
         XCTAssertTrue(ok)
         let path = try await create(from: repo, title: "Nested")
-        let insideWorktree = await SessionWorktree.canCreate(in: path)
+        let insideWorktree = try await SessionWorktree.canCreate(in: path)
         XCTAssertFalse(insideWorktree)
         let plain = root.appendingPathComponent("plain").path
         try FileManager.default.createDirectory(atPath: plain, withIntermediateDirectories: true)
-        let outside = await SessionWorktree.canCreate(in: plain)
+        let outside = try await SessionWorktree.canCreate(in: plain)
         XCTAssertFalse(outside)
+    }
+
+    func testAFailedCheckIsNotTheSameAsNoRepository() async throws {
+        let broken = root.appendingPathComponent("broken").path
+        try FileManager.default.createDirectory(atPath: broken, withIntermediateDirectories: true)
+        try "gitdir: /nowhere/at/all".write(toFile: broken + "/.git", atomically: true, encoding: .utf8)
+        for folder in [broken, root.appendingPathComponent("gone").path] {
+            do {
+                _ = try await SessionWorktree.canCreate(in: folder)
+                XCTFail("\(folder) could not be checked")
+            } catch {}
+        }
+    }
+
+    func testHelperRunsStartInAPrivateEmptyFolder() throws {
+        let folder = root.appendingPathComponent("support/helper")
+        let made = try HelperFolder.prepare(folder)
+        XCTAssertEqual(made.path, folder.path)
+        try FileManager.default.createDirectory(atPath: folder.path + "/.claude", withIntermediateDirectories: true)
+        try "{}".write(toFile: folder.path + "/.claude/settings.json", atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: folder.path)
+        _ = try HelperFolder.prepare(folder)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, 0o700)
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        XCTAssertThrowsError(try HelperFolder.prepare(link))
+        for arguments in [ReviewDrafts.arguments(), JiraPromptDrafter.translationArguments()] {
+            let i = try XCTUnwrap(arguments.firstIndex(of: "--setting-sources"))
+            XCTAssertEqual(arguments[i + 1], "user")
+        }
     }
 }

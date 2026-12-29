@@ -168,8 +168,8 @@ extension ClaudeLauncher {
         guard isolate, target != .copy, let folder else {
             return try start(app: app, prompt: prompt, folder: folder, target: target, mode: mode, name: name, profileID: profileID, environmentID: environmentID)
         }
-        let number = pr.number
-        let worktree = try await Task.detached(priority: .userInitiated) { try PRWorktrees.prepare(clone: folder, repo: repo, number: number) }.value
+        let number = pr.number, head = pr.headRefOid
+        let worktree = try await Task.detached(priority: .userInitiated) { try PRWorktrees.prepare(clone: folder, repo: repo, number: number, expecting: head) }.value
         let adapted = PRWorktrees.adapt(prompt, worktree: worktree, pr: pr, repo: repo)
         return try start(app: app, prompt: adapted, folder: worktree.path, target: target, mode: mode, name: name, profileID: profileID, environmentID: environmentID)
     }

@@ -519,7 +519,7 @@ struct ChatComposer: View {
                     Text("Creating worktree…")
                 }
                 .foregroundStyle(Color.syMuted)
-            } else if chat.worktreeAvailable, chat.items.isEmpty {
+            } else if chat.worktreeAvailable || chat.worktreeCheckError != nil, chat.items.isEmpty {
                 barToggle(compact: compact, Binding(get: { chat.useWorktree }, set: { chat.useWorktree = $0 })) {
                     Label("Worktree", systemImage: "arrow.triangle.branch")
                 } compactLabel: {
@@ -795,6 +795,10 @@ struct ChatComposer: View {
         }
         let message = ChatFileMention.compose(text, files: attachedFiles, folder: chat.folder)
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty else { return }
+        if chat.worktreeChecking, chat.useWorktree, chat.items.isEmpty {
+            chat.lastError = "Still checking whether a worktree can be created here. Try again in a moment."
+            return
+        }
         if !tab.chatRunning { tab.ensureChatRunning() }
         chat.send(message, images: images)
         text = ""

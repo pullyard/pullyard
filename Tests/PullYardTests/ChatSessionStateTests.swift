@@ -42,6 +42,24 @@ final class ChatSessionStateTests: XCTestCase {
         XCTAssertTrue(s.items.isEmpty, "the message is sent from the worktree session instead")
     }
 
+    func testAFailedWorktreeCheckStartsNothingAndKeepsTheMessage() {
+        let s = chat()
+        s.worktreeCheckError = "git took too long"
+        s.useWorktree = true
+        var asked = 0
+        s.onWorktreeSend = { [weak s] text, images in
+            asked += 1
+            s?.returnToComposer(text, images: images, reason: "Couldn’t check")
+        }
+        s.onFirstPrompt = { _ in XCTFail("nothing may start") }
+        s.send("hello")
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(s.items.isEmpty)
+        XCTAssertEqual(s.draftRequest, "hello")
+        XCTAssertEqual(s.lastError, "Couldn’t check")
+        XCTAssertFalse(s.preparingWorktree)
+    }
+
     func testFirstMessageIsTitledOnceWithoutWorktree() {
         let s = chat()
         s.worktreeAvailable = true

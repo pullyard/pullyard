@@ -146,7 +146,7 @@ enum ReviewDrafts {
     }
 
     static func arguments() -> [String] {
-        ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
+        ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"] + HelperFolder.settings
     }
 }
 
@@ -169,7 +169,7 @@ final class ReviewDraftRun: @unchecked Sendable {
             p.executableURL = URL(fileURLWithPath: binary)
             p.arguments = ReviewDrafts.arguments()
             p.environment = environment
-            p.currentDirectoryURL = FileManager.default.temporaryDirectory
+            p.currentDirectoryURL = try HelperFolder.prepare()
             let input = Pipe(), output = Pipe(), errors = Pipe()
             p.standardInput = input
             p.standardOutput = output

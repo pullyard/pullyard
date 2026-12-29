@@ -9,7 +9,7 @@ struct WorktreeState: Equatable, Sendable {
     var blocked: String?
 
     var unsaved: Int { changed.count + (operation == nil ? 0 : 1) }
-    var savedBranch: String? { strayCommits.first.map { "pullyard/saved-" + $0.prefix(7) } }
+    var savedBranches: [(branch: String, commit: String)] { strayCommits.map { ("pullyard/saved-" + $0.prefix(7), $0) } }
 }
 
 struct WorktreeEntry: Equatable {
@@ -55,12 +55,31 @@ enum WorktreeSafety {
 
     static func inspect(_ path: String, besides refs: [String] = []) throws -> WorktreeState {
         try verify(path)
+        if (path as NSString).lastPathComponent.wholeMatch(of: #/pr-\d+/#) != nil { try checkFilters(in: path) }
         var state = WorktreeState(head: try PRWorktrees.git(["rev-parse", "--verify", "HEAD^{commit}"], in: path))
         (state.changed, state.ignored) = try changes(in: path)
         state.operation = try operation(in: path)
-        state.strayCommits = try strayCommits(in: path, besides: refs)
-        state.blocked = try blocker(path)
+        let visited = try PRWorktrees.git(["reflog", "show", "--format=%H", "HEAD"], in: path).split(separator: "\n").map(String.init)
+        state.strayCommits = try strayCommits(from: [state.head] + visited, in: path, besides: refs)
+        state.blocked = try blocker(path) ?? tooMany(state.strayCommits)
         return state
+    }
+
+    static func tooMany(_ stray: [String]) -> String? {
+        stray.count > 20 ? "\(stray.count) separate commits there are on no branch. Put the ones you need on branches, or remove the worktree with git." : nil
+    }
+
+    static func checkFilters(in dir: String) throws {
+        let common = try PRWorktrees.git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: dir)
+        try GitFilterCheck.run(in: dir, roots: [dir, common] + (try entries(in: dir).map(\.path)))
+    }
+
+    static func adminFolder(of path: String, in clone: String) throws -> String? {
+        let folder = try PRWorktrees.git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: clone) + "/worktrees"
+        return try FileManager.default.contentsOfDirectory(atPath: folder).map { folder + "/" + $0 }.first { admin in
+            guard let link = try? String(contentsOfFile: admin + "/gitdir", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+            return PipelineRolePolicy.real(((link.hasPrefix("/") ? link : admin + "/" + link) as NSString).deletingLastPathComponent) == PipelineRolePolicy.real(path)
+        }
     }
 
     static func changes(in path: String) throws -> (changed: [String], ignored: [String]) {
@@ -112,13 +131,15 @@ enum WorktreeSafety {
         try PRWorktrees.git(["branch", "--no-track", branch, commit], in: dir)
     }
 
-    private static func strayCommits(in path: String, besides refs: [String]) throws -> [String] {
-        var seen = Set<String>()
-        let visited = try PRWorktrees.git(["reflog", "show", "--format=%H", "HEAD"], in: path).split(separator: "\n").map(String.init)
-            .filter { seen.insert($0).inserted }.prefix(5000)
-        let known = try refs.filter { try exists($0, in: path) }
-        return try PRWorktrees.git(["rev-list", "--ignore-missing", "HEAD"] + visited + ["--not", "--branches", "--remotes", "--tags"] + known, in: path)
-            .split(separator: "\n").map(String.init)
+    static func strayCommits(from visited: [String], in dir: String, besides refs: [String]) throws -> [String] {
+        let start = Array(Set(visited.filter { $0.contains { $0 != "0" } }))
+        guard start.count <= 15_000 else { throw GitError(message: "The history of \(dir) is too long to look for lost commits") }
+        guard !start.isEmpty else { return [] }
+        let known = try refs.filter { try exists($0, in: dir) }
+        let rows = try PRWorktrees.git(["rev-list", "--parents", "--ignore-missing"] + start + ["--not", "--branches", "--remotes", "--tags"] + known, in: dir)
+            .split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
+        let contained = Set(rows.flatMap { $0.dropFirst() })
+        return rows.compactMap(\.first).filter { !contained.contains($0) }
     }
 
     private static func blocker(_ path: String) throws -> String? {
@@ -132,13 +153,23 @@ enum WorktreeSafety {
         if FileManager.default.fileExists(atPath: modules), try !FileManager.default.contentsOfDirectory(atPath: modules).isEmpty {
             return "This worktree has submodules. Remove it with git after checking them."
         }
-        let found = try PRWorktrees.run("/usr/bin/find", [real, "-mindepth", "2", "-name", ".git", "-print0", "-prune"], in: real, timeout: 120)
+        let found = try PRWorktrees.run("/usr/bin/find", [real, "-mindepth", "2", "(", "-name", ".git", "-print0", "-prune", ")", "-o", "(", "-name", "objects", "-print0", ")"], in: real, timeout: 120)
         guard found.status == 0 else { throw GitError(message: "Couldn’t look for other repositories in \(path)") }
-        for git in found.out.split(separator: "\0") {
-            let clone = (String(git) as NSString).deletingLastPathComponent
-            if !isUntouchedPackage(clone) { return inside(clone) }
+        for hit in found.out.split(separator: "\0").map({ String($0) as NSString }) {
+            let clone = hit.deletingLastPathComponent
+            if hit.lastPathComponent == ".git" {
+                if !isUntouchedPackage(clone) { return inside(clone) }
+            } else if ["HEAD", "refs"].allSatisfy({ FileManager.default.fileExists(atPath: clone + "/" + $0) }), !isPackageMirror(clone) {
+                return inside(clone)
+            }
         }
         return nil
+    }
+
+    private static func isPackageMirror(_ clone: String) -> Bool {
+        let parts = clone.split(separator: "/").suffix(3)
+        guard parts.count == 3, let owner = parts.first, owner == ".build" || owner == "SourcePackages", parts.dropFirst().first == "repositories" else { return false }
+        return (try? PRWorktrees.git(["--git-dir=" + clone, "config", "--get", "remote.origin.mirror"], in: clone)) == "true"
     }
 
     private static func isUntouchedPackage(_ clone: String) -> Bool {

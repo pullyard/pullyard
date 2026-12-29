@@ -56,9 +56,9 @@ struct PipelineLeftovers: Equatable, Sendable {
         for w in worktrees {
             if let reason = w.kept { lines.append("The worktree \(w.name) stays. \(reason)"); continue }
             if !w.ignored.isEmpty { lines.append("Ignored files are deleted together with the worktree \(w.name): \(WorktreeIgnoredFiles.names(w.ignored)).") }
-            if let newest = w.strayCommits.first {
+            if !w.strayCommits.isEmpty {
                 let n = w.strayCommits.count
-                lines.append("\(n) \(n == 1 ? "commit" : "commits") of the worktree \(w.name) \(n == 1 ? "is" : "are") on no branch. The newest is saved as pullyard/saved-\(newest.prefix(7)).")
+                lines.append("\(n) \(n == 1 ? "commit" : "commits") of the worktree \(w.name) \(n == 1 ? "is" : "are") on no branch and saved as \(w.strayCommits.map { "pullyard/saved-" + $0.prefix(7) }.joined(separator: ", ")).")
             }
         }
         let others = worktrees.filter { $0.kept == nil }.map(\.otherChats).reduce(0, +)
@@ -208,11 +208,12 @@ enum PipelineCleanup {
         guard let common = lines(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: path).first else { return "The worktree \(path) could not be read." }
         do {
             var state = try WorktreeSafety.inspect(path)
-            if let branch = state.savedBranch, let commit = state.strayCommits.first {
-                try WorktreeSafety.keep(commit, as: branch, in: common)
-                state = try WorktreeSafety.inspect(path)
-            }
             if let blocked = state.blocked { return "The worktree was not deleted. " + blocked }
+            if !state.savedBranches.isEmpty {
+                for saved in state.savedBranches { try WorktreeSafety.keep(saved.commit, as: saved.branch, in: common) }
+                state = try WorktreeSafety.inspect(path)
+                if let blocked = state.blocked { return "The worktree was not deleted. " + blocked }
+            }
             guard force || state.unsaved == 0, Set(state.ignored).isSubset(of: named) else {
                 return "The worktree was not deleted: files in \(path) changed in the meantime."
             }

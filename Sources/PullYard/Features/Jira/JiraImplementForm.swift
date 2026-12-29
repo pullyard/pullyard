@@ -182,7 +182,7 @@ struct JiraImplementForm: View {
         let source = questions, target = questionLanguage
         let configDir = ClaudeProfiles.shared.profile(id: profileID)?.configDir
         Task {
-            let translated = try? await run.translate(source, to: target, folder: folder, configDir: configDir)
+            let translated = try? await run.translate(source, to: target, configDir: configDir)
             guard translateRun === run else { return }
             translateRun = nil
             guard questions == source else { return }

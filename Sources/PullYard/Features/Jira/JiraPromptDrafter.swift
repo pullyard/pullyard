@@ -39,7 +39,7 @@ enum JiraPromptDrafter {
         ["-p", "--model", "haiku", "--output-format", "json",
          "--tools", "Read", "--allowedTools", "Read",
          "--max-turns", "3", "--strict-mcp-config", "--no-session-persistence",
-         "--disable-slash-commands", "--append-system-prompt", """
+         "--disable-slash-commands"] + HelperFolder.settings + ["--append-system-prompt", """
          You translate questions for a user. Keep the meaning, technical terms, code identifiers, file paths and the \
          "who" values exactly as they are. Keep the same number and order of questions and of options. Reply with ONLY \
          one JSON object, no prose and no code fence: {"status":"questions","questions":[{"question":"...","why":"...","who":"...","options":["..."]}]}
@@ -182,9 +182,9 @@ final class JiraPromptDraftRun: @unchecked Sendable {
 
     /// The same questions in another language, in the same order; nil when Haiku's reply doesn't line up.
     @MainActor
-    func translate(_ questions: [JiraDraftQuestion], to language: JiraQuestionLanguage, folder: String, configDir: String?) async throws -> [JiraDraftQuestion]? {
+    func translate(_ questions: [JiraDraftQuestion], to language: JiraQuestionLanguage, configDir: String?) async throws -> [JiraDraftQuestion]? {
         let outcome = try await run(request: JiraPromptDrafter.translationRequest(questions, to: language),
-                                    arguments: JiraPromptDrafter.translationArguments(), folder: folder, configDir: configDir)
+                                    arguments: JiraPromptDrafter.translationArguments(), folder: try HelperFolder.prepare().path, configDir: configDir)
         guard case .questions(_, let translated) = outcome, translated.count == questions.count else { return nil }
         return translated
     }

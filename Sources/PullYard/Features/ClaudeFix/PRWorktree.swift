@@ -8,6 +8,7 @@ struct PRWorktree: Equatable {
     let reused: Bool
     let dirty: Bool
     var ownCommits = 0
+    var pushable = true
 }
 
 struct GitError: LocalizedError {
@@ -88,7 +89,7 @@ enum PRWorktrees {
     }
 
     static func output(_ args: [String], in dir: String, timeout: TimeInterval = 60) throws -> String {
-        let safe = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "--no-pager"]
+        let safe = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", "--no-pager"]
         let r = try run("/usr/bin/env", safe + args, in: dir, timeout: timeout)
         guard r.status == 0 else {
             let msg = r.err.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,13 +118,25 @@ enum PRWorktrees {
         return nil
     }
 
-    static func prepare(clone: String, repo: RepoRef, number: Int) throws -> PRWorktree {
-        let remotes = (try? git(["remote", "-v"], in: clone)) ?? ""
-        let remote = remote(for: repo, remotes: remotes) ?? "origin"
+    static func pushes(to repo: RepoRef, remote: String, remotes: String) -> Bool {
+        let targets = remotes.split(separator: "\n").filter { line in
+            line.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) == remote && line.contains("(push)")
+        }
+        return !targets.isEmpty && targets.allSatisfy { self.remote(for: repo, remotes: String($0)) != nil }
+    }
+
+    static func prepare(clone: String, repo: RepoRef, number: Int, expecting expected: String? = nil) throws -> PRWorktree {
+        try WorktreeSafety.checkFilters(in: clone)
+        let remotes = try git(["remote", "-v"], in: clone)
+        let match = remote(for: repo, remotes: remotes), remote = match ?? "origin"
+        let pushable = pushes(to: repo, remote: remote, remotes: remotes)
         let fetched = "refs/pullyard/fetch/\(number)"
-        try git(["fetch", "--quiet", "--no-tags", remote, "+refs/pull/\(number)/head:\(fetched)"], in: clone, timeout: 600)
+        try git(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", remote, "+refs/pull/\(number)/head:\(fetched)"], in: clone, timeout: 600)
         defer { _ = try? git(["update-ref", "-d", fetched], in: clone) }
         let head = try git(["rev-parse", "--verify", fetched + "^{commit}"], in: clone)
+        guard match != nil || head == expected else {
+            throw GitError(message: "No remote of \(clone) points to \(repo.full), and pull request #\(number) of origin is at another commit. Add a remote for \(repo.full), or refresh the pull request and try again.")
+        }
         let branch = branch(number: number), ref = "refs/heads/" + branch
         let entries = try WorktreeSafety.entries(in: clone)
         func entry(_ path: String) -> WorktreeEntry? { entries.first { $0.path == PipelineRolePolicy.real(path) } }
@@ -138,6 +151,7 @@ enum PRWorktrees {
 
         if entry(path) != nil, FileManager.default.fileExists(atPath: path) {
             try WorktreeSafety.verify(path)
+            try WorktreeSafety.checkFilters(in: path)
             var current = try git(["rev-parse", "HEAD"], in: path)
             var dirty = true, own = 0
             do {
@@ -147,7 +161,7 @@ enum PRWorktrees {
                 if try WorktreeSafety.exists(ref, in: path) { own = max(own, try WorktreeSafety.ownCommits(of: ref, in: path, besides: known)) }
                 dirty = !changed.isEmpty || busy
             } catch {
-                return PRWorktree(path: path, branch: branch, remote: remote, headOid: current, reused: true, dirty: true, ownCommits: own)
+                return PRWorktree(path: path, branch: branch, remote: remote, headOid: current, reused: true, dirty: true, ownCommits: own, pushable: pushable)
             }
             if !dirty, own == 0 {
                 let checkedOut = try? git(["symbolic-ref", "-q", "HEAD"], in: path)
@@ -157,13 +171,17 @@ enum PRWorktrees {
                 }
                 if current == head { try git(["update-ref", pullRef(number), head], in: clone) }
             }
-            return PRWorktree(path: path, branch: branch, remote: remote, headOid: current, reused: true, dirty: dirty, ownCommits: own)
+            return PRWorktree(path: path, branch: branch, remote: remote, headOid: current, reused: true, dirty: dirty, ownCommits: own, pushable: pushable)
         }
 
         if let missing = entry(path) {
-            if missing.detached, !missing.head.isEmpty, (try? WorktreeSafety.ownCommits(of: missing.head, in: clone, besides: known, local: ["--branches"])) != 0 {
-                try WorktreeSafety.keep(missing.head, as: "\(branch)-saved-\(missing.head.prefix(7))", in: clone)
+            var visited = missing.detached ? [missing.head] : []
+            if let log = try WorktreeSafety.adminFolder(of: path, in: clone).map({ $0 + "/logs/HEAD" }), FileManager.default.fileExists(atPath: log) {
+                visited += try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").flatMap { $0.split(separator: " ").prefix(2).map(String.init) }
             }
+            let stray = try WorktreeSafety.strayCommits(from: visited, in: clone, besides: [fetched, pullRef(number)])
+            if let many = WorktreeSafety.tooMany(stray) { throw GitError(message: many) }
+            for commit in stray { try WorktreeSafety.keep(commit, as: "\(branch)-saved-\(commit.prefix(7))", in: clone) }
             try git(["worktree", "remove", path], in: clone)
         } else if let inside = try? FileManager.default.contentsOfDirectory(atPath: path), !inside.isEmpty {
             throw GitError(message: "\(path) already exists and is not a worktree of this repository.")
@@ -175,7 +193,7 @@ enum PRWorktrees {
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try git(["worktree", "add", "--quiet", "--no-track", "-B", branch, path, head], in: clone, timeout: 600)
         try git(["update-ref", pullRef(number), head], in: clone)
-        return PRWorktree(path: path, branch: branch, remote: remote, headOid: head, reused: false, dirty: false)
+        return PRWorktree(path: path, branch: branch, remote: remote, headOid: head, reused: false, dirty: false, pushable: pushable)
     }
 
     static func existing(clone: String, number: Int) -> String? {
@@ -200,10 +218,8 @@ enum PRWorktrees {
             return state
         }
         let state = try check()
-        if let saved = state.savedBranch, let commit = state.strayCommits.first {
-            try WorktreeSafety.keep(commit, as: saved, in: clone)
-            _ = try check()
-        }
+        for saved in state.savedBranches { try WorktreeSafety.keep(saved.commit, as: saved.branch, in: clone) }
+        if !state.savedBranches.isEmpty { _ = try check() }
         try git(["-c", "status.showUntrackedFiles=all", "worktree", "remove", path], in: clone, timeout: 600)
         let branch = branch(number: number), ref = "refs/heads/" + branch, pull = pullRef(number)
         guard let known = try? WorktreeSafety.exists(pull, in: clone) ? [pull] : [],
@@ -231,6 +247,8 @@ enum PRWorktrees {
         if let head = pr.headRepository?.nameWithOwner {
             if head.lowercased() != repo.full.lowercased() {
                 push = "ask me before pushing: this pull request's branch lives in the fork \(head)"
+            } else if !worktree.pushable {
+                push = "ask me before pushing: \(worktree.remote) does not push to the repository of this pull request"
             } else if GitRefName.isPlain(pr.headRefName), GitRefName.isPlain(worktree.remote) {
                 push = "`git push \(worktree.remote) HEAD:\(pr.headRefName)`"
             } else {
