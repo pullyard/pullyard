@@ -20,25 +20,29 @@ public static class WorktreePaths
 
     public static WorktreePlace? Locate(string folder)
     {
+        var places = new List<WorktreePlace>();
         foreach (var marker in new[] { "\\.claude\\worktrees\\", "/.claude/worktrees/" })
         {
-            var i = folder.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (i < 0) continue;
-            var start = i + marker.Length;
-            var end = folder.IndexOfAny(Separators, start);
-            if (end < 0) end = folder.Length;
-            if (end > start) return new WorktreePlace(folder[..i], folder[..end], folder[start..end]);
+            for (var i = folder.IndexOf(marker, StringComparison.OrdinalIgnoreCase); i >= 0; i = folder.IndexOf(marker, i + 1, StringComparison.OrdinalIgnoreCase))
+            {
+                var start = i + marker.Length;
+                var end = folder.IndexOfAny(Separators, start);
+                if (end < 0) end = folder.Length;
+                if (end > start) places.Add(new WorktreePlace(folder[..i], folder[..end], folder[start..end]));
+            }
         }
-        return LocateSibling(folder);
+        places.AddRange(Siblings(folder));
+        if (places.Count == 0) return null;
+        return places.MaxBy(p => p.Path.Length)! with { Root = places.MinBy(p => p.Root.Length)!.Root };
     }
 
-    private static WorktreePlace? LocateSibling(string folder)
+    private static IEnumerable<WorktreePlace> Siblings(string folder)
     {
         const string suffix = "-worktrees";
         for (var from = 0; from < folder.Length;)
         {
             var i = folder.IndexOf(suffix, from, StringComparison.OrdinalIgnoreCase);
-            if (i < 0) return null;
+            if (i < 0) yield break;
             var start = i + suffix.Length + 1;
             from = i + suffix.Length;
             if (start >= folder.Length || !Separators.Contains(folder[start - 1])) continue;
@@ -47,9 +51,8 @@ public static class WorktreePaths
             if (end == start) continue;
             var root = folder[..i];
             var git = System.IO.Path.Combine(root, ".git");
-            if (Directory.Exists(git) || File.Exists(git)) return new WorktreePlace(root, folder[..end], folder[start..end]);
+            if (Directory.Exists(git) || File.Exists(git)) yield return new WorktreePlace(root, folder[..end], folder[start..end]);
         }
-        return null;
     }
 
     public static bool IsWorktree(string folder) => Locate(folder) is not null;

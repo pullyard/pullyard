@@ -29,6 +29,23 @@ public sealed class GitRunner
 
     internal Func<string, IReadOnlyList<string>, GitResult?>? Hook { get; set; }
     public string? Program { get; init; }
+    internal string? HooksPath { get; init; }
+
+    public GitRunner WithoutHooks() => HooksPath is not null ? this : new GitRunner { Hook = Hook, Program = Program, HooksPath = EmptyFolder(Path.Combine(AppInfo.DataDirectory, "no-hooks")) };
+
+    internal static string EmptyFolder(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            if (!WorktreePaths.IsLink(path) && !Directory.EnumerateFileSystemEntries(path).Any()) return path;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new GitException(e.Message);
+        }
+        throw new GitException($"{path} must be an empty folder.");
+    }
 
     private static readonly HashSet<string> Writes = new() { "add", "branch", "checkout", "clone", "commit", "fetch", "init", "merge", "push", "rebase", "reset", "stash", "update-ref", "worktree" };
 
@@ -79,6 +96,11 @@ public sealed class GitRunner
         {
             psi.ArgumentList.Add("-c");
             psi.ArgumentList.Add("core.longpaths=true");
+        }
+        if (HooksPath is not null)
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("core.hooksPath=" + HooksPath);
         }
         psi.ArgumentList.Add("--no-pager");
         foreach (var a in args) psi.ArgumentList.Add(a);

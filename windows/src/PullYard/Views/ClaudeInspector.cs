@@ -1017,7 +1017,7 @@ public sealed class InspectorPRDetail : Grid
         {
             var send = Ui.V(6, Ui.Text(L.T("Inspector_SendToSession", "Send to this session"), 12, "muted", FontWeights.SemiBold));
             if (fix is not null)
-                send.Children.Add(Wide(Ui.Button(L.F("Fix_PromptBy", "Fix prompt by @{0}", fix.Author), () => app.Claude.Send(FixPromptExtractor.Wrap(fix, pr, new FixOptions()), tab), glyph: "")));
+                send.Children.Add(Wide(Ui.Button(L.F("Fix_PromptBy", "Fix prompt by @{0}", fix.Author), () => app.Claude.Send(FixPromptExtractor.Wrap(fix, pr, Ref.Repo, new FixOptions()), tab), glyph: "")));
             var comments = Ui.Button(L.F("Inspector_Unresolved", "Unresolved comments ({0})", unresolved.Count), () =>
                 app.Claude.Send(FixPrompt.Build(pr, Ref.Repo, unresolved, FixPrompt.GeneralFeedback(pr), new FixOptions()), tab), glyph: "");
             comments.IsEnabled = unresolved.Count > 0;

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace PullYard.Core.Git;
 
-public sealed record SessionWorktree(string Path, string WorkFolder, string Branch, string Name);
+public sealed record SessionWorktree(string Path, string WorkFolder, string Branch, string Name, string? Warning = null);
 
 public static class WorktreeNames
 {
@@ -182,7 +182,9 @@ public static class SessionWorktrees
             if (attempt == 4) throw new GitException("git worktree add failed");
         }
         var add = await git.Run(folder, new[] { "worktree", "add", "--no-track", "-b", branch, path, "HEAD" }, null, ct).ConfigureAwait(false);
-        if (!add.Ok)
+        string? warning = null;
+        if (await AddedDespite(add, folder, path, branch, Line(head.Out), git).ConfigureAwait(false)) warning = add.Reason;
+        else if (!add.Ok)
         {
             var message = add.Outcome == GitOutcome.Exit && add.Err.Trim().Length == 0 ? "git worktree add failed" : add.Outcome == GitOutcome.Exit ? add.Err.Trim() : $"git worktree add failed: {add.Reason}";
             if (await StillRegistered(folder, path, git).ConfigureAwait(false)) message += $"\nThe folder {path} is registered as a worktree and was left in place.";
@@ -191,7 +193,20 @@ public static class SessionWorktrees
         var work = path;
         var relative = Path.GetRelativePath(root, WorktreePaths.Clean(folder));
         if (relative != "." && !relative.StartsWith("..") && !Path.IsPathRooted(relative) && Directory.Exists(Path.Combine(path, relative))) work = Path.Combine(path, relative);
-        return new SessionWorktree(path, work, branch, name);
+        return new SessionWorktree(path, work, branch, name, warning);
+    }
+
+    internal static async Task<bool> AddedDespite(GitResult add, string folder, string path, string branch, string head, GitRunner git)
+    {
+        if (add.Outcome != GitOutcome.Exit) return false;
+        try
+        {
+            return WorktreeList.Find(await WorktreeList.Load(folder, git).ConfigureAwait(false), path) is { Locked: null, Prunable: false } entry && entry.Branch == branch && entry.Head == head;
+        }
+        catch (GitException)
+        {
+            return false;
+        }
     }
 
     private static async Task<bool> StillRegistered(string folder, string path, GitRunner git)

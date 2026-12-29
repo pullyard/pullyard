@@ -4,7 +4,7 @@ using PullYard.Core.Util;
 
 namespace PullYard.Core.Git;
 
-public sealed record PRWorktree(string Path, string Branch, string Remote, string HeadOid, bool Reused, bool Dirty, int LocalCommits = 0);
+public sealed record PRWorktree(string Path, string Branch, string Remote, string HeadOid, bool Reused, bool Dirty, int LocalCommits = 0, string? Warning = null);
 
 public sealed class GitException(string message) : Exception(message);
 
@@ -22,6 +22,8 @@ public static class PRWorktrees
     public static string Branch(int number) => $"pullyard/pr-{number}";
 
     public static string PullRef(int number) => $"refs/pullyard/pr/{number}";
+
+    public static string FetchRef(int number) => $"refs/pullyard/fetch/{number}";
 
     private static async Task<string> Ask(GitRunner git, string dir, CancellationToken ct, params string[] args)
     {
@@ -69,10 +71,9 @@ public static class PRWorktrees
 
     public static async Task<PRWorktree> Prepare(string clone, RepoRef repo, int number, CancellationToken ct = default, GitRunner? runner = null)
     {
-        var git = runner ?? GitRunner.Shared;
         try
         {
-            return await PrepareLocked(clone, repo, number, git, ct).ConfigureAwait(false);
+            return await PrepareLocked(clone, repo, number, (runner ?? GitRunner.Shared).WithoutHooks(), ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -86,15 +87,17 @@ public static class PRWorktrees
         using var gate = await SessionWorktrees.Lock(common, ct).ConfigureAwait(false);
         var remotes = await git.Run(clone, new[] { "remote", "-v" }, null, ct).ConfigureAwait(false);
         var remote = Remote(repo, remotes.Ok ? remotes.Out : "") ?? "origin";
-        await Ask(git, clone, ct, "fetch", "--quiet", remote, $"pull/{number}/head").ConfigureAwait(false);
-        var head = await Ask(git, clone, ct, "rev-parse", "FETCH_HEAD").ConfigureAwait(false);
+        await Ask(git, clone, ct, "fetch", "--quiet", remote, $"+refs/pull/{number}/head:{FetchRef(number)}").ConfigureAwait(false);
+        var head = await Ask(git, clone, ct, "rev-parse", "--verify", FetchRef(number) + "^{commit}").ConfigureAwait(false);
         var branch = Branch(number);
         var list = await WorktreeList.Load(clone, git, ct).ConfigureAwait(false);
         var root = await MainRoot(clone, list, git, ct).ConfigureAwait(false);
         var path = NewPath(root, number);
+        if (IsLink(path)) throw new GitException($"{path} is a link. Remove it first.");
         foreach (var place in new[] { path, LegacyPath(root, number) })
         {
             if (WorktreeList.Find(list, place) is not { } entry) continue;
+            if (IsLink(place)) throw new GitException($"{place} is a link. Remove it first.");
             if (WorktreePaths.Exists(place)) return await Reuse(place, branch, remote, head, number, git, ct).ConfigureAwait(false);
             if (entry is { Detached: true, Head: { } sha }) await KeepCommits(git, clone, sha, sha, head, number, ct).ConfigureAwait(false);
             await Ask(git, clone, ct, "worktree", "remove", entry.Path).ConfigureAwait(false);
@@ -103,9 +106,20 @@ public static class PRWorktrees
         if (await SessionWorktrees.RefSha(clone, "refs/heads/" + branch, git, ct).ConfigureAwait(false) is { } tip)
             await KeepCommits(git, clone, "refs/heads/" + branch, tip, head, number, ct).ConfigureAwait(false);
         SessionWorktrees.Exclude(common);
-        await Ask(git, clone, ct, "worktree", "add", "--quiet", "-B", branch, path, head).ConfigureAwait(false);
+        var add = await git.Run(clone, new[] { "worktree", "add", "--quiet", "-B", branch, path, head }, null, ct).ConfigureAwait(false);
+        var warning = await SessionWorktrees.AddedDespite(add, clone, path, branch, head, git).ConfigureAwait(false) ? add.Reason : null;
+        if (!add.Ok && warning is null) throw new GitException($"git worktree failed: {add.Reason}");
         await Ask(git, clone, ct, "update-ref", PullRef(number), head).ConfigureAwait(false);
-        return new PRWorktree(path, branch, remote, head, false, false);
+        return new PRWorktree(path, branch, remote, head, false, false, Warning: warning);
+    }
+
+    private static bool IsLink(string path) => WorktreePaths.Exists(path) && WorktreePaths.IsLink(path);
+
+    private static async Task<bool> IsOn(string path, string branch, string head, GitRunner git, CancellationToken ct)
+    {
+        var symbolic = await git.Run(path, new[] { "symbolic-ref", "-q", "HEAD" }, null, ct).ConfigureAwait(false);
+        if (symbolic is not ({ Ok: true } or { Outcome: GitOutcome.Exit, Code: 1 })) throw new GitException($"git symbolic-ref failed: {symbolic.Reason}");
+        return symbolic.Out.Trim() == "refs/heads/" + branch && await Ask(git, path, ct, "rev-parse", "HEAD").ConfigureAwait(false) == head;
     }
 
     private static async Task<PRWorktree> Reuse(string path, string branch, string remote, string head, int number, GitRunner git, CancellationToken ct)
@@ -129,7 +143,7 @@ public static class PRWorktrees
         {
             dirty = true;
         }
-        if (!dirty && own == 0) await Ask(git, path, ct, "checkout", "--quiet", "--no-overwrite-ignore", "-B", branch, head).ConfigureAwait(false);
+        if (!dirty && own == 0 && !await IsOn(path, branch, head, git, ct).ConfigureAwait(false)) await Ask(git, path, ct, "checkout", "--quiet", "--no-overwrite-ignore", "-B", branch, head).ConfigureAwait(false);
         var current = await Ask(git, path, ct, "rev-parse", "HEAD").ConfigureAwait(false);
         if (current == head) await Ask(git, path, ct, "update-ref", PullRef(number), head).ConfigureAwait(false);
         return new PRWorktree(path, branch, remote, current, true, dirty, own);
@@ -143,7 +157,7 @@ public static class PRWorktrees
             var list = await WorktreeList.Load(clone, git, ct).ConfigureAwait(false);
             var root = await MainRoot(clone, list, git, ct).ConfigureAwait(false);
             foreach (var place in new[] { NewPath(root, number), LegacyPath(root, number) })
-                if (Directory.Exists(place) && WorktreeList.Find(list, place) is not null) return (place, true);
+                if (Directory.Exists(place) && !IsLink(place) && WorktreeList.Find(list, place) is not null) return (place, true);
             return (NewPath(root, number), false);
         }
         catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
@@ -174,8 +188,6 @@ public static class PRWorktrees
 
     public static string Adapt(string prompt, PRWorktree worktree, PullRequestDetail pr, RepoRef repo)
     {
-        var forkRepo = pr.HeadRepository?.NameWithOwner;
-        var fork = forkRepo is not null && !string.Equals(forkRepo, repo.Full, StringComparison.OrdinalIgnoreCase);
         var shortHead = worktree.HeadOid.Length > 12 ? worktree.HeadOid[..12] : worktree.HeadOid;
         var note = $"You are working in an isolated git worktree at {worktree.Path} on local branch {worktree.Branch}, checked out at the pull request head {shortHead}. Do not run `gh pr checkout` and do not switch branches; my main checkout is not affected.";
         if (worktree.Dirty) note += " The worktree already has uncommitted changes from an earlier session; keep them unless they conflict with this task.";
@@ -186,9 +198,9 @@ public static class PRWorktrees
             output = output.Replace(hit, hit.StartsWith("Before starting") ? "Before starting: " + note : note);
         else
             output = note + "\n\n" + output;
-        var push = fork
-            ? $"ask me before pushing: this pull request's branch lives in the fork {forkRepo}"
-            : $"`git push {worktree.Remote} HEAD:{pr.HeadRefName}`";
+        var push = PushRule.AskFirst(pr, repo) ?? (PushRule.IsPlain(pr.HeadRefName)
+            ? $"`git push {worktree.Remote} HEAD:{pr.HeadRefName}`"
+            : "ask me before pushing: the branch name has unusual characters, so do not put it in a command");
         return output.Replace("(`git push`)", $"({push})");
     }
 }

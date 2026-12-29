@@ -1734,6 +1734,7 @@ to an agent.</value></data>
   <data name="Worktree_BlockInUse" xml:space="preserve"><value>Another program is using {0}.</value></data>
   <data name="Worktree_BlockLocked" xml:space="preserve"><value>The worktree is locked: {0}</value></data>
   <data name="Worktree_BlockLockedPlain" xml:space="preserve"><value>The worktree is locked.</value></data>
+  <data name="Worktree_BlockNested" xml:space="preserve"><value>Another repository or worktree is inside: {0}. Move or remove it first.</value></data>
   <data name="Worktree_BlockOpen" xml:space="preserve"><value>An open session works in this worktree. Close it first.</value></data>
   <data name="Worktree_BlockSubmodules" xml:space="preserve"><value>This worktree has submodules. Remove it with git after checking them.</value></data>
   <data name="Worktree_BranchGoes" xml:space="preserve"><value>The branch {0} is deleted; its commits are in other branches or on the remote.</value></data>
@@ -1748,8 +1749,11 @@ to an agent.</value></data>
   <data name="Worktree_Creates" xml:space="preserve"><value>Creates {0} on branch {1} at the pull request head. The checkout step in the prompt is replaced when it starts.</value></data>
   <data name="Worktree_DeleteChanges" xml:space="preserve"><value>Delete Changes Too</value></data>
   <data name="Worktree_Detached" xml:space="preserve"><value>detached HEAD</value></data>
+  <data name="Worktree_EarlierMany" xml:space="preserve"><value>{0} earlier commits from this worktree are on no branch. The newest is saved as {1}.</value></data>
+  <data name="Worktree_EarlierOne" xml:space="preserve"><value>1 earlier commit from this worktree is on no branch. It is saved as {0}.</value></data>
   <data name="Worktree_FilesLeft" xml:space="preserve"><value>Some files in {0} are still in use. Close the program that uses them and delete the folder.</value></data>
   <data name="Worktree_HasChanges" xml:space="preserve"><value>changed files</value></data>
+  <data name="Worktree_HookFailed" xml:space="preserve"><value>The worktree is ready, but the repository’s post-checkout hook failed: {0}</value></data>
   <data name="Worktree_IgnoredFiles" xml:space="preserve"><value>Ignored files will be deleted too: {0}</value></data>
   <data name="Worktree_Isolate" xml:space="preserve"><value>Work in an isolated git worktree</value></data>
   <data name="Worktree_IsolateHelp" xml:space="preserve"><value>PullYard checks out the pull request in a separate worktree under .claude/worktrees, so your current branch and uncommitted changes stay untouched</value></data>

@@ -542,7 +542,7 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         return t;
     }
 
-    public ClaudeTab MoveToFolder(ClaudeTab from, string folder, string title, string text, IReadOnlyList<ChatImage> images)
+    public ClaudeTab MoveToFolder(ClaudeTab from, string folder, string title, string text, IReadOnlyList<ChatImage> images, string draft = "", IReadOnlyList<ChatImage>? draftImages = null)
     {
         var selected = SelectedTab == from;
         var index = Tabs.IndexOf(from);
@@ -550,6 +550,11 @@ public sealed partial class ClaudeWorkspace : ObservableObject
         if (index >= 0) Tabs.Move(Tabs.IndexOf(tab), index + 1);
         var old = from.Chat;
         StartChat(tab, null, false, null, null, old);
+        if (tab.Chat is { } chat && (draft.Trim().Length > 0 || draftImages is { Count: > 0 }))
+        {
+            chat.DraftImages = draftImages;
+            chat.DraftRequest = draft;
+        }
         if (selected) SelectedTab = tab;
         if (old?.HasUserMessages != true) Close(from);
         tab.Chat?.Send(text, images);

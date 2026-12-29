@@ -114,7 +114,7 @@ public static class WhatsNewDialog
         var panel = Ui.V(12, heading);
         if (release.Lede.Length > 0) panel.Children.Add(Ui.Text(release.Lede, 13.5, "muted", wrap: true));
         var list = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
-        var scroll = new ScrollViewer { Content = list, Height = Math.Clamp(windowHeight - 420, 120, 320), HorizontalScrollMode = ScrollMode.Disabled, Padding = new Thickness(0, 0, 14, 0) };
+        var scroll = new ScrollViewer { Content = list, Height = Math.Clamp(windowHeight - 440, 120, 300), HorizontalScrollMode = ScrollMode.Disabled, Padding = new Thickness(0, 0, 14, 0) };
         void Pick(WhatsNewGroup group)
         {
             var items = Ui.V(12);

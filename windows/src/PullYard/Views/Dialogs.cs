@@ -1062,7 +1062,7 @@ public static class Dialogs
                 var picked = ciChecks.Where(c => ciSelected.Contains(c.Id) && ciResults.ContainsKey(c.Id)).Select(c => ciResults[c.Id]).ToList();
                 return picked.Count == 0 || ciCollecting ? "" : CiFixPrompt.Build(pr, model.Ref.Repo, picked, options);
             }
-            if (useReviewer && found is not null) return FixPromptExtractor.Wrap(found, pr, options);
+            if (useReviewer && found is not null) return FixPromptExtractor.Wrap(found, pr, model.Ref.Repo, options);
             var chosen = threads.Where(t => selected.Contains(t.Id)).ToList();
             return FixPrompt.Build(pr, model.Ref.Repo, chosen, general, options, tickets);
         }
@@ -1444,6 +1444,7 @@ public static class Dialogs
                     var worktree = await PRWorktrees.Prepare(clone, model.Ref.Repo, pr.Number);
                     prompt = PRWorktrees.Adapt(prompt, worktree, pr, model.Ref.Repo);
                     launchFolder = worktree.Path;
+                    if (worktree.Warning is { } warning) ShellView.Toast(WorktreeDialogs.HookText(warning), true);
                 }
                 if (t == ClaudeTarget.App && launchFolder is not null)
                 {

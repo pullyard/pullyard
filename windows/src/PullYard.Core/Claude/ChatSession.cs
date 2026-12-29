@@ -31,6 +31,7 @@ public sealed partial class ChatSession : ObservableObject
     [ObservableProperty] private int pendingCount;
     [ObservableProperty] private string? createdPR;
     [ObservableProperty] private string? draftRequest;
+    public IReadOnlyList<ChatImage>? DraftImages { get; set; }
     [ObservableProperty] private bool budgetPaused;
 
     public List<ChatItem> Items { get; } = new();

@@ -36,7 +36,7 @@ public static class CiFixPrompt
         sb.Append("4. Keep changes minimal and in the style of the surrounding code. Run the relevant tests and the build locally to confirm the fix.\n");
         var step = 5;
         if (options.Commit) sb.Append($"{step++}. Commit the fixes with a clear message.\n");
-        if (options.Push) sb.Append($"{step++}. Push the branch (`git push`).\n");
+        if (options.Push) sb.Append($"{step++}. Push the branch ({PushRule.Step(pr, repo)}).\n");
         else sb.Append($"{step++}. Do not push — I will review the changes first.\n");
         sb.Append($"{step}. Finish with a short list: each failing check → cause, what you changed, and how you verified it (or why it was not fixed).\n");
 

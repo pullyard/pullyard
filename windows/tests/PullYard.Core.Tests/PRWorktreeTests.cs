@@ -126,7 +126,7 @@ public sealed class PRWorktreeTests : IDisposable
         Assert.StartsWith("You are working in an isolated git worktree", other);
         var fork = PRWorktrees.Adapt(prompt, wt, pr, new RepoRef("up", "r"));
         Assert.Contains("ask me before pushing: this pull request's branch lives in the fork o/r", fork);
-        var wrapped = PRWorktrees.Adapt(FixPromptExtractor.Wrap(new FoundFixPrompt("Do it", "a", null, null), pr, new FixOptions { Push = true }), wt, pr, repo);
+        var wrapped = PRWorktrees.Adapt(FixPromptExtractor.Wrap(new FoundFixPrompt("Do it", "a", null, null), pr, repo, new FixOptions { Push = true }), wt, pr, repo);
         Assert.StartsWith("Before starting: You are working in an isolated git worktree", wrapped);
         Assert.Contains("(`git push upstream HEAD:feature`)", wrapped);
         var ci = PRWorktrees.Adapt(CiFixPrompt.Build(pr, repo, Array.Empty<CiFailure>(), new FixOptions()), wt, pr, repo);

@@ -2,7 +2,7 @@ namespace PullYard.Core.Git;
 
 public enum RemovalOutcome { Removed, Blocked, CheckFailed, Changed, SaveFailed, LinkFailed, InUse, RenameStuck, GitFailed, FilesLeft }
 
-public sealed record RemovalResult(RemovalOutcome Outcome, string Detail = "", WorktreeReport? Report = null, string? SavedBranch = null, bool BranchDeleted = false)
+public sealed record RemovalResult(RemovalOutcome Outcome, string Detail = "", WorktreeReport? Report = null, string? SavedBranch = null, bool BranchDeleted = false, string? SavedLostBranch = null)
 {
     public bool Removed => Outcome == RemovalOutcome.Removed;
 }
@@ -24,19 +24,20 @@ public static class WorktreeRemoval
 
     public static async Task<RemovalResult> Remove(WorktreeReport seen, bool deleteChanges, WorktreeUse use, GitRunner? runner = null, bool? probe = null, CancellationToken ct = default)
     {
-        var git = runner ?? GitRunner.Shared;
         using var gate = await SessionWorktrees.Lock(seen.CommonDir, ct).ConfigureAwait(false);
+        GitRunner git;
         WorktreeReport now;
         try
         {
+            git = (runner ?? GitRunner.Shared).WithoutHooks();
             now = await WorktreeSafety.Inspect(seen.Path, use, git, ct).ConfigureAwait(false);
         }
-        catch (WorktreeCheckException e)
+        catch (Exception e) when (e is WorktreeCheckException or GitException)
         {
             return new RemovalResult(RemovalOutcome.CheckFailed, e.Message);
         }
         if (now.Block is not null) return new RemovalResult(RemovalOutcome.Blocked, now.BlockDetail, now);
-        if (now.Fingerprint != seen.Fingerprint || now.Fingerprint.Length == 0 || now.Operation != seen.Operation || now.Branch != seen.Branch || now.OwnCommits != seen.OwnCommits)
+        if (now.Fingerprint != seen.Fingerprint || now.Fingerprint.Length == 0 || now.Operation != seen.Operation || now.Branch != seen.Branch || now.OwnCommits != seen.OwnCommits || !now.LostCommits.SequenceEqual(seen.LostCommits))
             return new RemovalResult(RemovalOutcome.Changed, Report: now);
         if (now.HasChanges && !(deleteChanges && now.FingerprintComplete)) return new RemovalResult(RemovalOutcome.Changed, Report: now);
 
@@ -47,17 +48,52 @@ public static class WorktreeRemoval
             if (problem is not null) return new RemovalResult(RemovalOutcome.SaveFailed, problem, now);
             saved = save;
         }
+        string? savedLost = null;
+        if (now is { SavedLostBranch: { } lost, NewestLost: { } newest })
+        {
+            var problem = await Save(now.Main, lost, newest, git, ct).ConfigureAwait(false);
+            if (problem is not null) return new RemovalResult(RemovalOutcome.SaveFailed, problem, now, saved);
+            savedLost = lost;
+        }
 
+        RemovalResult Result(RemovalOutcome outcome, string detail = "", WorktreeReport? report = null, bool deleted = false) => new(outcome, detail, report ?? now, saved, deleted, savedLost);
+
+        async Task<RemovalResult?> Recheck(IReadOnlyList<string> unlinked)
+        {
+            WorktreeReport last;
+            try
+            {
+                last = await WorktreeSafety.Inspect(now.Path, use, git, ct).ConfigureAwait(false);
+            }
+            catch (WorktreeCheckException e)
+            {
+                return Result(RemovalOutcome.CheckFailed, e.Message);
+            }
+            if (last.Block is not null) return Result(RemovalOutcome.Blocked, last.BlockDetail, last);
+            var same = last.Head == now.Head && last.Branch == now.Branch && last.Operation == now.Operation && !last.LostCommits.Except(now.LostCommits).Any()
+                && WorktreeSafety.Print(WorktreeSafety.Without(last.Marks, unlinked)) == WorktreeSafety.Print(WorktreeSafety.Without(now.Marks, unlinked));
+            return same ? null : Result(RemovalOutcome.Changed, report: last);
+        }
+
+        IReadOnlyList<string> unlinked = Array.Empty<string>();
         await use.Release(now.Path).ConfigureAwait(false);
         if (probe ?? OperatingSystem.IsWindows())
         {
-            if (UnlinkOutside(now.Path, use.ReparseTag) is { } link) return new RemovalResult(RemovalOutcome.LinkFailed, link, now, saved);
             var aside = now.Path + ".removing";
-            if (WorktreePaths.Exists(aside) || !use.Move(now.Path, aside)) return new RemovalResult(RemovalOutcome.InUse, now.Path, now, saved);
+            if (WorktreePaths.Exists(aside) || !use.Move(now.Path, aside)) return Result(RemovalOutcome.InUse, now.Path);
             var back = false;
             for (var i = 0; i < 20 && !(back = use.Move(aside, now.Path)); i++) await Task.Delay(100, CancellationToken.None).ConfigureAwait(false);
-            if (!back) return new RemovalResult(RemovalOutcome.RenameStuck, $"{aside}\n{now.Path}", now, saved);
+            if (!back) return Result(RemovalOutcome.RenameStuck, $"{aside}\n{now.Path}");
+            var (links, unread) = OutsideLinks(now.Path, use.ReparseTag);
+            if (unread is not null) return Result(RemovalOutcome.LinkFailed, unread);
+            if (links.Count > 0)
+            {
+                if (await Recheck(Array.Empty<string>()).ConfigureAwait(false) is { } early) return early;
+                if (Unlink(links) is { } link) return Result(RemovalOutcome.LinkFailed, link);
+                unlinked = links.Select(l => Path.GetRelativePath(now.Path, l).Replace('\\', '/')).ToList();
+            }
         }
+        if (await Recheck(unlinked).ConfigureAwait(false) is { } late) return late;
 
         var args = new List<string> { "-c", "status.showUntrackedFiles=all", "worktree", "remove" };
         if (now.HasChanges) args.Add("--force");
@@ -66,11 +102,11 @@ public static class WorktreeRemoval
         if (!removed.Ok)
         {
             var gone = await Unregistered(now, git).ConfigureAwait(false);
-            if (gone && Directory.Exists(now.Path)) return new RemovalResult(RemovalOutcome.FilesLeft, now.Path, now, saved);
-            return new RemovalResult(RemovalOutcome.GitFailed, removed.Reason, now, saved);
+            if (gone && Directory.Exists(now.Path)) return Result(RemovalOutcome.FilesLeft, now.Path);
+            return Result(RemovalOutcome.GitFailed, removed.Reason);
         }
         var deleted = now.DeletesBranch && await DeleteBranch(now, git).ConfigureAwait(false);
-        return new RemovalResult(RemovalOutcome.Removed, Report: now, SavedBranch: saved, BranchDeleted: deleted);
+        return Result(RemovalOutcome.Removed, deleted: deleted);
     }
 
     internal static async Task<string?> Save(string dir, string branch, string sha, GitRunner git, CancellationToken ct = default)
@@ -117,6 +153,7 @@ public static class WorktreeRemoval
         var r = await git.Run(report.Main, "update-ref", "-d", "refs/heads/" + branch, report.Head).ConfigureAwait(false);
         if (!r.Ok) return false;
         if (report.PullRequest is { } n) await git.Run(report.Main, "update-ref", "-d", PRWorktrees.PullRef(n)).ConfigureAwait(false);
+        if (report.PullRequest is { } m) await git.Run(report.Main, "update-ref", "-d", PRWorktrees.FetchRef(m)).ConfigureAwait(false);
         return true;
     }
 
@@ -125,6 +162,29 @@ public static class WorktreeRemoval
 
     internal static string? UnlinkOutside(string root, Func<string, uint> reparseTag)
     {
+        var (links, unread) = OutsideLinks(root, reparseTag);
+        return unread ?? Unlink(links);
+    }
+
+    private static string? Unlink(IEnumerable<string> links)
+    {
+        foreach (var link in links)
+        {
+            try
+            {
+                Directory.Delete(link, false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return link;
+            }
+        }
+        return null;
+    }
+
+    private static (List<string> Links, string? Unread) OutsideLinks(string root, Func<string, uint> reparseTag)
+    {
+        var links = new List<string>();
         var folders = new Stack<string>();
         folders.Push(root);
         while (folders.Count > 0)
@@ -141,16 +201,16 @@ public static class WorktreeRemoval
                         folders.Push(child.FullName);
                         continue;
                     }
-                    if (child.LinkTarget is not { } target) return child.FullName;
+                    if (child.LinkTarget is not { } target) return (links, child.FullName);
                     var full = Path.IsPathRooted(target) ? target : Path.Combine(folder, target);
-                    if (!WorktreePaths.Inside(root, full)) Directory.Delete(child.FullName, false);
+                    if (!WorktreePaths.Inside(root, full)) links.Add(child.FullName);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return folder;
+                return (links, folder);
             }
         }
-        return null;
+        return (links, null);
     }
 }

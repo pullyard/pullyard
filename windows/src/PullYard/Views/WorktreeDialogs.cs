@@ -79,12 +79,18 @@ public static class WorktreeDialogs
                 ? L.F("Worktree_LooseOne", "1 commit is on no branch. It is saved as {0}.", saved)
                 : L.F("Worktree_LooseMany", "{0} commits are on no branch. They are saved as {1}.", r.OwnCommits, saved));
         }
+        if (r.SavedLostBranch is { } earlier)
+            lines.Add(r.LostCommits.Count == 1
+                ? L.F("Worktree_EarlierOne", "1 earlier commit from this worktree is on no branch. It is saved as {0}.", earlier)
+                : L.F("Worktree_EarlierMany", "{0} earlier commits from this worktree are on no branch. The newest is saved as {1}.", r.LostCommits.Count, earlier));
         if (r.Stashes == 1) lines.Add(L.T("Worktree_StashOne", "1 stash made on this branch stays in the repository."));
         else if (r.Stashes > 1) lines.Add(L.F("Worktree_StashMany", "{0} stashes made on this branch stay in the repository.", r.Stashes));
         lines.Add(L.T("Worktree_SessionStays", "The session stays in the list and can be read, but not continued."));
         lines.Add(L.T("Worktree_MainStays", "Your main checkout is not touched."));
         return lines;
     }
+
+    public static string HookText(string problem) => L.F("Worktree_HookFailed", "The worktree is ready, but the repository’s post-checkout hook failed: {0}", problem);
 
     public static string BlockText(WorktreeReport r) => r.Block switch
     {
@@ -93,6 +99,7 @@ public static class WorktreeDialogs
         WorktreeBlock.Locked when r.BlockDetail.Length == 0 => L.T("Worktree_BlockLockedPlain", "The worktree is locked."),
         WorktreeBlock.Locked => L.F("Worktree_BlockLocked", "The worktree is locked: {0}", r.BlockDetail),
         WorktreeBlock.Submodules => L.T("Worktree_BlockSubmodules", "This worktree has submodules. Remove it with git after checking them."),
+        WorktreeBlock.NestedRepository => L.F("Worktree_BlockNested", "Another repository or worktree is inside: {0}. Move or remove it first.", r.BlockDetail),
         _ => OnlyOursText
     };
 
@@ -109,7 +116,8 @@ public static class WorktreeDialogs
             RemovalOutcome.FilesLeft => L.F("Worktree_FilesLeft", "Some files in {0} are still in use. Close the program that uses them and delete the folder.", r.Detail),
             _ => L.F("Worktree_NotRemoved", "The worktree was not removed: {0}", r.Detail)
         };
-        return r.SavedBranch is { } saved ? text + "\n" + L.F("Worktree_SavedAs", "Its commits are saved as {0}.", saved) : text;
+        var saved = string.Join(", ", new[] { r.SavedBranch, r.SavedLostBranch }.OfType<string>());
+        return saved.Length > 0 ? text + "\n" + L.F("Worktree_SavedAs", "Its commits are saved as {0}.", saved) : text;
     }
 
     public static async Task<bool> Remove(XamlRoot? root, string path, GitRunner? git = null)

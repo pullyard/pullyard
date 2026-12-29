@@ -112,7 +112,7 @@ public sealed class ComposerWorktree
         return b;
     }
 
-    public async Task<bool> Start(string text, IReadOnlyList<ChatImage> images)
+    public async Task<bool> Start(string text, IReadOnlyList<ChatImage> images, string draft = "", IReadOnlyList<ChatImage>? draftImages = null)
     {
         if (Creating) return false;
         Creating = true;
@@ -127,7 +127,8 @@ public sealed class ComposerWorktree
                 return (name, await SessionWorktrees.Create(tab.Folder, name));
             });
             if (!workspace.Tabs.Contains(tab)) return true;
-            workspace.MoveToFolder(tab, worktree.WorkFolder, title, text, images);
+            var moved = workspace.MoveToFolder(tab, worktree.WorkFolder, title, text, images, draft, draftImages);
+            if (worktree.Warning is { } warning) moved.Chat?.Notice(WorktreeDialogs.HookText(warning), false);
             return true;
         }
         catch (Exception e)

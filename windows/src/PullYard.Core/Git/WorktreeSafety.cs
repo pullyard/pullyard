@@ -3,13 +3,15 @@ using System.Text;
 
 namespace PullYard.Core.Git;
 
-public enum WorktreeBlock { NotRemovable, OpenSession, InUse, Locked, Submodules }
+public enum WorktreeBlock { NotRemovable, OpenSession, InUse, Locked, Submodules, NestedRepository }
 
 public sealed class WorktreeCheckException(string what, string error) : Exception($"{what}: {error}")
 {
     public string What { get; } = what;
     public string Error { get; } = error;
 }
+
+internal sealed record WorktreeMark(string Path, string Text);
 
 public sealed class WorktreeUse
 {
@@ -18,6 +20,7 @@ public sealed class WorktreeUse
     public Func<string, Task> Release { get; init; } = _ => Task.CompletedTask;
     internal Func<string, string, bool> Move { get; init; } = WorktreeRemoval.Move;
     internal Func<string, uint> ReparseTag { get; init; } = WorktreePaths.ReparseTag;
+    internal int ScanLimit { get; init; } = WorktreeSafety.ScanLimit;
 }
 
 public sealed record WorktreeReport
@@ -40,15 +43,22 @@ public sealed record WorktreeReport
     public bool BranchIsOurs { get; init; }
     public string Fingerprint { get; init; } = "";
     public bool FingerprintComplete { get; init; } = true;
+    public IReadOnlyList<string> LostCommits { get; init; } = Array.Empty<string>();
+    public string? NewestLost { get; init; }
+    internal IReadOnlyList<WorktreeMark> Marks { get; init; } = Array.Empty<WorktreeMark>();
 
     public bool HasChanges => Changed.Count > 0 || Operation is not null;
     public bool DeletesBranch => Branch is not null && BranchIsOurs && OwnCommits == 0 && Stashes == 0;
     public string? SavedBranch => Branch is null && OwnCommits > 0 ? $"pullyard/saved-{Name}-{Head[..Math.Min(7, Head.Length)]}" : null;
+    public string? SavedLostBranch => NewestLost is { } sha ? $"pullyard/saved-{sha[..Math.Min(7, sha.Length)]}" : null;
 }
 
 public static class WorktreeSafety
 {
     public const int FingerprintLimit = 2000;
+    public const int ScanLimit = 1_000_000;
+    private const int ShaBatch = 200;
+    private static readonly TimeSpan ScanTime = TimeSpan.FromSeconds(60);
 
     private static readonly HashSet<string> BuildFolders = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -188,7 +198,7 @@ public static class WorktreeSafety
     {
         try
         {
-            return await Examine(WorktreePaths.Clean(worktree), use, runner ?? GitRunner.Shared, ct).ConfigureAwait(false);
+            return await Examine(WorktreePaths.Clean(worktree), use, (runner ?? GitRunner.Shared).WithoutHooks(), ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or GitException or ArgumentException or System.Security.SecurityException)
         {
@@ -207,6 +217,9 @@ public static class WorktreeSafety
         if (await use.SessionOpen(path).ConfigureAwait(false)) return report with { Block = WorktreeBlock.OpenSession };
         if (WorktreeList.Find(list, path)?.Locked is { } reason) return report with { Block = WorktreeBlock.Locked, BlockDetail = reason };
 
+        if (list.FirstOrDefault(e => !WorktreePaths.Same(e.Path, path) && WorktreePaths.Inside(path, e.Path)) is { } inner)
+            return report with { Block = WorktreeBlock.NestedRepository, BlockDetail = inner.Path };
+
         const string files = "for changed files";
         var status = await Ask(git, path, files, ct, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none").ConfigureAwait(false);
         var withIgnored = await Ask(git, path, "for ignored files", ct, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--ignored=matching").ConfigureAwait(false);
@@ -224,6 +237,9 @@ public static class WorktreeSafety
             var folder = Path.Combine(path, line[(tab + 1)..]);
             if (tab < 0 || (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())) return report with { Block = WorktreeBlock.Submodules };
         }
+        var modules = Path.Combine(await SessionWorktrees.GitDir(path, "--git-dir", git, ct).ConfigureAwait(false), "modules");
+        if (WorktreePaths.Exists(modules) && Directory.EnumerateFileSystemEntries(modules).Any()) return report with { Block = WorktreeBlock.Submodules };
+        if (NestedRepository(path, use.ScanLimit, ct) is { } nested) return report with { Block = WorktreeBlock.NestedRepository, BlockDetail = nested };
 
         var symbolic = await git.Run(path, new[] { "symbolic-ref", "-q", "HEAD" }, null, ct).ConfigureAwait(false);
         string? branch = null;
@@ -243,7 +259,9 @@ public static class WorktreeSafety
         var own = await Own(git, path, branch, number, ct).ConfigureAwait(false);
         var stashes = branch is null ? 0 : StashesOn(branch, await Ask(git, path, "stashes", ct, "stash", "list", "--format=%gd%x09%gs").ConfigureAwait(false));
 
-        var (print, complete) = Fingerprint(path, new[] { status, withIgnored, tags, head }, changed.Concat(ignored.Where(i => !IsBuildFolder(i))));
+        var (lost, newest) = await Lost(git, path, number, ct).ConfigureAwait(false);
+
+        var (marks, complete) = Marks(path, status, withIgnored, new[] { tags, head }, changed.Concat(ignored.Where(i => !IsBuildFolder(i))));
         return report with
         {
             Changed = changed,
@@ -256,8 +274,11 @@ public static class WorktreeSafety
             Stashes = stashes,
             PullRequest = number,
             BranchIsOurs = branch is not null && (branch.StartsWith("claude/", StringComparison.Ordinal) || (number is { } n && branch == PRWorktrees.Branch(n))),
-            Fingerprint = print,
-            FingerprintComplete = complete
+            Fingerprint = Print(marks),
+            FingerprintComplete = complete,
+            LostCommits = lost,
+            NewestLost = newest,
+            Marks = marks
         };
     }
 
@@ -279,10 +300,84 @@ public static class WorktreeSafety
         return await Count(git, dir, what, ct, args.ToArray()).ConfigureAwait(false);
     }
 
-    internal static (string Print, bool Complete) Fingerprint(string root, IEnumerable<string> raw, IEnumerable<string> files)
+    private static async Task<(List<string> Commits, string? Newest)> Lost(GitRunner git, string dir, int? number, CancellationToken ct)
+    {
+        const string what = "for commits that are only in the history of this worktree";
+        var tips = Shas(await Ask(git, dir, what, ct, "rev-list", "--walk-reflogs", "HEAD").ConfigureAwait(false), what);
+        var known = new List<string> { "--not", "HEAD", "--branches", "--remotes", "--tags" };
+        try
+        {
+            if (number is { } n && await SessionWorktrees.RefSha(dir, PRWorktrees.PullRef(n), git, ct).ConfigureAwait(false) is not null) known.Add(PRWorktrees.PullRef(n));
+        }
+        catch (GitException e)
+        {
+            throw new WorktreeCheckException(what, e.Message);
+        }
+        var lost = new HashSet<string>();
+        foreach (var batch in tips.Distinct().Chunk(ShaBatch))
+            lost.UnionWith(Shas(await Ask(git, dir, what, ct, new[] { "rev-list" }.Concat(batch).Concat(known).ToArray()).ConfigureAwait(false), what));
+        return (lost.Order(StringComparer.Ordinal).ToList(), tips.FirstOrDefault(lost.Contains));
+    }
+
+    private static List<string> Shas(string raw, string what)
+    {
+        var list = raw.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+        return list.Find(l => l.Length < 40 || !l.All(Uri.IsHexDigit)) is { } odd ? throw new WorktreeCheckException(what, $"unexpected answer {odd}") : list;
+    }
+
+    internal static string? NestedRepository(string root, int limit, CancellationToken ct = default)
+    {
+        const string what = "for other repositories inside";
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var folders = new Stack<string>();
+        folders.Push(root);
+        var count = 0;
+        try
+        {
+            while (folders.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (clock.Elapsed > ScanTime) throw new WorktreeCheckException(what, "the folder is too large");
+                var folder = folders.Pop();
+                foreach (var child in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+                {
+                    if (++count > limit) throw new WorktreeCheckException(what, "the folder has too many files");
+                    if (child.Name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (folder == root) continue;
+                        return folder;
+                    }
+                    if ((child.Attributes & FileAttributes.Directory) == 0) continue;
+                    if ((child.Attributes & FileAttributes.ReparsePoint) != 0 && child.LinkTarget is not null) continue;
+                    folders.Push(child.FullName);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            throw new WorktreeCheckException(what, e.Message);
+        }
+        return null;
+    }
+
+    internal static string Print(IEnumerable<WorktreeMark> marks)
     {
         var sb = new StringBuilder();
-        foreach (var r in raw) sb.Append(r.Length).Append(':').Append(r);
+        foreach (var m in marks) sb.Append(m.Path.Length).Append(':').Append(m.Path).Append(m.Text.Length).Append(':').Append(m.Text);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    internal static IEnumerable<WorktreeMark> Without(IEnumerable<WorktreeMark> marks, IReadOnlyList<string> links) =>
+        marks.Where(m => !links.Any(l => Holds(l, m.Path) || Holds(m.Path, l)));
+
+    private static bool Holds(string folder, string path) =>
+        folder.Length > 0 && (path.Equals(folder, StringComparison.OrdinalIgnoreCase) || path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase));
+
+    private static (List<WorktreeMark> Marks, bool Complete) Marks(string root, string status, string withIgnored, IEnumerable<string> raw, IEnumerable<string> files)
+    {
+        var marks = raw.Select(r => new WorktreeMark("", r)).ToList();
+        foreach (var entry in status.Split('\0').Concat(withIgnored.Split('\0')))
+            marks.Add(new WorktreeMark((entry.Length > 3 && entry[2] == ' ' ? entry[3..] : entry).TrimEnd('/'), entry));
         var count = 0;
         var complete = true;
         void Add(FileSystemInfo info, string name)
@@ -292,10 +387,8 @@ public static class WorktreeSafety
                 complete = false;
                 return;
             }
-            sb.Append('\n').Append(name).Append('\t');
-            if (info is FileInfo { Exists: true } f) sb.Append(f.Length).Append('\t');
-            if (info.Exists) sb.Append(info.LastWriteTimeUtc.Ticks);
-            else sb.Append("missing");
+            var size = info is FileInfo { Exists: true } f ? $"{f.Length}\t" : "";
+            marks.Add(new WorktreeMark(name, size + (info.Exists ? info.LastWriteTimeUtc.Ticks.ToString() : "missing")));
             if (info is not DirectoryInfo { Exists: true, LinkTarget: null } d) return;
             foreach (var child in d.EnumerateFileSystemInfos().OrderBy(c => c.Name, StringComparer.Ordinal))
             {
@@ -309,6 +402,6 @@ public static class WorktreeSafety
             var full = Path.Combine(root, name.TrimEnd('/'));
             Add(Directory.Exists(full) ? new DirectoryInfo(full) : new FileInfo(full), name.TrimEnd('/'));
         }
-        return (Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))), complete);
+        return (marks, complete);
     }
 }

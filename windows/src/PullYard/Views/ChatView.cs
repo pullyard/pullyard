@@ -139,6 +139,12 @@ public sealed class ChatView : Grid
     {
         if (chat.DraftRequest is not { } draft) return;
         chat.DraftRequest = null;
+        if (chat.DraftImages is { Count: > 0 } pictures)
+        {
+            attached.AddRange(pictures);
+            RenderImages();
+        }
+        chat.DraftImages = null;
         input.Text = draft;
         input.SelectionStart = draft.Length;
         input.Focus(FocusState.Programmatic);
@@ -805,8 +811,9 @@ public sealed class ChatView : Grid
             Send(text, new List<ChatImage>());
             return;
         }
-        if (input.Text.Trim().Length == 0) input.Text = text;
-        worktree.Start(text, new List<ChatImage>()).Forget();
+        var draft = input.Text;
+        if (draft.Trim().Length == 0 && attached.Count == 0) input.Text = text;
+        worktree.Start(text, new List<ChatImage>(), draft, attached.ToList()).Forget();
     }
 
     private void InsertText(string text)
