@@ -133,9 +133,9 @@ public sealed class ShellView : Grid
 
     private void BuildNav()
     {
-        nav.PaneDisplayMode = layout.Rail ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
+        nav.PaneDisplayMode = NavigationViewPaneDisplayMode.Auto;
         nav.CompactModeThresholdWidth = 0;
-        nav.ExpandedModeThresholdWidth = WideWindow;
+        nav.ExpandedModeThresholdWidth = ExpandedFrom;
         nav.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
         nav.IsSettingsVisible = false;
         nav.OpenPaneLength = Math.Clamp(Settings.Shared.GetDouble(Keys.SidebarWidth, SidebarDefault), SidebarMin, SidebarMax);
@@ -165,13 +165,14 @@ public sealed class ShellView : Grid
 
     private bool IsWide => nav.ActualWidth <= 0 || nav.ActualWidth >= WideWindow;
 
+    private double ExpandedFrom => layout.Rail ? double.MaxValue : WideWindow;
+
     private void UpdateRail()
     {
-        var mode = layout.Rail ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
         var wide = IsWide;
-        if (nav.PaneDisplayMode != mode)
+        if (nav.ExpandedModeThresholdWidth != ExpandedFrom)
         {
-            nav.PaneDisplayMode = mode;
+            nav.ExpandedModeThresholdWidth = ExpandedFrom;
             nav.IsPaneOpen = !layout.Rail && wide;
         }
         else if (layout.Rail && wide && nav.IsPaneToggleButtonVisible)
