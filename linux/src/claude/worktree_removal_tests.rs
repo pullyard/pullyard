@@ -538,8 +538,8 @@ fn commits_only_in_the_history_are_saved() {
     assert_eq!(g(&s.clone_dir(), &["rev-parse", &saved]), two);
 }
 
-fn lose(path: &str, count: usize) -> Vec<String> {
-    (0..count)
+fn lose(path: &str, numbers: std::ops::Range<usize>) -> Vec<String> {
+    numbers
         .map(|i| {
             g(path, &["commit", "--quiet", "--allow-empty", "-m", &format!("base {i}")]);
             g(path, &["commit", "--quiet", "--allow-empty", "-m", &format!("lost {i}")]);
@@ -553,7 +553,7 @@ fn lose(path: &str, count: usize) -> Vec<String> {
 #[test]
 fn every_separate_lost_commit_gets_its_own_branch() {
     let (s, wt) = make();
-    let shas = lose(&wt.path, 3);
+    let shas = lose(&wt.path, 0..3);
     let report = look(&wt.path);
     assert_eq!(report.lost_commits.len(), 6);
     assert_eq!(report.lost_tips, shas.iter().rev().cloned().collect::<Vec<_>>());
@@ -574,10 +574,10 @@ fn every_separate_lost_commit_gets_its_own_branch() {
 #[test]
 fn too_many_lost_commits_block_removal() {
     let (_s, wt) = make();
-    lose(&wt.path, 20);
+    lose(&wt.path, 0..20);
     let seen = look(&wt.path);
     assert_eq!((seen.block, seen.lost_tips.len()), (None, 20));
-    lose(&wt.path, 1);
+    lose(&wt.path, 20..21);
     let report = look(&wt.path);
     assert_eq!((report.block, report.block_detail.as_str()), (Some(Block::LostCommits), "21"));
     assert_eq!(take(&seen, true).outcome, Removal::Blocked);
