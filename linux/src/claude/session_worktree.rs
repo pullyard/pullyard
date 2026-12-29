@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use super::git_filters;
 use super::git_runner::{Git, GitResult, Outcome};
 use super::host_fs::{clean, Kind};
-use super::worktree_paths::{find, is_worktree, load_list, Entry};
+use super::worktree_paths::{find, is_worktree, load_list, locate, Entry};
+use super::worktree_safety::pull_request_number;
 
 pub const EXCLUDE_LINE: &str = "/.claude/worktrees/";
 
@@ -82,22 +84,62 @@ pub fn top_level(git: &Git, dir: &str) -> Result<String, String> {
     git_dir(git, dir, "--show-toplevel")
 }
 
-pub fn can_create(git: &Git, folder: &str) -> bool {
-    if is_worktree(folder) || git.fs.kind(folder).map_or(true, |k| !matches!(k, Kind::Dir | Kind::Link)) {
-        return false;
+fn is_no_repository(r: &GitResult) -> bool {
+    matches!(r.outcome, Outcome::Exit(_)) && r.err.lines().any(|l| l.starts_with("fatal: not a git repository (or any"))
+}
+
+pub fn can_create(git: &Git, folder: &str) -> Result<bool, String> {
+    if is_worktree(folder) || !matches!(git.fs.kind(folder)?, Kind::Dir | Kind::Link) {
+        return Ok(false);
     }
     let r = git.run(folder, &["rev-parse", "--is-inside-work-tree"]);
-    if !r.ok() || r.line() != "true" {
-        return false;
+    if is_no_repository(&r) {
+        return Ok(false);
     }
-    match (git_dir(git, folder, "--git-dir"), common_dir(git, folder)) {
-        (Ok(own), Ok(common)) => git.fs.same(&own, &common).unwrap_or(false),
-        _ => false,
+    match (r.ok(), r.line()) {
+        (true, "true") => git.fs.same(&git_dir(git, folder, "--git-dir")?, &common_dir(git, folder)?),
+        (true, "false") => Ok(false),
+        (true, _) => Err("git rev-parse failed: unclear answer".into()),
+        _ => Err(format!("git rev-parse failed: {}", r.reason())),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Unknown,
+    Plain,
+    Repository { changed: Result<bool, String> },
+    Failed(String),
+}
+
+impl Readiness {
+    pub fn note(&self, name: &str) -> Option<String> {
+        match self {
+            Readiness::Repository { changed: Ok(true) } => Some(format!("Uncommitted changes in {name} are not in the new worktree.")),
+            Readiness::Repository { changed: Err(e) } => Some(format!("Couldn’t check {name} for uncommitted changes: {e}. They would not be in the new worktree.")),
+            Readiness::Failed(e) => Some(format!("Couldn’t check whether {name} can have a worktree: {e}. Send again to retry, or turn Worktree off to work in {name}.")),
+            _ => None,
+        }
+    }
+
+    pub fn needs_check(&self) -> bool {
+        matches!(self, Readiness::Unknown | Readiness::Failed(_))
+    }
+}
+
+pub fn readiness(git: &Git, folder: &str) -> Readiness {
+    match can_create(git, folder) {
+        Ok(true) => Readiness::Repository { changed: changed(git, folder) },
+        Ok(false) => Readiness::Plain,
+        Err(e) => Readiness::Failed(e),
     }
 }
 
 pub fn changed(git: &Git, folder: &str) -> Result<bool, String> {
-    let r = git.run(folder, &["-c", "status.showUntrackedFiles=all", "status", "--porcelain"]);
+    if locate(folder).is_some_and(|p| pull_request_number(&p.root, &p.path).is_some()) {
+        git_filters::check(git, folder, &load_list(git, folder)?)?;
+    }
+    let r = git.run(folder, &["-c", "status.showUntrackedFiles=all", "status", "--porcelain", "--ignore-submodules=none"]);
     if r.ok() {
         Ok(!r.out.trim().is_empty())
     } else {
@@ -163,11 +205,11 @@ pub fn added_despite(git: &Git, add: &GitResult, folder: &str, path: &str, branc
 pub fn create(git: &Git, folder: &str, title: &str) -> Result<SessionWorktree, String> {
     let folder = clean(folder);
     let top = git.run(&folder, &["rev-parse", "--show-toplevel"]);
-    if matches!(top.outcome, Outcome::Timeout | Outcome::NotStarted) {
-        return Err(format!("git rev-parse failed: {}", top.reason()));
-    }
-    if !top.ok() || top.line().is_empty() {
+    if is_no_repository(&top) || top.ok() && top.line().is_empty() {
         return Err(format!("{folder} is not a git repository"));
+    }
+    if !top.ok() {
+        return Err(format!("git rev-parse failed: {}", top.reason()));
     }
     let common = common_dir(git, &folder)?;
     let root = opened_root(git, &folder, top.line());
@@ -224,7 +266,6 @@ pub fn create(git: &Git, folder: &str, title: &str) -> Result<SessionWorktree, S
 
 #[cfg(test)]
 mod tests {
-    use super::super::worktree_paths::locate;
     use super::super::worktree_safety::{removable, WorktreeUse};
     use super::super::worktree_sandbox::{failing, g, script, Sandbox};
     use super::*;
@@ -259,7 +300,7 @@ mod tests {
         let clone = s.clone_dir();
         std::fs::write(format!("{clone}/a.txt"), "changed").unwrap();
         let before = g(&clone, &["status", "--porcelain"]);
-        assert!(can_create(&git, &clone));
+        assert_eq!(can_create(&git, &clone), Ok(true));
         assert_eq!(changed(&git, &clone), Ok(true));
         let wt = create(&git, &clone, "Fix login").unwrap();
         assert_eq!(wt.path, format!("{clone}/.claude/worktrees/{}", wt.name));
@@ -275,7 +316,7 @@ mod tests {
         assert_eq!(text(&format!("{}/a.txt", wt.path)), "a");
         create(&git, &clone, "Fix login").unwrap();
         assert_eq!(text(&format!("{clone}/.git/info/exclude")).lines().filter(|l| *l == EXCLUDE_LINE).count(), 1);
-        assert!(!can_create(&git, &wt.path));
+        assert_eq!(can_create(&git, &wt.path), Ok(false));
         assert_eq!(locate(&wt.path).unwrap().root, clone);
     }
 
@@ -326,13 +367,38 @@ mod tests {
     fn refuses_folders_without_commits_or_repositories() {
         let s = Sandbox::empty();
         let git = Git::shared();
-        assert!(!can_create(&git, &s.root));
-        assert!(!can_create(&git, &format!("{}/missing", s.root)));
+        assert_eq!(can_create(&git, &s.root), Ok(false));
+        assert_eq!(can_create(&git, &format!("{}/missing", s.root)), Ok(false));
         assert_eq!(create(&git, &s.root, "x"), Err(format!("{} is not a git repository", s.root)));
         let empty = format!("{}/empty", s.root);
         std::fs::create_dir_all(&empty).unwrap();
         g(&empty, &["init", "--quiet"]);
         assert_eq!(create(&git, &empty, "x"), Err("The repository has no commits yet".into()));
+    }
+
+    #[test]
+    fn failed_check_is_not_a_plain_folder() {
+        let s = Sandbox::new();
+        let clone = s.clone_dir();
+        let git = Git::shared();
+        assert_eq!(readiness(&git, &clone), Readiness::Repository { changed: Ok(false) });
+        assert_eq!(readiness(&git, &s.root), Readiness::Plain);
+        for command in ["--is-inside-work-tree", "--git-dir", "--git-common-dir"] {
+            for failure in [GitResult::timed_out(), GitResult::not_started("no git"), GitResult::exited(1, "Portal call failed"), GitResult::exited(128, "fatal: detected dubious ownership"), GitResult::success("", "")] {
+                let broken = failing(move |a| a.contains(&command).then(|| failure.clone()));
+                let found = readiness(&broken, &clone);
+                assert!(matches!(found, Readiness::Failed(_)) && found.needs_check(), "{command}");
+                assert!(found.note("r").unwrap().contains("Couldn’t check"));
+            }
+        }
+        let no_status = failing(|a| a.contains(&"status").then(GitResult::timed_out));
+        let found = readiness(&no_status, &clone);
+        assert_eq!(found, Readiness::Repository { changed: Err("git status failed: timed out".into()) });
+        assert!(found.note("r").unwrap().contains("timed out"));
+        std::fs::remove_dir_all(format!("{clone}/.git")).unwrap();
+        std::fs::write(format!("{clone}/.git"), "gitdir: /nowhere").unwrap();
+        assert!(matches!(readiness(&git, &clone), Readiness::Failed(_)));
+        assert!(create(&git, &clone, "x").unwrap_err().starts_with("git rev-parse failed"));
     }
 
     #[test]

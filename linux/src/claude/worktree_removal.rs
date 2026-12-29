@@ -21,13 +21,13 @@ pub struct Removed {
     pub detail: String,
     pub report: Option<Report>,
     pub saved_branch: Option<String>,
-    pub saved_lost_branch: Option<String>,
+    pub saved_lost: Vec<String>,
     pub branch_deleted: bool,
 }
 
 impl Removed {
     fn new(outcome: Removal, detail: impl Into<String>, report: Option<Report>) -> Self {
-        Removed { outcome, detail: detail.into(), report, saved_branch: None, saved_lost_branch: None, branch_deleted: false }
+        Removed { outcome, detail: detail.into(), report, saved_branch: None, saved_lost: vec![], branch_deleted: false }
     }
 
     pub fn removed(&self) -> bool {
@@ -98,11 +98,11 @@ pub fn remove(git: &Git, seen: &Report, delete_changes: bool, used: &WorktreeUse
         }
         result.saved_branch = Some(branch);
     }
-    if let (Some(branch), Some(sha)) = (now.saved_lost_branch(), &now.newest_lost) {
+    for (branch, sha) in now.saved_lost_branches().into_iter().zip(&now.lost_tips) {
         if let Err(e) = save(git, &now.main, &branch, sha) {
             return Removed { outcome: Removal::SaveFailed, detail: e, ..result };
         }
-        result.saved_lost_branch = Some(branch);
+        result.saved_lost.push(branch);
     }
     (used.release)(&now.path);
 

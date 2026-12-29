@@ -4,13 +4,13 @@ use super::session_worktree::common_dir;
 use super::worktree_paths::Entry;
 
 const QUERY: &str = r"^filter\..*\.(clean|smudge|process)$";
-const INTERPRETERS: [&str; 30] = [
+const INTERPRETERS: &[&str] = &[
     "sh", "bash", "dash", "zsh", "ksh", "fish", "busybox", "env", "xargs", "nice", "nohup", "timeout", "sudo", "exec", "eval", "source", "perl", "ruby", "node", "deno", "bun", "npm", "npx", "php", "lua", "awk",
-    "gawk", "sed", "make", "java",
+    "gawk", "sed", "make", "java", "tclsh", "Rscript", "dotnet", "go", "cargo", "ts-node", "tsx", "uv", "uvx", "pipx", "poetry", "pnpm", "yarn", "python", "pypy",
 ];
 
 fn is_interpreter(name: &str) -> bool {
-    INTERPRETERS.contains(&name) || name.starts_with("python") || name.starts_with("pypy")
+    INTERPRETERS.contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-'))
 }
 
 pub fn words(command: &str) -> Option<Vec<String>> {

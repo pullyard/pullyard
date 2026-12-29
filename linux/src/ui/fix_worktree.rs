@@ -39,11 +39,15 @@ fn look(folder: &str, number: i64) -> Found {
 
 fn warnings(path: &str) -> Vec<&'static str> {
     let mut out = vec![];
-    if session_worktree::changed(&Git::shared(), path).unwrap_or(false) {
-        out.push("This worktree has uncommitted changes.");
+    match session_worktree::changed(&Git::shared(), path) {
+        Ok(true) => out.push("This worktree has uncommitted changes."),
+        Ok(false) => {}
+        Err(_) => out.push("Couldn’t check this worktree for uncommitted changes."),
     }
-    if (super::worktree_dialogs::current_use().session_open)(path).unwrap_or(false) {
-        out.push("Another session works in this worktree.");
+    match (super::worktree_dialogs::current_use().session_open)(path) {
+        Ok(true) => out.push("Another session works in this worktree."),
+        Ok(false) => {}
+        Err(_) => out.push("Couldn’t check whether another session works in this worktree."),
     }
     out
 }

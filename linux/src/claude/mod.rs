@@ -5,6 +5,7 @@ pub mod desktop;
 pub mod endpoint;
 pub mod git;
 pub mod git_remote;
+pub mod git_filters;
 pub mod git_runner;
 pub mod host_fs;
 pub mod launcher;

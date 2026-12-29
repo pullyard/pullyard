@@ -2,10 +2,11 @@ use crate::api::models::{PullRequestDetail, RepoRef};
 use crate::fix_prompt;
 use crate::util::{last_component, parent_path};
 
+use super::git_filters;
 use super::git_runner::{Git, Outcome};
 use super::host_fs::{clean, Kind};
 use super::session_worktree::{added_despite, common_dir, exclude, lock, main_root, ref_sha, top_level};
-use super::worktree_paths::{find, load_list};
+use super::worktree_paths::{find, load_list, Entry};
 use super::worktree_safety::{ask, hidden, operation};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -13,6 +14,7 @@ pub struct PrWorktree {
     pub path: String,
     pub branch: String,
     pub remote: String,
+    pub own_remote: bool,
     pub head_oid: String,
     pub reused: bool,
     pub dirty: bool,
@@ -41,22 +43,17 @@ pub fn fetch_ref(number: i64) -> String {
     format!("refs/pullyard/fetch/{number}")
 }
 
-pub fn remote(repo: &RepoRef, remotes: &str) -> Option<String> {
+pub fn remote(repo: &RepoRef, remotes: &str) -> Option<(String, bool)> {
     let target = repo.full().to_lowercase();
-    for line in remotes.lines() {
-        let parts: Vec<&str> = line.split([' ', '\t']).filter(|s| !s.is_empty()).collect();
-        if parts.len() < 2 {
-            continue;
-        }
-        let mut url = parts[1].to_lowercase();
-        if url.ends_with(".git") {
-            url.truncate(url.len() - 4);
-        }
-        if url.ends_with(&format!("/{target}")) || url.ends_with(&format!(":{target}")) {
-            return Some(parts[0].to_string());
-        }
-    }
-    None
+    let lines: Vec<(&str, &str)> = remotes.lines().filter_map(|l| l.split_once('\t')).collect();
+    let leads_there = |url: &str| {
+        let url = url.to_lowercase();
+        let url = url.strip_suffix(".git").unwrap_or(&url);
+        url.ends_with(&format!("/{target}")) || url.ends_with(&format!(":{target}"))
+    };
+    let (name, _) = lines.iter().find(|(_, rest)| rest.split(" (fetch)").next().is_some_and(|url| url != *rest && leads_there(url)))?;
+    let pushes: Vec<&str> = lines.iter().filter(|(n, _)| n == name).filter_map(|(_, rest)| rest.strip_suffix(" (push)")).collect();
+    Some((name.to_string(), !pushes.is_empty() && pushes.into_iter().all(leads_there)))
 }
 
 fn own(git: &Git, dir: &str, from: &str, head: &str, number: i64) -> Result<usize, String> {
@@ -82,17 +79,21 @@ fn foreign(path: &str) -> String {
     format!("{path} already exists and is not a worktree of this repository.")
 }
 
-pub fn prepare(git: &Git, clone: &str, repo: &RepoRef, number: i64) -> Result<PrWorktree, String> {
+pub fn prepare(git: &Git, clone: &str, repo: &RepoRef, number: i64, expected: &str) -> Result<PrWorktree, String> {
     let git = &git.without_hooks()?;
     let common = common_dir(git, clone)?;
     let gate = lock(git, &common)?;
     let _held = gate.lock().unwrap_or_else(|e| e.into_inner());
-    let remotes = git.run(clone, &["remote", "-v"]);
-    let remote = remote(repo, if remotes.ok() { &remotes.out } else { "" }).unwrap_or_else(|| "origin".into());
+    let list = load_list(git, clone)?;
+    git_filters::check(git, clone, &list)?;
+    let known = remote(repo, &git.ask(clone, &["remote", "-v"])?);
+    let (remote, own_remote) = known.clone().unwrap_or_else(|| ("origin".into(), false));
     git.ask(clone, &["fetch", "--quiet", &remote, &format!("+refs/pull/{number}/head:{}", fetch_ref(number))])?;
     let head = git.ask(clone, &["rev-parse", "--verify", &format!("{}^{{commit}}", fetch_ref(number))])?;
+    if known.is_none() && head != expected {
+        return Err(format!("No remote of this clone leads to {}, and origin has another commit for pull request #{number}. Refresh the pull request or choose a clone of {}.", repo.full(), repo.full()));
+    }
     let branch = branch(number);
-    let list = load_list(git, clone)?;
     let root = main_root(git, clone, &list)?;
     let path = new_path(&root, number);
     for place in [path.clone(), legacy_path(&root, number)] {
@@ -105,7 +106,8 @@ pub fn prepare(git: &Git, clone: &str, repo: &RepoRef, number: i64) -> Result<Pr
             continue;
         };
         if kind != Kind::Missing {
-            return reuse(git, place, branch, remote, &head, number);
+            let kept = reuse(git, &list, place, branch, &head, number)?;
+            return Ok(PrWorktree { remote, own_remote, ..kept });
         }
         if let Some(sha) = entry.head.as_deref().filter(|_| entry.detached) {
             keep_commits(git, clone, sha, sha, &head, number)?;
@@ -120,13 +122,13 @@ pub fn prepare(git: &Git, clone: &str, repo: &RepoRef, number: i64) -> Result<Pr
         keep_commits(git, clone, &full, &tip, &head, number)?;
     }
     exclude(git, &common);
-    let add = git.run(clone, &["worktree", "add", "--quiet", "-B", &branch, &path, &head]);
+    let add = git.run(clone, &["-c", "submodule.recurse=false", "worktree", "add", "--quiet", "-B", &branch, &path, &head]);
     let warning = added_despite(git, &add, clone, &path, &branch, &head).then(|| add.reason());
     if !add.ok() && warning.is_none() {
         return Err(format!("git worktree failed: {}", add.reason()));
     }
     git.ask(clone, &["update-ref", &pull_ref(number), &head])?;
-    Ok(PrWorktree { path, branch, remote, head_oid: head, warning, ..PrWorktree::default() })
+    Ok(PrWorktree { path, branch, remote, own_remote, head_oid: head, warning, ..PrWorktree::default() })
 }
 
 fn is_intact(git: &Git, path: &str) -> Result<bool, String> {
@@ -152,25 +154,26 @@ fn local_commits(git: &Git, path: &str, branch: &str, head: &str, number: i64) -
 
 fn has_edits(git: &Git, path: &str) -> Result<bool, String> {
     let text = |e: super::worktree_safety::CheckFailed| e.error;
-    let status = ask(git, path, "", &["-c", "status.showUntrackedFiles=all", "status", "--porcelain=v1", "--untracked-files=all"]).map_err(text)?;
+    let status = ask(git, path, "", &["-c", "status.showUntrackedFiles=all", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]).map_err(text)?;
     Ok(!status.trim().is_empty() || !hidden(git, path).map_err(text)?.0.is_empty() || operation(git, path).map_err(text)?.is_some())
 }
 
-fn reuse(git: &Git, path: String, branch: String, remote: String, head: &str, number: i64) -> Result<PrWorktree, String> {
+fn reuse(git: &Git, list: &[Entry], path: String, branch: String, head: &str, number: i64) -> Result<PrWorktree, String> {
     if !is_intact(git, &path)? {
         return Err(foreign(&path));
     }
+    git_filters::check(git, &path, list)?;
     let own = local_commits(git, &path, &branch, head, number);
     let dirty = own.is_err() || has_edits(git, &path).unwrap_or(true);
     let local_commits = own.unwrap_or(0);
     if !dirty && local_commits == 0 && !is_on(git, &path, &branch, head)? {
-        git.ask(&path, &["checkout", "--quiet", "--no-overwrite-ignore", "-B", &branch, head])?;
+        git.ask(&path, &["-c", "submodule.recurse=false", "checkout", "--quiet", "--no-overwrite-ignore", "-B", &branch, head])?;
     }
     let current = git.ask(&path, &["rev-parse", "HEAD"])?;
     if current == head {
         git.ask(&path, &["update-ref", &pull_ref(number), head])?;
     }
-    Ok(PrWorktree { path, branch, remote, head_oid: current, reused: true, dirty, local_commits, warning: None })
+    Ok(PrWorktree { path, branch, head_oid: current, reused: true, dirty, local_commits, ..PrWorktree::default() })
 }
 
 pub fn target(git: &Git, clone: &str, number: i64) -> (String, bool) {
@@ -211,7 +214,9 @@ pub fn adapt(prompt: &str, worktree: &PrWorktree, pr: &PullRequestDetail, repo: 
         format!("{note}\n\n{prompt}")
     };
     let push = fix_prompt::ask_before_push(pr, repo).unwrap_or_else(|| {
-        if fix_prompt::plain_name(&pr.head_ref_name) {
+        if !worktree.own_remote || !fix_prompt::plain_name(&worktree.remote) {
+            "ask me before pushing: no remote of this clone is known to push to the repository of this pull request".into()
+        } else if fix_prompt::plain_name(&pr.head_ref_name) {
             format!("`git push {} HEAD:{}`", worktree.remote, pr.head_ref_name)
         } else {
             "ask me before pushing: the branch name has unusual characters, so do not put it in a command".into()

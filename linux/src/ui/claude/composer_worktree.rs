@@ -6,7 +6,8 @@ use gtk::prelude::*;
 use crate::claude::chat::{ChatImage, ChatSession};
 use crate::claude::git_runner::Git;
 use crate::claude::workspace::{Tab, WsEvent};
-use crate::claude::{session_worktree, titler};
+use crate::claude::session_worktree::{self, Readiness};
+use crate::claude::titler;
 use crate::ui::widgets::*;
 use crate::ui::worktree_dialogs::hook_text;
 use crate::{app, host, rt, settings};
@@ -17,13 +18,6 @@ const CREATING: &str = "Creating worktree…";
 const HELP: &str = "Start this session in its own git worktree on a new claude/… branch, under .claude/worktrees";
 const AUTO_HELP: &str = "Messages you send while Claude is working reach it at its next step, marked as high priority, instead of waiting for the turn to end";
 
-#[derive(Clone, Copy, PartialEq)]
-enum Folder {
-    Unknown,
-    Plain,
-    Repository { dirty: bool },
-}
-
 pub struct ComposerWorktree {
     pub toggle: gtk::ToggleButton,
     pub status: gtk::Box,
@@ -32,7 +26,7 @@ pub struct ComposerWorktree {
     tab: Rc<Tab>,
     chat: Rc<ChatSession>,
     resumed: bool,
-    folder: Cell<Folder>,
+    folder: RefCell<Readiness>,
     checking: Cell<bool>,
     again: Cell<bool>,
     choice: Cell<Option<bool>>,
@@ -82,7 +76,7 @@ impl ComposerWorktree {
             resumed,
             tab,
             chat,
-            folder: Cell::new(Folder::Unknown),
+            folder: RefCell::new(Readiness::Unknown),
             checking: Cell::new(false),
             again: Cell::new(false),
             choice: Cell::new(None),
@@ -147,18 +141,21 @@ impl ComposerWorktree {
     }
 
     pub fn available(&self) -> bool {
-        matches!(self.folder.get(), Folder::Repository { .. }) && (self.fresh() || self.creating.get())
+        matches!(*self.folder.borrow(), Readiness::Repository { .. } | Readiness::Failed(_)) && (self.fresh() || self.creating.get())
     }
 
     pub fn on(&self) -> bool {
         self.available() && self.wanted()
     }
 
-    pub fn wait_for_check(&self, then: impl FnOnce() + 'static) -> bool {
-        if self.folder.get() != Folder::Unknown || !self.fresh() || !self.wanted() {
+    pub fn wait_for_check(self: &Rc<Self>, then: impl FnOnce() + 'static) -> bool {
+        if !self.folder.borrow().needs_check() || !self.fresh() || !self.wanted() {
             return false;
         }
         *self.waiting.borrow_mut() = Some(Box::new(then));
+        if !self.checking.get() {
+            self.refresh();
+        }
         true
     }
 
@@ -172,21 +169,16 @@ impl ComposerWorktree {
         }
         let (me, folder) = (self.clone(), self.tab.folder.clone());
         rt::spawn_local(async move {
-            let found = rt::blocking(move || {
-                let git = Git::shared();
-                if session_worktree::can_create(&git, &folder) {
-                    Folder::Repository { dirty: session_worktree::changed(&git, &folder).unwrap_or(false) }
-                } else {
-                    Folder::Plain
-                }
-            })
-            .await;
+            let found = rt::blocking(move || session_worktree::readiness(&Git::shared(), &folder)).await;
             me.checking.set(false);
-            me.folder.set(found);
+            let failed = matches!(found, Readiness::Failed(_)) && me.wanted();
+            *me.folder.borrow_mut() = found;
             me.notify();
             let waiting = me.waiting.borrow_mut().take();
-            if let Some(then) = waiting {
-                then();
+            match waiting {
+                Some(_) if failed => me.status.announce(&me.note.text(), gtk::AccessibleAnnouncementPriority::High),
+                Some(then) => then(),
+                None => {}
             }
             if me.again.take() {
                 me.refresh();
@@ -200,9 +192,9 @@ impl ComposerWorktree {
         self.toggle.set_sensitive(!creating);
         self.toggle.set_active(on);
         self.progress.set_visible(creating);
-        let dirty = self.folder.get() == Folder::Repository { dirty: true };
-        self.note.set_text(&format!("Uncommitted changes in {} are not in the new worktree.", crate::util::last_component(&self.tab.folder)));
-        self.note.set_visible(on && dirty && !creating);
+        let note = self.folder.borrow().note(&crate::util::last_component(&self.tab.folder));
+        self.note.set_visible(on && note.is_some() && !creating);
+        self.note.set_text(note.as_deref().unwrap_or_default());
         self.status.set_visible(creating || self.note.get_visible());
     }
 
@@ -245,7 +237,7 @@ impl ComposerWorktree {
     }
 
     pub fn preview(&self, creating: bool) {
-        self.folder.set(Folder::Repository { dirty: true });
+        *self.folder.borrow_mut() = Readiness::Repository { changed: Ok(true) };
         self.choice.set(Some(true));
         self.creating.set(creating);
         self.notify();

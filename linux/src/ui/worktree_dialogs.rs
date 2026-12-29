@@ -90,11 +90,12 @@ pub fn lines(r: &Report) -> Vec<String> {
         (None, Some(saved)) => out.push(format!("{} commits are on no branch. They are saved as {saved}.", r.own_commits)),
         _ => {}
     }
-    if let Some(saved) = r.saved_lost_branch() {
-        out.push(match r.lost_commits.len() {
-            1 => format!("1 earlier commit from this worktree is on no branch. It is saved as {saved}."),
-            n => format!("{n} earlier commits from this worktree are on no branch. The newest is saved as {saved}."),
-        });
+    let saved = r.saved_lost_branches();
+    match (r.lost_commits.len(), saved.len()) {
+        (_, 0) => {}
+        (1, _) => out.push(format!("1 earlier commit from this worktree is on no branch. It is saved as {}.", saved[0])),
+        (n, 1) => out.push(format!("{n} earlier commits from this worktree are on no branch. They are saved as {}.", saved[0])),
+        (n, m) => out.push(format!("{n} earlier commits from this worktree are on no branch. They are saved on {m} branches: {}.", names(&saved, 3))),
     }
     match r.stashes {
         0 => {}
@@ -118,6 +119,7 @@ pub fn block_text(r: &Report) -> String {
         Some(Block::Locked) => format!("The worktree is locked: {}", r.block_detail),
         Some(Block::Submodules) => "This worktree has submodules. Remove it with git after checking them.".into(),
         Some(Block::NestedRepository) => format!("Another repository or worktree is inside: {}. Move or remove it first.", r.block_detail),
+        Some(Block::LostCommits) => format!("This worktree has {} separate earlier commits that are on no branch, too many to save here. Put the ones you need on branches first, or remove the worktree with git.", r.block_detail),
         _ => ONLY_OURS.into(),
     }
 }
@@ -134,7 +136,7 @@ pub fn failure_text(r: &Removed, path: &str) -> String {
         Removal::FilesLeft => format!("Some files in {} are still in use. Close the program that uses them and delete the folder.", r.detail),
         _ => format!("The worktree was not removed: {}", r.detail),
     };
-    let saved: Vec<&str> = [&r.saved_branch, &r.saved_lost_branch].into_iter().flatten().map(String::as_str).collect();
+    let saved: Vec<&str> = r.saved_branch.iter().chain(&r.saved_lost).map(String::as_str).collect();
     if saved.is_empty() { text } else { format!("{text}\nIts commits are saved as {}.", saved.join(", ")) }
 }
 
@@ -451,7 +453,7 @@ mod tests {
             own_commits: 2,
             stashes: 1,
             lost_commits: files[..2].to_vec(),
-            newest_lost: Some("1234567890".into()),
+            lost_tips: vec!["1234567890".into()],
             ..report()
         };
         assert_eq!(
@@ -462,7 +464,7 @@ mod tests {
                 "Ignored files will be deleted too: .env",
                 "Build files will be deleted too.",
                 "The branch claude/x-1 has 2 commits that are nowhere else. The branch stays.",
-                "2 earlier commits from this worktree are on no branch. The newest is saved as pullyard/saved-1234567.",
+                "2 earlier commits from this worktree are on no branch. They are saved as pullyard/saved-1234567.",
                 "1 stash made on this branch stays in the repository.",
             ]
         );
@@ -483,7 +485,10 @@ mod tests {
         assert_eq!(blocked(Block::Locked, "on a disk"), "The worktree is locked: on a disk");
         assert_eq!(blocked(Block::NestedRepository, "/x"), "Another repository or worktree is inside: /x. Move or remove it first.");
         assert_eq!(blocked(Block::NotRemovable, ""), ONLY_OURS);
-        let failed = Removed { outcome: Removal::CheckFailed, detail: "stashes: timed out".into(), report: None, saved_branch: Some("pullyard/saved-a".into()), saved_lost_branch: None, branch_deleted: false };
+        assert!(blocked(Block::LostCommits, "21").contains("21 separate earlier commits"));
+        let several = Report { lost_commits: vec!["x".into(); 6], lost_tips: ["aaaaaaaa", "bbbbbbbb", "cccccccc", "dddddddd"].map(String::from).to_vec(), ..report() };
+        assert!(lines(&several).contains(&"6 earlier commits from this worktree are on no branch. They are saved on 4 branches: pullyard/saved-aaaaaaa, pullyard/saved-bbbbbbb, pullyard/saved-ccccccc and 1 more.".to_string()));
+        let failed = Removed { outcome: Removal::CheckFailed, detail: "stashes: timed out".into(), report: None, saved_branch: Some("pullyard/saved-a".into()), saved_lost: vec![], branch_deleted: false };
         assert_eq!(failure_text(&failed, "/w"), "Couldn’t check stashes: timed out. Nothing was deleted.\nIts commits are saved as pullyard/saved-a.");
     }
 }

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use super::git_filters;
 use super::git_runner::{Git, Outcome};
 use super::host_fs::{clean, holds, Kind, Mark};
 use super::session_worktree::{common_dir, git_dir, ref_sha, top_level};
@@ -7,6 +8,7 @@ use super::worktree::{branch as pull_branch, new_path, legacy_path, pull_ref};
 use super::worktree_paths::{find, parse_list, Entry};
 
 pub const FINGERPRINT_LIMIT: usize = 2000;
+const SAVED_LIMIT: usize = 20;
 const SCAN_LIMIT: usize = 1_000_000;
 const SHA_BATCH: usize = 200;
 const BUILD_FOLDERS: [&str; 11] = ["node_modules", "target", "bin", "obj", "build", "dist", ".venv", ".gradle", "__pycache__", ".dart_tool", ".next"];
@@ -22,6 +24,7 @@ pub enum Block {
     Locked,
     Submodules,
     NestedRepository,
+    LostCommits,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +73,7 @@ pub struct Report {
     pub pull_request: Option<i64>,
     pub branch_is_ours: bool,
     pub lost_commits: Vec<String>,
-    pub newest_lost: Option<String>,
+    pub lost_tips: Vec<String>,
     pub marks: Vec<Mark>,
     pub marks_complete: bool,
 }
@@ -96,8 +99,8 @@ impl Report {
         (self.branch.is_none() && self.own_commits > 0).then(|| format!("pullyard/saved-{}-{}", self.name(), short(&self.head)))
     }
 
-    pub fn saved_lost_branch(&self) -> Option<String> {
-        self.newest_lost.as_deref().map(|sha| format!("pullyard/saved-{}", short(sha)))
+    pub fn saved_lost_branches(&self) -> Vec<String> {
+        self.lost_tips.iter().map(|sha| format!("pullyard/saved-{}", short(sha))).collect()
     }
 
     fn blocked(self, block: Block, detail: &str) -> Report {
@@ -225,27 +228,31 @@ fn shas(raw: &str, what: &str) -> Checked<Vec<String>> {
     raw.lines().map(|l| if is_sha(l) { Ok(l.to_string()) } else { Err(failed(what, format!("unexpected answer {l}"))) }).collect()
 }
 
-fn lost(git: &Git, dir: &str, number: Option<i64>) -> Checked<(Vec<String>, Option<String>)> {
+fn lost(git: &Git, dir: &str, number: Option<i64>) -> Checked<(Vec<String>, Vec<String>)> {
     let what = "for commits that are only in the history of this worktree";
     let tips = shas(&ask(git, dir, what, &["rev-list", "--walk-reflogs", "HEAD"])?, what)?;
     let pull = known_pull(git, dir, number, what)?;
     let mut seen = HashSet::new();
     let unique: Vec<&str> = tips.iter().map(String::as_str).filter(|t| seen.insert(*t)).collect();
-    let mut found: HashSet<String> = HashSet::new();
+    let (mut found, mut parents): (HashSet<String>, HashSet<String>) = Default::default();
     for batch in unique.chunks(SHA_BATCH) {
-        let mut args = vec!["rev-list"];
+        let mut args = vec!["rev-list", "--parents"];
         args.extend(batch);
         args.extend(["--not", "HEAD", "--branches", "--remotes", "--tags"]);
         args.extend(pull.as_deref());
-        found.extend(shas(&ask(git, dir, what, &args)?, what)?);
+        for line in ask(git, dir, what, &args)?.lines() {
+            let mut commits = shas(&line.replace(' ', "\n"), what)?.into_iter();
+            found.extend(commits.next());
+            parents.extend(commits);
+        }
     }
-    let newest = tips.iter().find(|t| found.contains(*t)).cloned();
+    let heads: Vec<String> = unique.iter().filter(|t| found.contains(**t) && !parents.contains(**t)).map(|t| t.to_string()).collect();
     let mut all: Vec<String> = found.into_iter().collect();
     all.sort();
-    if !all.is_empty() && newest.is_none() {
+    if heads.len() != all.iter().filter(|c| !parents.contains(*c)).count() || all.is_empty() != heads.is_empty() {
         return Err(failed(what, "unexpected answer"));
     }
-    Ok((all, newest))
+    Ok((all, heads))
 }
 
 pub fn pull_request_number(main: &str, path: &str) -> Option<i64> {
@@ -362,6 +369,11 @@ pub fn inspect(git: &Git, worktree: &str, used: &WorktreeUse) -> Checked<Report>
         }
     }
 
+    report.pull_request = pull_request_number(&report.main, path);
+    if report.pull_request.is_some() {
+        git_filters::check(git, path, &list).map_err(|e| failed("the git filters", e))?;
+    }
+
     let status_args = ["-c", "status.showUntrackedFiles=all", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"];
     let ignored_args = [&status_args[..], &["--ignored=matching"]].concat();
     let status = ask(git, path, "for changed files", &status_args)?;
@@ -402,13 +414,16 @@ pub fn inspect(git: &Git, worktree: &str, used: &WorktreeUse) -> Checked<Report>
     if !is_sha(&report.head) {
         return Err(failed(branch_check, format!("unexpected answer {}", report.head)));
     }
-    report.pull_request = pull_request_number(&report.main, path);
     report.own_commits = own(git, path, report.branch.as_deref(), report.pull_request)?;
     if let Some(b) = &report.branch {
         report.stashes = stashes_on(b, &ask(git, path, "stashes", &["stash", "list", "--format=%gd%x09%gs"])?);
         report.branch_is_ours = b.starts_with("claude/") || report.pull_request.is_some_and(|n| *b == pull_branch(n));
     }
-    (report.lost_commits, report.newest_lost) = lost(git, path, report.pull_request)?;
+    (report.lost_commits, report.lost_tips) = lost(git, path, report.pull_request)?;
+    if report.lost_tips.len() > SAVED_LIMIT {
+        let count = report.lost_tips.len().to_string();
+        return Ok(report.blocked(Block::LostCommits, &count));
+    }
 
     let named: Vec<String> = changed.iter().chain(ignored.iter()).cloned().collect();
     let (files, complete) = git.fs.marks(path, &named, FINGERPRINT_LIMIT).map_err(|e| failed("for changed files", e))?;

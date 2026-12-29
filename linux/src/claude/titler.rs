@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::host::HostCmd;
 
-use super::git_runner::{run_bounded, Ran};
+use super::git_runner::{helper_folder, run_bounded, Ran};
 use super::{accounts, endpoint};
 
 const SYSTEM_PROMPT: &str = "You name chat sessions. Reply with only a title for the user's request: 2 to 5 words, always in English (translate the request if it is in another language), sentence case, no quotes, no trailing punctuation.";
@@ -38,8 +38,9 @@ pub fn command(bin: Option<String>, config_dir: Option<&str>) -> Option<HostCmd>
     if endpoint::endpoint(config_dir).is_some_and(|(_, e)| e.kind == endpoint::Kind::Custom) {
         return None;
     }
-    let args = ["-p", "--model", "haiku", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SYSTEM_PROMPT];
-    Some(accounts::command(&bin, config_dir).args(args).cwd("/tmp"))
+    let folder = helper_folder().ok()?;
+    let args = ["-p", "--model", "haiku", "--output-format", "text", "--no-session-persistence", "--tools", "", "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SYSTEM_PROMPT];
+    Some(accounts::command(&bin, config_dir).args(args).cwd(&folder))
 }
 
 pub fn title(command: Option<HostCmd>, message: &str) -> String {
@@ -63,6 +64,17 @@ mod tests {
         assert_eq!(clean("  "), None);
         assert_eq!(clean(&"a".repeat(61)), None);
         assert!(clean(&"я".repeat(60)).is_some());
+    }
+
+    #[test]
+    fn runs_in_a_private_empty_folder_with_user_settings_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let cmd = command(Some("agent".into()), None).unwrap();
+        let folder = cmd.cwd.clone().unwrap();
+        assert!(std::path::Path::new(&folder).starts_with(crate::settings::data_dir()));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        assert!(cmd.args.windows(2).any(|a| a == ["--setting-sources", "user"]));
     }
 
     #[test]

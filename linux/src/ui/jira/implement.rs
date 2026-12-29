@@ -8,6 +8,7 @@ use super::layout::PreferredWidth;
 use super::pick::{chooser, Choice, Part};
 use crate::app::{self, Section};
 use crate::claude::git_runner::Git;
+use crate::claude::session_worktree::Readiness;
 use crate::claude::sessions::{project_root, SessionInfo};
 use crate::claude::workspace::Tab;
 use crate::claude::{accounts, session_worktree, ClaudeMode, TabKind};
@@ -57,7 +58,7 @@ pub(super) struct ImplementForm {
     target: RefCell<Option<Target>>,
     existing: Cell<bool>,
     repo: Cell<bool>,
-    dirty: Cell<bool>,
+    dirty: RefCell<Option<String>>,
     asked: Cell<u64>,
     checking: Cell<bool>,
     starting: Cell<bool>,
@@ -310,7 +311,7 @@ impl ImplementForm {
             target: RefCell::default(),
             existing: Cell::new(false),
             repo: Cell::new(false),
-            dirty: Cell::new(false),
+            dirty: RefCell::new(None),
             asked: Cell::new(0),
             checking: Cell::new(false),
             starting: Cell::new(false),
@@ -368,7 +369,7 @@ impl ImplementForm {
         *self.folder.borrow_mut() = folder.clone();
         self.show_error(None);
         self.repo.set(false);
-        self.dirty.set(false);
+        *self.dirty.borrow_mut() = None;
         let ask = self.asked.get() + 1;
         self.asked.set(ask);
         self.checking.set(folder.is_some());
@@ -376,15 +377,16 @@ impl ImplementForm {
         let Some(folder) = folder else { return };
         let weak = Rc::downgrade(self);
         rt::spawn_local(async move {
-            let (repo, dirty) = rt::blocking(move || {
-                let git = Git::shared();
-                let repo = session_worktree::can_create(&git, &folder);
-                (repo, repo && session_worktree::changed(&git, &folder).unwrap_or(false))
-            })
-            .await;
+            let name = util::last_component(&folder);
+            let found = rt::blocking(move || session_worktree::readiness(&Git::shared(), &folder)).await;
             let Some(me) = weak.upgrade().filter(|me| me.asked.get() == ask) else { return };
-            me.repo.set(repo);
-            me.dirty.set(dirty);
+            me.repo.set(found != Readiness::Plain);
+            *me.dirty.borrow_mut() = match &found {
+                Readiness::Repository { changed: Ok(true) } => Some(format!("Your uncommitted changes stay in {name}.")),
+                Readiness::Repository { changed: Err(e) } => Some(format!("Couldn’t check {name} for uncommitted changes: {e}")),
+                Readiness::Failed(e) => Some(format!("Couldn’t check whether {name} can have a worktree: {e}")),
+                _ => None,
+            };
             me.checking.set(false);
             me.sync();
         });
@@ -412,8 +414,8 @@ impl ImplementForm {
         ui.worktree_row.set_visible(self.repo.get());
         let name = folder.as_deref().map(util::last_component).unwrap_or_default();
         ui.worktree_note.set_text(&worktree_note(ui.worktree.is_active(), &session_worktree::slug(&jira::session_name(&issue)), &name));
-        ui.dirty_note.set_visible(self.dirty.get() && ui.worktree.is_active());
-        ui.dirty_note.set_text(&format!("Your uncommitted changes stay in {name}."));
+        ui.dirty_note.set_visible(self.dirty.borrow().is_some() && ui.worktree.is_active());
+        ui.dirty_note.set_text(self.dirty.borrow().as_deref().unwrap_or_default());
         let text = self.text();
         ui.count.set_text(&characters(text.chars().count()));
         ui.template.set_visible(self.edited.get());

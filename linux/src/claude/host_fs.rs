@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -8,6 +8,7 @@ use crate::host::HostCmd;
 
 use super::git_runner::{run_bounded, Ran};
 
+const BARE: [&str; 3] = ["HEAD", "objects", "refs"];
 const SHORT: Duration = Duration::from_secs(10);
 const LONG: Duration = Duration::from_secs(60);
 
@@ -123,12 +124,29 @@ fn native_mark(root: &str, name: &str, limit: usize, out: &mut Vec<Mark>) -> Res
     Ok(true)
 }
 
+fn is_missing(error: &str) -> bool {
+    error.starts_with("stat: ") && (error.ends_with(": No such file or directory") || error.ends_with(": Not a directory"))
+}
+
+fn nested_in(root: &str, found: &str) -> Option<String> {
+    let mut folders: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+    for path in found.split_terminator('\0') {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        folders.entry(folder).or_default().insert(name);
+    }
+    let nested = |folder: &str, names: &HashSet<&str>| BARE.iter().all(|n| names.contains(n)) || !folder.is_empty() && names.iter().any(|n| n.eq_ignore_ascii_case(".git"));
+    let inside_git = |folder: &str| folder.split('/').any(|p| p.eq_ignore_ascii_case(".git"));
+    let folder = folders.iter().find(|(folder, names)| !inside_git(folder) && nested(folder, names))?.0;
+    Some(if folder.is_empty() { root.to_string() } else { format!("{root}/{folder}") })
+}
+
 fn native_nested(root: &str, limit: usize) -> Result<Option<String>, String> {
     let started = Instant::now();
     let mut folders = vec![PathBuf::from(root)];
     let mut count = 0;
     while let Some(folder) = folders.pop() {
         let at = |e: std::io::Error| format!("{}: {e}", folder.display());
+        let mut parts = 0;
         for child in std::fs::read_dir(&folder).map_err(at)? {
             let child = child.map_err(at)?;
             count += 1;
@@ -144,9 +162,15 @@ fn native_nested(root: &str, limit: usize) -> Result<Option<String>, String> {
                 }
                 return Ok(Some(folder.to_string_lossy().to_string()));
             }
+            if BARE.iter().any(|n| child.file_name() == *n) {
+                parts += 1;
+            }
             if child.file_type().map_err(at)?.is_dir() {
                 folders.push(child.path());
             }
+        }
+        if parts == BARE.len() {
+            return Ok(Some(folder.to_string_lossy().to_string()));
         }
     }
     Ok(None)
@@ -189,7 +213,7 @@ impl HostFs {
                 "" => return Err("empty answer".into()),
                 _ => Kind::Other,
             }),
-            Err(e) if e.ends_with("No such file or directory") || e.ends_with("Not a directory") => Ok(Kind::Missing),
+            Err(e) if is_missing(&e) => Ok(Kind::Missing),
             Err(e) => Err(e),
         }
     }
@@ -253,11 +277,12 @@ impl HostFs {
         if !self.host {
             return native_nested(root, limit);
         }
-        let found = self.text(HostCmd::new("find").args([root, "-mindepth", "2", "-iname", ".git", "-print", "-quit"]), LONG)?;
-        if found.is_empty() {
-            return Ok(None);
+        let mut cmd = HostCmd::new("find").args([root, "-mindepth", "1", "(", "-iname", ".git"]);
+        for name in BARE {
+            cmd = cmd.args(["-o", "-name", name]);
         }
-        Ok(Some(Path::new(&found).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or(found)))
+        let found = self.text(cmd.args([")", "-printf", "%P\\0"]), LONG)?;
+        Ok(nested_in(root, &found))
     }
 
     pub fn marks(&self, root: &str, files: &[String], limit: usize) -> Result<(Vec<Mark>, bool), String> {
@@ -375,6 +400,34 @@ mod tests {
             assert_eq!(fs.nested_repository(root, 1000), Ok(Some(format!("{root}/dir/with space"))));
             assert_eq!(fs.nested_repository(&format!("{root}/dir/with space"), 1000), Ok(None));
         }
+    }
+
+    #[test]
+    fn only_the_answer_of_stat_means_missing() {
+        assert!(is_missing("stat: cannot statx '/x': No such file or directory"));
+        assert!(is_missing("stat: cannot stat '/x/y': Not a directory"));
+        for other in ["Portal call failed: /x: No such file or directory", "bwrap: Can't chdir to /x: No such file or directory", "flatpak-spawn: stat: No such file or directory", "stat: cannot statx '/x': Permission denied", "timed out", ""] {
+            assert!(!is_missing(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn bare_repositories_count_as_nested() {
+        let s = Sandbox::empty();
+        let root = &s.root;
+        std::fs::write(format!("{root}/.git"), "gitdir: /x").unwrap();
+        for part in BARE {
+            assert!(variants().iter().all(|fs| fs.nested_repository(root, 1000) == Ok(None)));
+            std::fs::create_dir_all(format!("{root}/data/store/{part}")).unwrap();
+        }
+        for fs in variants() {
+            assert_eq!(fs.nested_repository(root, 1000), Ok(Some(format!("{root}/data/store"))));
+        }
+        let parts = |folder: &str| BARE.map(|n| format!("{folder}{n}\0")).concat();
+        assert_eq!(nested_in("/w", &parts("a/b/")).as_deref(), Some("/w/a/b"));
+        assert_eq!(nested_in("/w", &parts("")).as_deref(), Some("/w"));
+        assert_eq!(nested_in("/w", ".git\0a/HEAD\0b/refs\0b/objects\0"), None);
+        assert_eq!(nested_in("/w", "a/b/.git\0").as_deref(), Some("/w/a/b"));
     }
 
     #[test]

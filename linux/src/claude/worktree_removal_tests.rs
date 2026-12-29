@@ -525,8 +525,8 @@ fn commits_only_in_the_history_are_saved() {
     g(&wt.path, &["tag", "kept"]);
     g(&wt.path, &["reset", "--quiet", "--hard", "HEAD~1"]);
     let report = look(&wt.path);
-    let saved = report.saved_lost_branch().unwrap();
-    assert_eq!((report.lost_commits.len(), report.newest_lost.as_deref()), (2, Some(two.as_str())));
+    let saved = report.saved_lost_branches().remove(0);
+    assert_eq!((report.lost_commits.len(), report.lost_tips.clone()), (2, vec![two.clone()]));
     assert_eq!(saved, format!("pullyard/saved-{}", &two[..7]));
     assert!(!report.lost_commits.contains(&three) && !report.has_changes());
     let git = failing(|a| (a[0] == "branch").then(GitResult::timed_out));
@@ -534,8 +534,73 @@ fn commits_only_in_the_history_are_saved() {
     assert!(exists(&wt.path));
     let result = take(&report, false);
     assert!(result.removed(), "{:?} {}", result.outcome, result.detail);
-    assert_eq!(result.saved_lost_branch.as_deref(), Some(saved.as_str()));
+    assert_eq!(result.saved_lost, [saved.clone()]);
     assert_eq!(g(&s.clone_dir(), &["rev-parse", &saved]), two);
+}
+
+fn lose(path: &str, count: usize) -> Vec<String> {
+    (0..count)
+        .map(|i| {
+            g(path, &["commit", "--quiet", "--allow-empty", "-m", &format!("base {i}")]);
+            g(path, &["commit", "--quiet", "--allow-empty", "-m", &format!("lost {i}")]);
+            let sha = g(path, &["rev-parse", "HEAD"]);
+            g(path, &["reset", "--quiet", "--hard", "HEAD~2"]);
+            sha
+        })
+        .collect()
+}
+
+#[test]
+fn every_separate_lost_commit_gets_its_own_branch() {
+    let (s, wt) = make();
+    let shas = lose(&wt.path, 3);
+    let report = look(&wt.path);
+    assert_eq!(report.lost_commits.len(), 6);
+    assert_eq!(report.lost_tips, shas.iter().rev().cloned().collect::<Vec<_>>());
+    let independent = g(&s.clone_dir(), &[&["merge-base", "--independent"][..], &report.lost_commits.iter().map(String::as_str).collect::<Vec<_>>()].concat());
+    assert_eq!(independent.lines().collect::<std::collections::HashSet<_>>(), shas.iter().map(String::as_str).collect());
+    let last = report.saved_lost_branches().pop().unwrap();
+    let git = failing(move |a| (a[0] == "branch" && a.contains(&last.as_str())).then(GitResult::timed_out));
+    assert_eq!(remove(&git, &report, false, &free()).outcome, Removal::SaveFailed);
+    assert!(exists(&wt.path));
+    let result = take(&look(&wt.path), false);
+    assert!(result.removed(), "{:?} {}", result.outcome, result.detail);
+    assert_eq!(result.saved_lost.len(), 1);
+    for sha in &shas {
+        assert_eq!(&g(&s.clone_dir(), &["rev-parse", &format!("pullyard/saved-{}", &sha[..7])]), sha);
+    }
+}
+
+#[test]
+fn too_many_lost_commits_block_removal() {
+    let (_s, wt) = make();
+    lose(&wt.path, 20);
+    let seen = look(&wt.path);
+    assert_eq!((seen.block, seen.lost_tips.len()), (None, 20));
+    lose(&wt.path, 1);
+    let report = look(&wt.path);
+    assert_eq!((report.block, report.block_detail.as_str()), (Some(Block::LostCommits), "21"));
+    assert_eq!(take(&seen, true).outcome, Removal::Blocked);
+    assert!(exists(&wt.path));
+}
+
+#[test]
+fn bare_repository_inside_blocks_removal() {
+    for place in ["data/store.git", "node_modules/cache", "plain", "."] {
+        let (s, wt) = make();
+        let seen = look(&wt.path);
+        let inner = if place == "." { wt.path.clone() } else { format!("{}/{place}", wt.path) };
+        let source = format!("{}/source", s.root);
+        g(&s.root, &["init", "--quiet", "--bare", &source]);
+        std::fs::create_dir_all(&inner).unwrap();
+        for part in ["HEAD", "objects", "refs"] {
+            std::fs::rename(format!("{source}/{part}"), format!("{inner}/{part}")).unwrap();
+        }
+        let report = look(&wt.path);
+        assert_eq!((report.block, report.block_detail.as_str()), (Some(Block::NestedRepository), inner.as_str()), "{place}");
+        assert_eq!(take(&seen, true).outcome, Removal::Blocked);
+        assert!(exists(&format!("{inner}/objects")));
+    }
 }
 
 #[test]
@@ -549,7 +614,7 @@ fn any_failed_call_before_the_removal_deletes_nothing() {
     write(format!("{}/new.txt", wt.path), "new");
     write(format!("{}/.env", wt.path), "SECRET=1");
     let seen = look(&wt.path);
-    let saved = [seen.saved_branch().unwrap(), seen.saved_lost_branch().unwrap()];
+    let saved = [seen.saved_branch().unwrap(), seen.saved_lost_branches().remove(0)];
     let failures = [GitResult::exited(128, "fatal: broken"), GitResult::timed_out(), GitResult::not_started("no git")];
     for target in 0.. {
         let calls = AtomicUsize::new(0);
@@ -580,7 +645,7 @@ fn any_failed_call_before_the_removal_deletes_nothing() {
     }
     assert!(take(&seen, true).removed());
     assert_eq!(g(&clone, &["rev-parse", &saved[0]]), seen.head);
-    assert_eq!(g(&clone, &["rev-parse", &saved[1]]), seen.newest_lost.unwrap());
+    assert_eq!(g(&clone, &["rev-parse", &saved[1]]), seen.lost_tips[0]);
 }
 
 #[test]

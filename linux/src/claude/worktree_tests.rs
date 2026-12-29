@@ -17,7 +17,7 @@ fn repo() -> RepoRef {
 }
 
 fn with(git: &Git, s: &Sandbox) -> Result<PrWorktree, String> {
-    prepare(git, &s.clone_dir(), &repo(), 7)
+    prepare(git, &s.clone_dir(), &repo(), 7, "")
 }
 
 fn open(s: &Sandbox) -> PrWorktree {
@@ -72,7 +72,7 @@ fn reuse_updates_clean_worktree_and_keeps_dirty_one() {
 #[test]
 fn missing_pull_ref_fails() {
     let s = Sandbox::new();
-    assert!(prepare(&Git::shared(), &s.clone_dir(), &repo(), 99).is_err());
+    assert!(prepare(&Git::shared(), &s.clone_dir(), &repo(), 99, "").is_err());
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn two_pull_requests_at_once_do_not_mix() {
     g(&origin, &["update-ref", "refs/pull/8/head", "second"]);
     g(&origin, &["checkout", "--quiet", "main"]);
     let clone = s.clone_dir();
-    let other = std::thread::spawn(move || prepare(&Git::shared(), &clone, &repo(), 8).unwrap());
+    let other = std::thread::spawn(move || prepare(&Git::shared(), &clone, &repo(), 8, "").unwrap());
     assert_eq!(open(&s).head_oid, g(&origin, &["rev-parse", "feature"]));
     assert_eq!(other.join().unwrap().head_oid, g(&origin, &["rev-parse", "second"]));
 }
@@ -249,7 +249,7 @@ fn another_fetch_does_not_change_the_pull_request_head() {
     let s = Sandbox::new();
     let git = Git {
         hook: Some(Arc::new(|dir, a| {
-            (a[0] == "fetch").then(|| {
+            (command_name(a) == "fetch").then(|| {
                 let own = Git::shared().run(dir, a);
                 assert!(Git::shared().run(dir, &["fetch", "--quiet", "origin", "main"]).ok());
                 own
@@ -339,7 +339,7 @@ fn failed_add_continues_only_at_the_right_commit() {
         let s = Sandbox::new();
         let git = Git {
             hook: Some(Arc::new(move |dir, a| {
-                a.starts_with(&["worktree", "add"]).then(|| {
+                a[2..].starts_with(&["worktree", "add"]).then(|| {
                     let mut args = a.to_vec();
                     if !right {
                         *args.last_mut().unwrap() = "HEAD";
@@ -359,9 +359,83 @@ fn failed_add_continues_only_at_the_right_commit() {
 
 #[test]
 fn remote_matching() {
-    let remotes = "fork\tgit@github.com:me/r.git (fetch)\nupstream\thttps://github.com/O/R.git (fetch)\n";
-    assert_eq!(remote(&repo(), remotes).as_deref(), Some("upstream"));
-    assert_eq!(remote(&RepoRef::new("x", "y"), remotes), None);
+    let remotes = |push: &str| format!("fork\tgit@github.com:me/r.git (fetch)\nfork\tgit@github.com:o/r.git (push)\nupstream\thttps://github.com/O/R.git (fetch) [blob:none]\n{push}");
+    assert_eq!(remote(&repo(), &remotes("upstream\tgit@github.com:o/r (push)\n")), Some(("upstream".into(), true)));
+    assert_eq!(remote(&repo(), &remotes("upstream\tgit@github.com:o/r (push)\nupstream\tgit@github.com:me/r (push)\n")), Some(("upstream".into(), false)));
+    assert_eq!(remote(&repo(), &remotes("")), Some(("upstream".into(), false)));
+    assert_eq!(remote(&RepoRef::new("x", "y"), &remotes("")), None);
+}
+
+#[test]
+fn unknown_remote_is_used_only_at_the_expected_commit() {
+    let s = Sandbox::new();
+    let (clone, git) = (s.clone_dir(), Git::shared());
+    let head = g(&s.origin(), &["rev-parse", "feature"]);
+    let other = RepoRef::new("someone", "else");
+    for failure in [GitResult::timed_out(), GitResult::exited(1, "x"), GitResult::not_started("x")] {
+        let broken = failing(move |a| (a[0] == "remote").then(|| failure.clone()));
+        assert!(prepare(&broken, &clone, &repo(), 7, &head).unwrap_err().starts_with("git remote failed"));
+    }
+    for expected in ["", &head[..12], &g(&s.origin(), &["rev-parse", "main"])] {
+        assert!(prepare(&git, &clone, &other, 7, expected).unwrap_err().contains("someone/else"));
+    }
+    assert!(!exists(&new_path(&clone, 7)));
+    let wt = prepare(&git, &clone, &other, 7, &head).unwrap();
+    assert!(!wt.own_remote && open(&s).own_remote);
+    let pr = pull("feature", Some("someone/else"));
+    let options = FixOptions { include_general: false, commit: true, push: true, reply_and_resolve: false };
+    let prompt = adapt(&fix_prompt::build(&pr, &other, &[], &[], &options), &wt, &pr, &other);
+    assert!(prompt.contains("ask me before pushing") && !prompt.contains("git push"), "{prompt}");
+    g(&clone, &["remote", "set-url", "--push", "origin", "https://example.com/me/fork"]);
+    assert!(!open(&s).own_remote);
+}
+
+#[test]
+fn submodule_work_survives_reopening() {
+    let s = Sandbox::new();
+    let (clone, origin) = (s.clone_dir(), s.origin());
+    let library = format!("{}/library", s.root);
+    std::fs::create_dir_all(&library).unwrap();
+    g(&library, &["init", "--quiet", "-b", "main"]);
+    commit(&library, "l.txt", "1", "one");
+    g(&origin, &["checkout", "--quiet", "feature"]);
+    g(&origin, &["submodule", "--quiet", "add", &library, "mod"]);
+    g(&origin, &["config", "-f", ".gitmodules", "submodule.mod.ignore", "all"]);
+    commit(&origin, ".gitmodules", &std::fs::read_to_string(format!("{origin}/.gitmodules")).unwrap(), "module");
+    g(&origin, &["update-ref", "refs/pull/7/head", "feature"]);
+    g(&origin, &["checkout", "--quiet", "main"]);
+    let wt = open(&s);
+    let sub = format!("{}/mod", wt.path);
+    g(&wt.path, &["submodule", "--quiet", "update", "--init"]);
+    g(&clone, &["config", "submodule.recurse", "true"]);
+    move_pull_request(&s, false);
+    assert!(!open(&s).dirty);
+    std::fs::write(format!("{sub}/l.txt"), "edited").unwrap();
+    move_pull_request(&s, true);
+    assert!(open(&s).dirty);
+    assert_eq!(std::fs::read_to_string(format!("{sub}/l.txt")).unwrap(), "edited");
+    g(&sub, &["checkout", "--quiet", "--", "l.txt"]);
+    commit(&sub, "l.txt", "2", "own");
+    let own = g(&sub, &["rev-parse", "HEAD"]);
+    assert!(open(&s).dirty);
+    assert_eq!(g(&sub, &["rev-parse", "HEAD"]), own);
+}
+
+#[test]
+fn own_checkouts_never_enter_submodules() {
+    let s = Sandbox::new();
+    let commands: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = commands.clone();
+    let recorder = failing(move |a| {
+        log.lock().unwrap().push(a.join(" "));
+        None
+    });
+    with(&recorder, &s).unwrap();
+    move_pull_request(&s, false);
+    with(&recorder, &s).unwrap();
+    let commands = commands.lock().unwrap();
+    let writes: Vec<&String> = commands.iter().filter(|c| c.contains("worktree add") || c.contains("checkout ")).collect();
+    assert!(writes.len() == 2 && writes.iter().all(|c| c.starts_with("-c submodule.recurse=false ")), "{writes:?}");
 }
 
 fn pull(branch: &str, source: Option<&str>) -> PullRequestDetail {
@@ -374,7 +448,7 @@ fn pull(branch: &str, source: Option<&str>) -> PullRequestDetail {
 }
 
 fn sample(local_commits: usize) -> PrWorktree {
-    PrWorktree { path: "/r/.claude/worktrees/pr-7".into(), branch: BRANCH.into(), remote: "origin".into(), head_oid: "abcdef1234567890".into(), local_commits, ..PrWorktree::default() }
+    PrWorktree { path: "/r/.claude/worktrees/pr-7".into(), branch: BRANCH.into(), remote: "origin".into(), own_remote: true, head_oid: "abcdef1234567890".into(), local_commits, ..PrWorktree::default() }
 }
 
 fn prompts(pr: &PullRequestDetail) -> (Vec<String>, Vec<String>) {

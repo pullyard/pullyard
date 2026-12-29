@@ -188,13 +188,18 @@ pub fn default_timeout(args: &[&str]) -> Duration {
 }
 
 pub fn empty_folder(path: &str) -> Result<String, String> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path).map_err(|e| format!("{path}: {e}"))?;
     let native = HostFs { host: false };
-    if native.kind(path)? == Kind::Dir && !native.has_entries(path)? {
-        return Ok(path.to_string());
+    if native.kind(path)? != Kind::Dir || native.has_entries(path)? {
+        return Err(format!("{path} must be an empty folder."));
     }
-    Err(format!("{path} must be an empty folder."))
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(path.to_string())
+}
+
+pub fn helper_folder() -> Result<String, String> {
+    empty_folder(&crate::settings::data_dir().join("helper-runs").to_string_lossy())
 }
 
 impl Git {

@@ -839,9 +839,9 @@ fn present(model: Rc<PrModel>, ci: Option<Rc<CiFix>>) -> Option<Rc<State>> {
         let me = st.clone();
         let d = d.clone();
         let repo = st.model.r.repo.clone();
-        let n = st.pr.number;
+        let (n, head) = (st.pr.number, st.pr.head_ref_oid.clone());
         crate::rt::spawn_local(async move {
-            let res = crate::rt::blocking(move || worktree::prepare(&Git::shared(), &clone, &repo, n)).await;
+            let res = crate::rt::blocking(move || worktree::prepare(&Git::shared(), &clone, &repo, n, &head)).await;
             me.set_launching(false, None);
             if me.closed.get() {
                 return;
