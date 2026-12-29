@@ -135,7 +135,7 @@ public sealed class ShellView : Grid
     {
         nav.PaneDisplayMode = NavigationViewPaneDisplayMode.Auto;
         nav.CompactModeThresholdWidth = 0;
-        nav.ExpandedModeThresholdWidth = ExpandedFrom;
+        nav.ExpandedModeThresholdWidth = WideWindow;
         nav.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
         nav.IsSettingsVisible = false;
         nav.OpenPaneLength = Math.Clamp(Settings.Shared.GetDouble(Keys.SidebarWidth, SidebarDefault), SidebarMin, SidebarMax);
@@ -156,6 +156,7 @@ public sealed class ShellView : Grid
         railButton.Margin = new Thickness(5, 0, 5, 6);
         nav.PaneFooter = Ui.V(0, footer, railButton);
         nav.SizeChanged += (_, _) => UpdateRail();
+        nav.DisplayModeChanged += (_, _) => DispatcherQueue.TryEnqueue(UpdateRail);
         nav.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => QueueRebuild());
         UpdateRail();
         UpdateBackground();
@@ -165,20 +166,11 @@ public sealed class ShellView : Grid
 
     private bool IsWide => nav.ActualWidth <= 0 || nav.ActualWidth >= WideWindow;
 
-    private double ExpandedFrom => layout.Rail ? double.MaxValue : WideWindow;
-
     private void UpdateRail()
     {
         var wide = IsWide;
-        if (nav.ExpandedModeThresholdWidth != ExpandedFrom)
-        {
-            nav.ExpandedModeThresholdWidth = ExpandedFrom;
-            nav.IsPaneOpen = !layout.Rail && wide;
-        }
-        else if (layout.Rail && wide && nav.IsPaneToggleButtonVisible)
-        {
-            nav.IsPaneOpen = false;
-        }
+        var open = wide && !layout.Rail;
+        if ((shownRail != layout.Rail || (wide && layout.Rail)) && nav.IsPaneOpen != open) nav.IsPaneOpen = open;
         nav.IsPaneToggleButtonVisible = !wide;
         railButton.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
         if (shownRail == layout.Rail) return;

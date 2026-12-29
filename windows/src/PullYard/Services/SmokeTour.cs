@@ -392,11 +392,18 @@ public static class SmokeTour
             await Step("sidebar rail", 2000);
             if (ShellView.Current?.IsPaneOpen != false) Fail("sidebar rail: the pane is still open");
             await Shot("19c-sidebar-rail");
-            for (var i = 0; i < 6; i++)
+            for (var i = 0; i < 24; i++)
             {
-                layout.Rail = !layout.Rail;
-                await Step("sidebar rail again", 400);
-                if (ShellView.Current?.IsPaneOpen == layout.Rail) Fail("sidebar rail: the pane does not follow the button");
+                try
+                {
+                    layout.Rail = !layout.Rail;
+                }
+                catch (Exception e)
+                {
+                    Fail($"sidebar rail {i}: " + e);
+                }
+                await Step("sidebar rail again", i % 3 * 250 + 50);
+                if (i % 3 > 0 && ShellView.Current?.IsPaneOpen == layout.Rail) Fail($"sidebar rail {i}: the pane does not follow the button");
             }
         }
         catch (Exception e)
