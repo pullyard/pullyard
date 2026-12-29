@@ -236,7 +236,7 @@ public static class SettingsDialog
         foreach (var b in LinkBrowser.Installed) browsers.Items.Add(new ComboBoxItem { Content = b.Name, Tag = b.Id });
         browsers.SelectedItem = browsers.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == LinkBrowser.Selected) ?? browsers.Items[0];
         browsers.SelectionChanged += (_, _) => LinkBrowser.Selected = (browsers.SelectedItem as ComboBoxItem)?.Tag as string ?? LinkBrowser.SystemDefault;
-        var clipboard = new ToggleSwitch { IsOn = Settings.Shared.GetBool(Keys.ClipboardWatch, true), OnContent = "", OffContent = "" };
+        var clipboard = Ui.Switch(Settings.Shared.GetBool(Keys.ClipboardWatch, true));
         clipboard.Toggled += (_, _) =>
         {
             Settings.Shared.Set(Keys.ClipboardWatch, clipboard.IsOn);
@@ -257,9 +257,9 @@ public static class SettingsDialog
                 app.StartPolling();
             }
         };
-        var tray = new ToggleSwitch { IsOn = Settings.Shared.GetBool(Keys.CloseToTray, true), OnContent = "", OffContent = "" };
+        var tray = Ui.Switch(Settings.Shared.GetBool(Keys.CloseToTray, true));
         tray.Toggled += (_, _) => Settings.Shared.Set(Keys.CloseToTray, tray.IsOn);
-        var showTray = new ToggleSwitch { IsOn = Settings.Shared.GetBool(Keys.TrayShow, true), OnContent = "", OffContent = "" };
+        var showTray = Ui.Switch(Settings.Shared.GetBool(Keys.TrayShow, true));
         tray.IsEnabled = showTray.IsOn;
         showTray.Toggled += (_, _) =>
         {
@@ -275,7 +275,7 @@ public static class SettingsDialog
 
         panel.Children.Add(Group(L.T("Jira_Title", "Jira"), "\uE8EC", "sky", new JiraConnectForm()));
 
-        var auto = new ToggleSwitch { IsOn = UpdaterViewModel.AutoCheck, OnContent = "", OffContent = "" };
+        var auto = Ui.Switch(UpdaterViewModel.AutoCheck);
         auto.Toggled += (_, _) => UpdaterViewModel.AutoCheck = auto.IsOn;
         var check = Ui.Button(L.T("Settings_CheckNow", "Check Now"), () =>
         {
@@ -292,7 +292,7 @@ public static class SettingsDialog
             Row(L.T("Settings_AutoUpdates", "Check for updates automatically"), auto),
             Ui.Columns((Ui.Text(L.F("Settings_CurrentVersion", "Current version {0}", AppInfo.Version), 13, "muted"), Ui.Star), (whatsNew, Ui.Auto), (check, Ui.Auto))));
 
-        var diagnostics = new ToggleSwitch { IsOn = DiagnosticsService.Enabled, OnContent = "", OffContent = "" };
+        var diagnostics = Ui.Switch(DiagnosticsService.Enabled);
         diagnostics.Toggled += (_, _) => DiagnosticsService.Enabled = diagnostics.IsOn;
         panel.Children.Add(Group(L.T("Settings_Diagnostics", "Diagnostics"), "\uE9D9", "slate",
             Row(L.T("Settings_DiagnosticsRecord", "Record network requests and timings"), diagnostics),
@@ -377,7 +377,7 @@ public static class SettingsDialog
     {
         var panel = Ui.V(6);
         var protectedNow = app.Lock.IsProtected(account.Id);
-        var pin = new ToggleSwitch { IsOn = protectedNow, OnContent = "", OffContent = "" };
+        var pin = Ui.Switch(protectedNow);
         pin.Toggled += (_, _) =>
         {
             if (pin.IsOn == app.Lock.IsProtected(account.Id)) return;
@@ -397,7 +397,7 @@ public static class SettingsDialog
         }
         if (protectedNow && WindowsHello.Available)
         {
-            var hello = new ToggleSwitch { IsOn = app.Lock.HelloEnabled(account.Id), OnContent = "", OffContent = "" };
+            var hello = Ui.Switch(app.Lock.HelloEnabled(account.Id));
             hello.Toggled += async (_, _) =>
             {
                 if (hello.IsOn == app.Lock.HelloEnabled(account.Id)) return;
@@ -494,7 +494,7 @@ public static class SettingsDialog
         };
         panel.Children.Add(Row(L.T("Claude_DefaultMode", "Permission mode for new sessions"), mode));
         panel.Children.Add(modeHelp);
-        var remember = new ToggleSwitch { IsOn = ws.RememberComposerChoice, OnContent = "", OffContent = "" };
+        var remember = Ui.Switch(ws.RememberComposerChoice);
         remember.Toggled += (_, _) => ws.RememberComposerChoice = remember.IsOn;
         panel.Children.Add(Row(L.T("Claude_RememberComposer", "Remember changes made in the chat composer"), remember));
         panel.Children.Add(Ui.Text(L.T("Claude_RememberComposerHelp", "When on, picking a model, effort or mode in a chat also makes it the default for the next chats."), 12, "muted", wrap: true));
@@ -562,14 +562,15 @@ public static class SettingsDialog
         var rows = new List<UIElement>();
         foreach (var kind in NotifyKinds.All)
         {
-            var toggle = new ToggleSwitch { IsOn = kind.Enabled(Settings.Shared), OnContent = "", OffContent = "" };
+            var toggle = Ui.Switch(kind.Enabled(Settings.Shared));
             var k = kind;
             toggle.Toggled += (_, _) => k.SetEnabled(Settings.Shared, toggle.IsOn);
             rows.Add(Row(NotifyTitle(kind), toggle));
         }
         rows.Add(Ui.Text(L.F("Notify_Help", "Pull request alerts compare each refresh with the previous one, so nothing fires for what was already waiting when {0} opened or switched accounts. Agent alerts only appear when you aren't looking at that session.", AppInfo.DisplayName), 12.5, "muted", wrap: true));
-        var badge = new ToggleSwitch { IsOn = AppBadge.Enabled, OnContent = "", OffContent = "" };
-        var agents = new ToggleSwitch { IsOn = AppBadge.IncludesAgents, IsEnabled = AppBadge.Enabled, OnContent = "", OffContent = "" };
+        var badge = Ui.Switch(AppBadge.Enabled);
+        var agents = Ui.Switch(AppBadge.IncludesAgents);
+        agents.IsEnabled = AppBadge.Enabled;
         badge.Toggled += (_, _) =>
         {
             AppBadge.Enabled = badge.IsOn;
@@ -585,7 +586,6 @@ public static class SettingsDialog
     private static FrameworkElement Row(string label, UIElement control)
     {
         var l = Ui.Text(label, 13, "text", wrap: true);
-        l.MaxWidth = 260;
         l.HorizontalAlignment = HorizontalAlignment.Left;
         if (string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(control))) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
         var g = Ui.Columns((l, Ui.Star), (control, Ui.Auto));

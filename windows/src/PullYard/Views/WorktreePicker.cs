@@ -101,7 +101,7 @@ public sealed class WorktreePicker : StackPanel
         var flyout = new Flyout();
         opened = flyout;
         var content = Ui.V(4);
-        content.Width = 520;
+        content.Width = 412;
 
         ListView Group(IEnumerable<(FixPlace Place, WorktreeEntry? Entry)> choices)
         {
@@ -110,11 +110,15 @@ public sealed class WorktreePicker : StackPanel
             foreach (var choice in choices)
             {
                 var (name, line) = Describe(choice.Place, choice.Entry);
+                var full = line;
+                if (choice.Entry is { } listed) line = $"{Fmt.Middle(Branch(listed), 20)} · {Fmt.Middle(Fmt.HomeRelative(listed.Path), 27)}";
+                else if (choice.Place == FixPlace.Main) line = Fmt.Middle(line, 48);
                 var current = choice.Place == Place && choice.Entry?.Path == (Place == FixPlace.Existing ? entry?.Path : null);
                 var row = Ui.Columns((Ui.V(2, Ui.Text(name, 13, "text", FontWeights.SemiBold), Ui.Text(line, 12, "muted", mono: true)), Ui.Star), (current ? Ui.Glyph("\uE73E", 13) : null, Ui.Auto));
                 row.Padding = new Thickness(0, 6, 0, 6);
                 var item = new ListViewItem { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                Ui.Named(item, current ? L.F("Worktree_Current", "{0}, {1}, selected", name, line) : $"{name}, {line}");
+                Ui.Tip(item, full);
+                Ui.Named(item, current ? L.F("Worktree_Current", "{0}, {1}, selected", name, full) : $"{name}, {full}");
                 rows[row] = choice;
                 group.Items.Add(item);
             }

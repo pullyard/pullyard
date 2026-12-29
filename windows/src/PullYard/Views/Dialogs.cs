@@ -96,9 +96,9 @@ public static class Dialogs
         var box = new TextBox
         {
             PlaceholderText = placeholder,
-            Text = text,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            Text = text,
             MinHeight = minHeight,
             MaxHeight = 420
         };
@@ -457,8 +457,12 @@ public static class Dialogs
         var title = new TextBox { Header = L.T("Edit_Title", "Title"), Text = pr.Title };
         var body = Editor(L.T("Edit_Body", "Description (Markdown)"), pr.Body, 260);
         var d = Create(root, L.F("Edit_Header", "Edit {0}", model.NumberText), Ui.V(10, title, body), L.T("Common_Save", "Save"), maxWidth: 760);
-        title.TextChanged += (_, _) => d.IsPrimaryButtonEnabled = title.Text.Trim().Length > 0;
-        d.PrimaryButtonClick += async (_, args) => await RunWhileOpen(d, () => model.Edit(title.Text, body.Text), args);
+        var opened = body.Text;
+        void Validate() => d.IsPrimaryButtonEnabled = title.Text.Trim().Length > 0 && (title.Text != pr.Title || body.Text != opened);
+        title.TextChanged += (_, _) => Validate();
+        body.TextChanged += (_, _) => Validate();
+        Validate();
+        d.PrimaryButtonClick += async (_, args) => await RunWhileOpen(d, () => model.Edit(title.Text, body.Text == opened ? pr.Body : body.Text.ReplaceLineEndings("\n")), args);
         await ShowAsync(d);
     }
 
@@ -741,16 +745,16 @@ public static class Dialogs
             var editor = new TextBox
             {
                 PlaceholderText = L.T("Drafts_Comment", "Comment"),
-                Text = draft.Body,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
+                Text = draft.Body,
                 MinHeight = 56,
                 MaxHeight = 180,
                 FontSize = 13,
                 Margin = new Thickness(28, 0, 0, 0)
             };
             ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
-            editor.TextChanged += (_, _) => draft.Body = editor.Text;
+            editor.TextChanged += (_, _) => draft.Body = editor.Text.ReplaceLineEndings("\n");
             return Ui.V(4, cb, editor);
         }
 

@@ -111,7 +111,7 @@ public static class JiraTour
             person?.Flyout.Hide();
             await step("jira people closed", 500);
             JiraDetailDialog.EditDescription();
-            await Picture("20g-jira-description", () => Item("Jira formatting"));
+            await Picture("20g-jira-description", () => Item("Jira formatting") && OpenDialog(root) is { } dialog && Search<TextBox>(dialog, b => b.Text.Contains("Newest first by default") && b.Text.TrimEnd().EndsWith("figma.com/file/demo/search]", StringComparison.Ordinal)) is not null && Search<Button>(dialog, b => b.Content as string == L.T("Common_Save", "Save")) is { IsEnabled: false });
             await CloseItem();
 
             var asking = view.Move(Find("WEB-46"), columns[^1], null);

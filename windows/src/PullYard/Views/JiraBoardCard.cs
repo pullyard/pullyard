@@ -125,7 +125,7 @@ public abstract class JiraCardSurface : Grid
     protected static FrameworkElement Face(JiraCardLook look, double size)
     {
         var name = look.Assignee ?? L.T("Jira_Unassigned", "Unassigned");
-        var face = look.Assignee is null ? Ui.Glyph("\uE77B", size * 0.7, "dim") : JiraUi.Face(look.Assignee, look.Avatar, size);
+        var face = look.Assignee is null ? JiraUi.Nobody(size * 0.7, size) : JiraUi.Face(look.Assignee, look.Avatar, size);
         Ui.Tip(face, name);
         return face;
     }

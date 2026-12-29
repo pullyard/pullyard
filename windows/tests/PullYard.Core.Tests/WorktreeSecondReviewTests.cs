@@ -24,6 +24,12 @@ public sealed class WorktreeSecondReviewTests : WorktreeSandbox
 
     private static PullRequestDetail Pr() => new() { Id = "PR_7", Number = 7, Title = "t", Url = "u", HeadRefName = "feature", BaseRefName = "main", HeadRefOid = "h", HeadRepository = new() { NameWithOwner = "o/r" } };
 
+    [Theory]
+    [InlineData("origin\tC:\\work\\o\\r.git (fetch)")]
+    [InlineData("origin\tgit@github.com:o/r.git (fetch)")]
+    [InlineData("origin\thttps://github.com/O/R (fetch)")]
+    public void RemoteAddressesOfEveryFormAreRecognised(string remotes) => Assert.Equal("origin", PRWorktrees.Remote(new RepoRef("o", "r"), remotes));
+
     [Fact]
     public async Task HelperRunsStartInAnEmptyPrivateFolderWithUserSettingsOnly()
     {

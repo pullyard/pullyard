@@ -17,6 +17,8 @@ public sealed record GitResult(GitOutcome Outcome, string Out, string Err, int C
         _ => Err.Trim().Length > 0 ? Err.Trim() : $"exit {Code}"
     };
 
+    public const string Missing = "Git was not found";
+
     public static GitResult Success(string output, string err = "") => new(GitOutcome.Ok, output, err, 0);
     public static GitResult Exited(int code, string err, string output = "") => new(GitOutcome.Exit, output, err, code);
     public static GitResult TimedOut { get; } = new(GitOutcome.Timeout, "", "", -1);
@@ -114,6 +116,10 @@ public sealed class GitRunner
         try
         {
             if (!p.Start()) return GitResult.NotStarted("git could not be started");
+        }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode is 2 or 3)
+        {
+            return GitResult.NotStarted(GitResult.Missing);
         }
         catch (Exception e)
         {

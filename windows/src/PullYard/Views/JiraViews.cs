@@ -434,6 +434,13 @@ public static class JiraUi
         return button;
     }
 
+    public static FrameworkElement Nobody(double glyph, double size)
+    {
+        var icon = Ui.Glyph("\uE77B", glyph, "dim");
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        return new Border { Width = size, Height = size, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Center, Child = icon };
+    }
+
     public static FrameworkElement Face(string name, string? avatar, double size)
     {
         var face = string.IsNullOrEmpty(avatar) ? new PersonPicture { Width = size, Height = size, DisplayName = name, VerticalAlignment = VerticalAlignment.Center } : Ui.Avatar(avatar, size);

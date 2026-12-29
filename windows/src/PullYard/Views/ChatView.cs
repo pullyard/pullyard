@@ -605,9 +605,19 @@ public sealed class ChatView : Grid
                     RenderBottomBar();
                 }));
         var right = Ui.H(6, UsageRing());
-        if (chat.HasQueuedPrompts) right.Children.Add(Ui.Button(L.F("Chat_QueuedCount", "{0} queued", chat.QueuedIds.Count), CancelLastQueued, tooltip: L.T("Chat_CancelQueued", "Cancel the last queued message and put it back in the composer")));
+        right.VerticalAlignment = VerticalAlignment.Bottom;
+        if (chat.HasQueuedPrompts)
+        {
+            var help = L.T("Chat_CancelQueued", "Cancel the last queued message and put it back in the composer");
+            var queued = Ui.Button(chat.QueuedIds.Count.ToString(Fmt.Culture), CancelLastQueued, glyph: "\uE823");
+            queued.Padding = new Thickness(7, 3, 7, 3);
+            var waiting = L.F("Chat_QueuedCount", "{0} queued", chat.QueuedIds.Count);
+            Ui.Named(queued, waiting, help);
+            Ui.Tip(queued, $"{waiting}. {help}");
+            right.Children.Add(queued);
+        }
         if (chat.Busy) right.Children.Add(Ui.IconButton("\uE71A", L.T("Chat_Stop", "Stop (Esc)"), chat.Interrupt, "red"));
-        var send = new Button { Content = Ui.Glyph("\uE724", 13, "text"), Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 5, 10, 5) };
+        var send = new Button { Content = Ui.PlainGlyph("\uE724", 13), Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 5, 10, 5) };
         Ui.Tip(send, L.T("Chat_Send", "Send (Enter)"));
         Ui.Named(send, L.T("Chat_SendName", "Send"), L.T("Chat_Send", "Send (Enter)"));
         send.IsEnabled = !worktree.Creating;
@@ -637,7 +647,7 @@ public sealed class ChatView : Grid
     {
         var pct = chat.Context?.Percentage ?? chat.ContextPercent ?? 0;
         var color = pct >= 85 ? "red" : pct >= 65 ? "amber" : "sky";
-        var ring = new ProgressRing { IsIndeterminate = false, Value = Math.Clamp(pct, 1, 100), Maximum = 100, Width = 18, Height = 18, Foreground = Palette.Brush(color) };
+        var ring = new ProgressRing { IsIndeterminate = false, Value = Math.Clamp(pct, 0, 100), Maximum = 100, Width = 18, Height = 18, Foreground = Palette.Brush(color), Background = Palette.Brush("text", 0.2) };
         var b = new Button { Content = ring, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(4) };
         Ui.Tip(b, L.F("Chat_ContextHelp", "Context {0}% — click for usage and limits", pct));
         Ui.Named(b, L.F("Chat_ContextName", "Context {0}% used", pct), L.T("Chat_ContextHint", "Show usage and limits"));

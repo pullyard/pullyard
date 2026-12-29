@@ -64,6 +64,16 @@ public static class Fmt
         return n.ToString(Culture);
     }
 
+    public static string Middle(string text, int max)
+    {
+        if (text.Length <= max || max < 3) return text;
+        var head = (max - 1) / 3;
+        var tail = text.Length - (max - 1 - head);
+        if (head > 0 && char.IsHighSurrogate(text[head - 1])) head--;
+        if (char.IsLowSurrogate(text[tail])) tail++;
+        return text[..head] + "…" + text[tail..];
+    }
+
     public static string HomeRelative(string path)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

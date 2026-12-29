@@ -179,7 +179,7 @@ public sealed class SessionWorktreeTests : WorktreeSandbox
     {
         Directory.CreateDirectory(Root);
         Assert.Equal(GitOutcome.Exit, (await GitRunner.Shared.Run(Root, "rev-parse", "HEAD")).Outcome);
-        Assert.Equal(GitOutcome.NotStarted, (await new GitRunner { Program = Path.Combine(Root, "nothing") }.Run(Root, "status")).Outcome);
+        Assert.Equal(GitResult.NotStarted(GitResult.Missing), await new GitRunner { Program = Path.Combine(Root, "nothing") }.Run(Root, "status"));
         Assert.Equal(GitOutcome.Timeout, (await GitRunner.Shared.Run(Root, new[] { "-c", "alias.nap=!sleep 20", "nap" }, TimeSpan.FromMilliseconds(400))).Outcome);
         Assert.Equal(TimeSpan.FromSeconds(120), GitRunner.DefaultTimeout(new[] { "-c", "a=b", "worktree", "remove", "x" }));
         Assert.Equal(TimeSpan.FromSeconds(60), GitRunner.DefaultTimeout(new[] { "fetch" }));

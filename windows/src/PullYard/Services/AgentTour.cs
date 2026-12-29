@@ -57,7 +57,7 @@ public static class AgentTour
 
             await Dialog("21c-worktree-remove-clean", WorktreeDialogs.Remove(root, clean.Path), "Your main checkout is not touched.");
             await Dialog("21d-worktree-remove-changes", WorktreeDialogs.Remove(root, changed.Path), "1 changed file is not committed", ".env", "1 commit that is nowhere else", "1 stash");
-            await Dialog("21e-worktree-check-failed", WorktreeDialogs.Remove(root, changed.Path, new GitRunner { Program = Path.Combine(home, "missing-git") }), "Nothing was deleted.");
+            await Dialog("21e-worktree-check-failed", WorktreeDialogs.Remove(root, changed.Path, new GitRunner { Program = Path.Combine(home, "missing-git") }), "Git was not found", "Nothing was deleted.");
             await Dialog("21f-worktrees-list", WorktreeDialogs.List(root, repo), clean.Name, changed.Name, "clean");
 
             var chat = tab.Chat!;

@@ -182,6 +182,7 @@ public static class ThemeTokens
         Key("dim", "dim");
         Key("gutter", "gutter");
         Key("border", "line");
+        Add("cardline", dark ? "transparent" : Css(resolve("line")));
         Key("sub", "sub");
         Key("card", "raised");
         Key("raised", "overlay");

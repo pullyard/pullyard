@@ -1178,7 +1178,7 @@ public sealed class PRContent : Grid, IShortcutHost
 
     public static FrameworkElement Composer(string placeholder, string buttonText, Func<string, Task<bool>> send, string initialText = "", Action<string>? onTextChanged = null)
     {
-        var box = new TextBox { PlaceholderText = placeholder, Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 200 };
+        var box = new TextBox { PlaceholderText = placeholder, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Text = initialText, MinHeight = 64, MaxHeight = 200 };
         ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
         Ui.Named(box, buttonText, placeholder);
         var button = TextZoom.Track(new Button { VerticalAlignment = VerticalAlignment.Bottom }, 14);
@@ -1943,7 +1943,7 @@ public sealed record CommitRowItem(CommitInfo Commit, string Dot = "violet", boo
             MinHeight = 0,
             VerticalAlignment = VerticalAlignment.Top
         };
-        ((TextBlock)((StackPanel)((Border)sha.Content).Child).Children[^1]).FontFamily = Ui.Mono;
+        ((TextBlock)((Panel)((Border)sha.Content).Child).Children[^1]).FontFamily = Ui.Mono;
         sha.Click += (_, _) => ShellView.Copied(c.Oid, L.F("Toast_CopiedValue", "Copied {0}", c.AbbreviatedOid));
         Ui.Tip(sha, L.T("Commit_CopySha", "Copy SHA"));
         AutomationProperties.SetName(sha, L.F("Commit_CopyShaNamed", "Copy SHA {0}", c.AbbreviatedOid));

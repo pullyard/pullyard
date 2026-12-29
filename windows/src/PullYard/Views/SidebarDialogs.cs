@@ -153,7 +153,7 @@ public sealed class SidebarEditor : StackPanel
 
     internal static ToggleSwitch Switch(string name, bool on, Action<bool> changed)
     {
-        var toggle = new ToggleSwitch { IsOn = on, OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        var toggle = Ui.Switch(on);
         Ui.Named(toggle, name);
         toggle.Toggled += (_, _) => changed(toggle.IsOn);
         return toggle;

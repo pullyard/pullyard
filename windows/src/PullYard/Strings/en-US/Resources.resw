@@ -1806,6 +1806,7 @@ to an agent.</value></data>
   <data name="Worktree_MainCheckout" xml:space="preserve"><value>Main checkout</value></data>
   <data name="Worktree_MainStays" xml:space="preserve"><value>Your main checkout is not touched.</value></data>
   <data name="Worktree_NewForPR" xml:space="preserve"><value>New worktree for PR #{0}</value></data>
+  <data name="Worktree_NoGit" xml:space="preserve"><value>Git was not found, so the worktree could not be checked. Install Git and try again. Nothing was deleted.</value></data>
   <data name="Worktree_NotRemoved" xml:space="preserve"><value>The worktree was not removed: {0}</value></data>
   <data name="Worktree_OnlyOurs" xml:space="preserve"><value>PullYard removes only worktrees under .claude/worktrees.</value></data>
   <data name="Worktree_OtherSession" xml:space="preserve"><value>Another session works in this worktree.</value></data>

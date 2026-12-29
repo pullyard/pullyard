@@ -140,7 +140,7 @@ public sealed class JiraPeopleList : StackPanel, IDisposable
     private readonly JiraPeopleSearch search;
     private readonly TextBox box = new() { PlaceholderText = L.T("Jira_SearchPeople", "Search people") };
     private readonly StackPanel rows = JiraFieldChips.Rows();
-    private readonly Border busy = new() { Height = 16 };
+    private readonly Border busy = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 34, 0), IsHitTestVisible = false };
     private JiraPerson? me;
     private bool disposed;
 
@@ -162,8 +162,10 @@ public sealed class JiraPeopleList : StackPanel, IDisposable
             e.Handled = true;
             first.Focus(FocusState.Keyboard);
         };
-        Children.Add(box);
-        Children.Add(busy);
+        var searching = new Grid();
+        searching.Children.Add(box);
+        searching.Children.Add(busy);
+        Children.Add(searching);
         Children.Add(new ScrollViewer { Content = rows, MaxHeight = 320, MinHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Loaded += (_, _) => box.Focus(FocusState.Programmatic);
         Find().Forget();
@@ -210,7 +212,7 @@ public sealed class JiraPeopleList : StackPanel, IDisposable
             var choice = person;
             rows.Children.Add(JiraFieldChips.Row(JiraUi.Face(person.DisplayName, person.Avatar, 22), person.DisplayName, person.Id == me?.Id ? L.T("Jira_YouField", "You") : null, person.Id == current?.Id, () => Pick(choice)));
         }
-        if (all && !everyone) rows.Children.Add(JiraFieldChips.Row(Ui.Glyph("\uE77B", 14, "dim"), L.T("Jira_Unassigned", "Unassigned"), null, current is null, () => Pick(null)));
+        if (all && !everyone) rows.Children.Add(JiraFieldChips.Row(JiraUi.Nobody(14, 22), L.T("Jira_Unassigned", "Unassigned"), null, current is null, () => Pick(null)));
         if (rows.Children.Count > 0) return;
         var none = Ui.Text(L.T("Jira_NobodyMatches", "Nobody matches"), 13, "muted");
         AutomationProperties.SetLiveSetting(none, AutomationLiveSetting.Polite);
@@ -271,6 +273,7 @@ public sealed class JiraDescriptionEditor : StackPanel
     private readonly Func<string, bool, Task<JiraEditResult>> save;
     private readonly Action done;
     private readonly TextBox box;
+    private readonly string opened;
     private readonly Button saveButton;
     private readonly Button cancel;
     private readonly TextBlock error = Ui.Text("", 12, "red", wrap: true, select: true);
@@ -287,6 +290,7 @@ public sealed class JiraDescriptionEditor : StackPanel
         var heading = Ui.Text(L.T("Jira_Description", "Description"), 12, "dim", FontWeights.SemiBold);
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         box = Dialogs.Editor("", info.Description, 180);
+        opened = box.Text;
         Ui.Named(box, heading.Text);
         box.TextChanged += (_, _) => Sync();
         box.PreviewKeyDown += (_, e) =>
@@ -309,7 +313,7 @@ public sealed class JiraDescriptionEditor : StackPanel
         Sync();
     }
 
-    public bool Changed => !JiraEditRules.SameText(box.Text, started.Description);
+    public bool Changed => box.Text != opened && !JiraEditRules.SameText(box.Text, started.Description);
 
     public bool Saving => saving;
 

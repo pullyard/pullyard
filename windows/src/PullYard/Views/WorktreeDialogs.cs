@@ -107,13 +107,19 @@ public static class WorktreeDialogs
         _ => OnlyOursText
     };
 
+    private static string Plain(string detail) => detail.Trim().TrimEnd('.');
+
+    private static string CheckFailed(string detail) => detail.Contains(GitResult.Missing, StringComparison.Ordinal)
+        ? L.T("Worktree_NoGit", "Git was not found, so the worktree could not be checked. Install Git and try again. Nothing was deleted.")
+        : L.F("Worktree_CheckFailed", "Couldn’t check {0}. Nothing was deleted.", Plain(detail));
+
     private static string FailureText(RemovalResult r, string path)
     {
         var text = r.Outcome switch
         {
-            RemovalOutcome.CheckFailed => L.F("Worktree_CheckFailed", "Couldn’t check {0}. Nothing was deleted.", r.Detail),
+            RemovalOutcome.CheckFailed => CheckFailed(r.Detail),
             RemovalOutcome.Changed => L.F("Worktree_ChangedMeanwhile", "Files in {0} changed in the meantime. Nothing was deleted.", path),
-            RemovalOutcome.SaveFailed => L.F("Worktree_SaveFailed", "The commits could not be saved on a branch: {0}. Nothing was deleted.", r.Detail),
+            RemovalOutcome.SaveFailed => L.F("Worktree_SaveFailed", "The commits could not be saved on a branch: {0}. Nothing was deleted.", Plain(r.Detail)),
             RemovalOutcome.LinkFailed => L.F("Worktree_LinkFailed", "The link {0} points outside the worktree and could not be removed. The worktree stays.", r.Detail),
             RemovalOutcome.InUse => L.F("Worktree_BlockInUse", "Another program is using {0}.", r.Detail),
             RemovalOutcome.RenameStuck => L.F("Worktree_RenameStuck", "Another program is using the worktree, so its folder kept a temporary name. Rename it back:\n{0}", r.Detail),
@@ -184,7 +190,7 @@ public static class WorktreeDialogs
             }
             catch (Exception e)
             {
-                Fail(L.F("Worktree_CheckFailed", "Couldn’t check {0}. Nothing was deleted.", e.Message));
+                Fail(CheckFailed(e.Message));
             }
         }
 
@@ -272,10 +278,13 @@ public static class WorktreeDialogs
                             chosen = path;
                             d.Hide();
                         });
+                        var shown = Ui.Text(Fmt.Middle(Fmt.HomeRelative(path), 58), 12, "dim", mono: true);
+                        Ui.Tip(shown, path);
+                        Ui.Named(shown, path);
                         var details = Ui.V(2,
                             Ui.H(8, Ui.Text(entry.Name, 13, "text", FontWeights.SemiBold), state, last is { } at ? Ui.Caption(L.F("Worktree_LastSession", "Last session {0}", Fmt.Rel(at)), "dim") : null),
                             Ui.Text(entry.Branch ?? L.T("Worktree_Detached", "detached HEAD"), 12, "muted", mono: true),
-                            Ui.Text(Fmt.HomeRelative(path), 12, "dim", mono: true));
+                            shown);
                         body.Children.Add(Ui.Card(Ui.Columns((details, Ui.Star), (remove, Ui.Auto)), 8, "raised", 10));
                         Describe(path, state).Forget();
                     }

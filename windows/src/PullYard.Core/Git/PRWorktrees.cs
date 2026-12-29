@@ -47,7 +47,7 @@ public static class PRWorktrees
 
     private static bool PointsTo(string address, string target)
     {
-        var url = address.ToLowerInvariant();
+        var url = address.Replace('\\', '/').ToLowerInvariant();
         if (url.EndsWith(".git")) url = url[..^4];
         return url.EndsWith("/" + target) || url.EndsWith(":" + target);
     }
