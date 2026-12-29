@@ -26,6 +26,8 @@ public sealed record AgentLink(string Folder, string Prompt, string? Name, Agent
     public static bool IsAppLink(string argument) =>
         argument.StartsWith(AppInfo.UrlScheme + ":", StringComparison.OrdinalIgnoreCase) || argument.StartsWith(AppInfo.LegacyUrlScheme + ":", StringComparison.OrdinalIgnoreCase);
 
+    public static string[] BeforeLink(IEnumerable<string> args) => args.TakeWhile(a => !IsAppLink(a)).ToArray();
+
     internal static bool HasDriveRoot(string folder) =>
         folder.Length >= 3 && char.IsAsciiLetter(folder[0]) && folder[1] == ':' && (folder[2] is '\\' or '/') && Shown(folder) == folder && !folder.Contains('\n');
 

@@ -25,7 +25,7 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Any(PullYard.Core.Claude.AgentLink.IsAppLink)) args = Array.Empty<string>();
+        args = PullYard.Core.Claude.AgentLink.BeforeLink(args);
         if (args.Contains(PullYard.Core.Stacks.StackNotesMcp.Flag))
         {
             var input = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false));

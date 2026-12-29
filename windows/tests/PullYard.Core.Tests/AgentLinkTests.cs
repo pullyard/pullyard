@@ -95,6 +95,15 @@ public sealed class AgentLinkTests : IDisposable
     public void AppLinksAreRecognisedOnTheCommandLine(string argument, bool expected) =>
         Assert.Equal(expected, AgentLink.IsAppLink(argument));
 
+    [Fact]
+    public void SwitchesAfterALinkAreIgnored()
+    {
+        const string link = "pullyard://github.com/a/b/pull/1";
+        Assert.Empty(AgentLink.BeforeLink(new[] { link, "--smoke-tour" }));
+        Assert.Equal(new[] { "--smoke-tour" }, AgentLink.BeforeLink(new[] { "--smoke-tour", link, "--self-test" }));
+        Assert.Equal(new[] { "--version" }, AgentLink.BeforeLink(new[] { "--version" }));
+    }
+
     private ClaudeWorkspace Workspace() => new()
     {
         Prepare = chat =>
