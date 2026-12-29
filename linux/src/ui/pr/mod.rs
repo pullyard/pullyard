@@ -442,6 +442,7 @@ impl PrPage {
         row.append(&send);
         let next = gtk::Button::new();
         next.add_css_class("sy-small");
+        next.add_css_class("thread-next");
         next.set_halign(gtk::Align::End);
         next.set_valign(gtk::Align::End);
         pad(&next, 10);

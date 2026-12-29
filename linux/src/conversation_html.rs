@@ -387,7 +387,7 @@ fn brand_vars() -> String {
     format!(":root{{{}}}\n:root.dark{{{}}}\n", vars(false), vars(true))
 }
 
-const BRAND_OVERRIDES: &str = ".box,.thread,.hunk,.event .ic,.pill,button,.md pre{border:0}
+const BRAND_OVERRIDES: &str = ".thread,.hunk,.event .ic,.pill,button,.md pre{border:0}
 .head{border-bottom:0}
 .pill{background:var(--sub)}
 button{background:var(--btn)}

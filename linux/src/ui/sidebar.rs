@@ -12,6 +12,7 @@ use crate::signal::Signal;
 use crate::{brand, settings, updater};
 
 pub const CUSTOMIZE: &str = "Customize Sidebar…";
+const RAIL_BADGE: i32 = 18;
 
 thread_local! {
     static CHANGED: Signal<()> = const { Signal::new() };
@@ -603,6 +604,9 @@ impl Sidebar {
             let list = gtk::ListBox::new();
             list.add_css_class("sy-sidebar-list");
             list.set_selection_mode(gtk::SelectionMode::Single);
+            if rail {
+                list.add_css_class("rail");
+            }
             if index == 0 && (rail || group.key == TOP) {
                 list.set_margin_top(6);
             } else if rail {
@@ -623,14 +627,17 @@ impl Sidebar {
                 let row = gtk::ListBoxRow::new();
                 if rail {
                     let glyph = sidebar_icon(item.icon);
-                    glyph.set_halign(gtk::Align::Center);
-                    let overlay = gtk::Overlay::new();
-                    overlay.set_child(Some(&glyph));
+                    glyph.set_margin_start(RAIL_BADGE);
+                    let slot = hbox(0);
+                    slot.set_size_request(RAIL_BADGE, -1);
                     count.add_css_class("rail");
-                    count.set_halign(gtk::Align::End);
                     count.set_valign(gtk::Align::Start);
-                    overlay.add_overlay(&count);
-                    row.set_child(Some(&overlay));
+                    slot.append(&count);
+                    let b = hbox(0);
+                    b.set_halign(gtk::Align::Center);
+                    b.append(&glyph);
+                    b.append(&slot);
+                    row.set_child(Some(&b));
                 } else {
                     let b = hbox(8);
                     b.append(&sidebar_icon(item.icon));
@@ -711,7 +718,8 @@ impl Sidebar {
             } else {
                 r.count.remove_css_class("quiet");
             }
-            r.count.set_text(&if n > 0 && !quiet { shown.clone() } else { String::new() });
+            let badge = if is_rail() && n > 9 { "9+".to_string() } else { shown.clone() };
+            r.count.set_text(&if n > 0 && !quiet { badge } else { String::new() });
             r.count.set_visible(n > 0);
             if urgent {
                 r.count.add_css_class("attention");
@@ -841,7 +849,7 @@ pub fn groups() -> Vec<Group> {
     if provider.is_github() {
         let mut pulls = pull_items(&PrFilter::ALL);
         pulls.push(item(Section::MyPrsByRepo, "My PRs by project", "sy-folder-symbolic", "coral"));
-        pulls.push(item(Section::AllPrs, "All PRs", "sy-repo-symbolic", "teal"));
+        pulls.push(item(Section::AllPrs, "All PRs", "sy-list-symbolic", "teal"));
         pulls.push(item(Section::Stacks, "Stacks", "sy-stack-symbolic", "indigo"));
         return vec![
             group(TOP, "", [item(Section::Overview, "Overview", "sy-gauge-symbolic", "sky"), item(Section::Notifications, "Notifications", "sy-bell-symbolic", "amber"), agents].into_iter().chain(board).collect()),

@@ -98,8 +98,10 @@ pub(super) fn assignee_icon(issue: &JiraIssue, size: i32) -> gtk::Widget {
         Some(name) => tooltip(avatar(issue.assignee_avatar.as_deref(), size, Some(name)), name).upcast(),
         None => {
             let nobody = colored_icon("sy-person-symbolic", size - 4, "muted");
-            nobody.set_valign(gtk::Align::Center);
-            tooltip(nobody, "Unassigned").upcast()
+            let cell = fixed_box(&[], size, size);
+            cell.set_valign(gtk::Align::Center);
+            centered_in(&cell, &nobody, size, size);
+            tooltip(cell, "Unassigned").upcast()
         }
     }
 }

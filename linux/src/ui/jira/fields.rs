@@ -201,10 +201,6 @@ impl Fields {
         };
         let current = if reporter { info.reporter.as_ref() } else { info.assignee.as_ref() };
         let mut parts = vec![];
-        if !reporter && whole {
-            let on = current.is_none();
-            parts.push(self.row("Unassigned", on, Change::Edit(FieldEdit::Assignee(None))).face(&icon("sy-person-symbolic", 14)).part());
-        }
         if people.is_empty() {
             parts.push(Part::Note("Nobody matches".into()));
         }
@@ -215,6 +211,10 @@ impl Fields {
             let name = person.display_name.clone();
             let change = if reporter { FieldEdit::Reporter(person) } else { FieldEdit::Assignee(Some(person)) };
             parts.push(self.row(&name, on, Change::Edit(change)).note(you.then(|| "You".to_string())).face(&face).part());
+        }
+        if !reporter && whole {
+            let on = current.is_none();
+            parts.push(self.row("Unassigned", on, Change::Edit(FieldEdit::Assignee(None))).face(&icon("sy-person-symbolic", 14)).part());
         }
         parts
     }

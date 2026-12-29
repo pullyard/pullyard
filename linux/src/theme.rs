@@ -273,7 +273,7 @@ pub fn is_high_contrast() -> bool {
     adw::StyleManager::default().is_high_contrast()
 }
 
-fn brand_active() -> bool {
+pub fn brand_active() -> bool {
     is_brand() && !is_high_contrast()
 }
 
@@ -382,9 +382,10 @@ fn palette_css() -> String {
         css.push_str(&format!("@define-color sy_glow_{name} {};\n", if brand { "transparent" } else { mark }));
     }
     if brand {
-        css.push_str("@define-color sy_sidebar_selected @sy_selected;\n@define-color sy_badge @sy_accent_fill;\n@define-color sy_on_badge @sy_on_fill;\nlist.boxed-list, .card { box-shadow: 0 0 0 1px @sy_card_line; }\n");
+        css.push_str("@define-color sy_sidebar_selected @sy_selected;\n@define-color sy_badge @sy_accent_fill;\n@define-color sy_on_badge @sy_on_fill;\nlist.boxed-list, .card { box-shadow: 0 0 0 1px @sy_card_line; }\n@define-color sy_welcome @sy_raised;\n");
+        css.push_str(BRAND_CSS);
     } else {
-        css.push_str("@define-color sy_hover alpha(@sy_text, 0.05);\n@define-color sy_selected alpha(@sy_text, 0.10);\n@define-color sy_sidebar_selected alpha(@sy_text, 0.07);\n@define-color sy_card_line transparent;\n@define-color sy_badge @sy_accent;\n@define-color sy_on_badge @sy_on_accent;\n");
+        css.push_str("@define-color sy_hover alpha(@sy_text, 0.05);\n@define-color sy_selected alpha(@sy_text, 0.10);\n@define-color sy_sidebar_selected alpha(@sy_text, 0.07);\n@define-color sy_card_line transparent;\n@define-color sy_welcome alpha(@sy_coral, 0.06);\n@define-color sy_badge @sy_accent;\n@define-color sy_on_badge @sy_on_accent;\n");
     }
     if brand {
         let overrides = [
@@ -423,6 +424,14 @@ fn palette_css() -> String {
     }
     css
 }
+
+const BRAND_CSS: &str = r#"
+.chat-user, .chat-tool, .chat-permission, .chat-error, .chat-welcome, .chat-composer, .inline-card { box-shadow: 0 0 0 1px @sy_line; }
+.chat-tool.error, .chat-tool.denied, .inline-card.pending, .inline-card.composer { box-shadow: none; }
+button.thread-next { background-color: @sy_raised; color: @sy_text; border: 1px solid @sy_line_strong; box-shadow: 0 2px 6px alpha(black, 0.18); }
+button.thread-next:hover { background-color: mix(@sy_raised, @sy_text, 0.06); }
+button.thread-next:active { background-color: mix(@sy_raised, @sy_text, 0.12); }
+"#;
 
 const APP_CSS: &str = r#"
 .sy-text { color: @sy_text; }
@@ -535,7 +544,7 @@ listview.stack-list > row { padding: 0; margin: 1px 0; background: none; }
 .chat-tool.denied { border: 1px solid alpha(@sy_amber, 0.5); }
 .chat-permission { background-color: @sy_raised; border-left: 3px solid @sy_amber; border-radius: 8px; padding: 12px; }
 .chat-error { background-color: @sy_raised; border-left: 3px solid @sy_amber; border-radius: 8px; padding: 12px; }
-.chat-welcome { background-color: alpha(@sy_coral, 0.06); border-radius: 12px; padding: 16px; }
+.chat-welcome { background-color: @sy_welcome; border-radius: 12px; padding: 16px; }
 .chat-composer { background-color: @sy_raised; border-radius: 12px; padding: 10px; margin: 12px; }
 .chat-composer textview, .chat-composer textview text { background-color: transparent; }
 .chat-code { background-color: @sy_sunken; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 12px; }
@@ -644,7 +653,8 @@ list.sy-list > row:hover:not(:selected) { background-color: @sy_hover; border-ra
 list.sy-sidebar-list > row:selected .sy-sidebar-glyph { color: @sy_text; }
 .sy-sidebar-badge { padding: 0 7px; min-width: 10px; border-radius: 999px; background-color: alpha(@sy_text, 0.07); color: @sy_muted; font-size: 0.8em; font-weight: 600; font-feature-settings: "tnum"; }
 .sy-sidebar-badge.attention { background-color: @sy_badge; color: @sy_on_badge; }
-.sy-sidebar-badge.rail { padding: 0 4px; min-width: 8px; font-size: 0.68em; }
+list.sy-sidebar-list.rail > row { padding: 5px 0; margin: 1px 2px; }
+.sy-sidebar-badge.rail { padding: 0 3px; min-width: 8px; font-size: 0.68em; }
 .sy-sidebar-badge.rail.quiet { padding: 0; min-width: 7px; min-height: 7px; font-size: 1px; background-color: @sy_muted; }
 .sy-rail-separator { margin: 8px 16px; }
 .sy-rail-toggle { padding: 4px 8px; margin: 0 6px 6px 6px; min-height: 24px; font-weight: normal; }
@@ -936,6 +946,28 @@ mod tests {
                 let (fill, on) = if entry(brand_palette(dark), &own).is_some() { (own.as_str(), "on_fill") } else { fill_token(name) };
                 let label = if on == "on_fill" { (1.0, 1.0, 1.0) } else { solid(on, dark) };
                 assert!(contrast(label, solid(fill, dark)) >= 4.5, "{name} dark={dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn code_and_blame_columns_are_readable() {
+        for dark in [false, true] {
+            let code = solid("sunken", dark);
+            let blame = over(solid("text", dark), code, 0.03);
+            for (name, surface) in [("gutter", code), ("muted", code), ("text", code), ("muted", blame), ("dim", blame)] {
+                let ratio = contrast(solid(name, dark), surface);
+                assert!(ratio >= 4.5, "{name} dark={dark} {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn floating_button_is_readable_in_every_state() {
+        for dark in [false, true] {
+            for pressed in [0.0, 0.06, 0.12] {
+                let surface = over(solid("text", dark), solid("raised", dark), pressed);
+                assert!(contrast(solid("text", dark), surface) >= 4.5);
             }
         }
     }
